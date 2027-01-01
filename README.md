@@ -2,6 +2,10 @@
 
 HyperHyperion is a Rust version of the [Hyperion](https://github.com/SDL-Hercules-390/hyperion) mainframe emulator. The project is at an early stage.
 
+## Download
+
+Get the [latest build](https://github.com/HyperHyperion/core/releases/tag/latest) for Linux. It is made from the newest code and is not a stable release.
+
 ## Documentation
 
 - [CPU design](docs/CPU.md): how the CPU operates and how to add a CPU feature

@@ -10,6 +10,13 @@ job in [`ci.yml`](../.github/workflows/ci.yml) makes one archive for each target
 
 The builds use Ubuntu 24.04. Thus they need glibc 2.39 or a later version.
 
+## Download
+
+The `Publish` job puts the archives in the
+[latest build](https://github.com/HyperHyperion/core/releases/tag/latest), which
+is a pre-release. Each merge replaces the files, but the addresses stay the same.
+`SHA256SUMS` contains the checksums.
+
 ## Contents
 
 [`package.py`](../scripts/package.py) makes an archive. It finds the programs in
