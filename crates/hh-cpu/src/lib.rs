@@ -35,6 +35,7 @@ pub mod operand;
 pub mod operation;
 pub mod packed;
 mod program;
+mod program_event;
 mod psw;
 pub mod search;
 mod signals;

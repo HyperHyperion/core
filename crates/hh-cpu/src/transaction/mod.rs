@@ -28,8 +28,8 @@ use crate::access::Access;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Instruction;
-use crate::instruction_set::InstructionSet;
 use crate::program::{ProgramCode, Trap};
+use crate::program_event::Cr9;
 use crate::psw::Psw;
 use crate::space::{Location, Space};
 
@@ -43,7 +43,7 @@ const MAX_LENGTH: u64 = 256;
 /// the transaction completes.
 const MAX_ABORTS: u32 = 4;
 /// The bit of the program interruption code that tells about a transaction.
-const TRANSACTION_EVENT: u16 = 0x0200;
+pub(crate) const TRANSACTION_EVENT: u16 = 0x0200;
 /// The place of the diagnostic block for a program interruption, in the prefix area.
 const INTERRUPTION_BLOCK: u64 = 0x1800;
 /// The number of bytes in a diagnostic block.
@@ -297,6 +297,8 @@ impl<A: Arch> Cpu<A> {
         transaction.footprint.clear();
         transaction.kept_stores.clear();
         transaction.push(start.controls);
+        self.update_access_checks();
+        self.events.enter_transaction();
         // The run loop must use the rules for a transaction from the next instruction.
         self.attention = true;
         Ok(())
@@ -363,6 +365,8 @@ impl<A: Arch> Cpu<A> {
         self.member.resume_others();
         self.transaction.depth = 0;
         self.transaction.aborts = 0;
+        self.update_access_checks();
+        self.events.record(Cr9::TRANSACTION_END);
         self.attention = true;
         Ok(())
     }
@@ -425,29 +429,12 @@ impl<A: Arch> Cpu<A> {
         self.store(at, value)
     }
 
-    /// Fetches and executes the next instruction of a transaction.
-    ///
-    /// - `instructions`: the instructions that this CPU has.
-    pub(crate) fn step_in_transaction(&mut self, instructions: &InstructionSet<A>) {
-        self.count += 1;
-        let result = self.examine_progress().and_then(|()| {
-            let instruction = self.fetch_in_transaction(self.psw.address).inspect_err(|_| {
-                // The length is not known. The architecture permits any length.
-                self.advance(2);
-                self.transaction.note_fetch_exception();
-            })?;
-            self.advance(instruction.length());
-            self.examine_instruction(instruction)?;
-            instructions.find(instruction)(self, instruction)
-        });
-        if let Err(trap) = result {
-            self.program_interruption(trap);
-        }
-    }
-
-    /// Counts an instruction, and does the random abort.
-    fn examine_progress(&mut self) -> Result<(), Trap> {
+    /// Counts an instruction of the transaction, and does the random abort.
+    pub(crate) fn examine_progress(&mut self) -> Result<(), Trap> {
         let transaction = &mut self.transaction;
+        if !transaction.is_active() {
+            return Ok(());
+        }
         transaction.instructions = transaction.instructions.saturating_add(1);
         if transaction.random_abort == Some(transaction.instructions) {
             return Err(transaction.request(Abort::OTHER));
@@ -455,11 +442,21 @@ impl<A: Arch> Cpu<A> {
         Ok(())
     }
 
-    /// Examines that the transaction can contain an instruction.
+    /// Records the program event for an instruction, and examines that the transaction can
+    /// contain it.
     ///
+    /// - `address`: the address of the instruction, or of the target of an execute instruction.
     /// - `instruction`: the instruction. The PSW points to the next one.
-    pub(crate) fn examine_instruction(&mut self, instruction: Instruction) -> Result<(), Trap> {
+    pub(crate) fn examine_instruction(
+        &mut self,
+        address: u64,
+        instruction: Instruction,
+    ) -> Result<(), Trap> {
+        self.record_fetch(address, instruction)?;
         let transaction = &self.transaction;
+        if !transaction.is_active() {
+            return Ok(());
+        }
         let (controls, is_constrained) = (transaction.controls(), transaction.start.is_constrained);
         let is_end = instruction.halfword(0) == 0xB2F8;
         if is_constrained {
@@ -487,11 +484,12 @@ impl<A: Arch> Cpu<A> {
         self.transaction.request(Abort::RESTRICTED)
     }
 
-    /// Aborts the transaction because of an exception. It returns the program interruption
-    /// code if an interruption must follow.
+    /// Aborts the transaction because of an exception or a program event. It returns the
+    /// exception if an interruption must follow.
     ///
-    /// - `trap`: the exception.
-    pub(crate) fn abort_by_exception(&mut self, trap: Trap) -> Option<ProgramCode> {
+    /// - `trap`: the exception, or code 0 if there is only an event.
+    /// - `event`: the bit of the program interruption code for a program event, or 0.
+    pub(crate) fn abort_by_exception(&mut self, mut trap: Trap, event: u16) -> Option<Trap> {
         let is_fetch = std::mem::take(&mut self.transaction.is_fetch_exception);
         // The program can find wrong data if a different CPU changed a part of the data between
         // two accesses. Thus the exception is real only if there is no conflict.
@@ -505,27 +503,37 @@ impl<A: Arch> Cpu<A> {
             self.transaction.request(Abort::RESTRICTED);
         }
         let interrupted = self.psw.address.wrapping_sub(self.length.into()) & self.psw.address_mask;
+        let only_event = ProgramCode(0).into();
         if let Some(abort) = self.transaction.request.take() {
-            self.abort_transaction(abort, interrupted, None);
-            return None;
+            if event == 0 {
+                self.abort_transaction(abort, interrupted, None);
+                return None;
+            }
+            trap = only_event;
         }
 
-        let code = ProgramCode(trap.code.0 | TRANSACTION_EVENT);
         let address = if trap.code.nullifies() { interrupted } else { self.psw.address };
         let controls = self.transaction.controls();
         if trap.code.has_data_code() && controls.float && self.has_all_float_registers() {
             self.float_control.set_data_exception(trap.data);
         }
-        let is_filtered = !self.transaction.start.is_constrained
+        let mut is_filtered = !self.transaction.start.is_constrained
             && self.control[0] & FILTER_OVERRIDE == 0
             && exception_class(trap, is_fetch) + controls.filter > 3;
+        if is_filtered && event != 0 {
+            // The filter does not apply to the event.
+            trap = only_event;
+            is_filtered = false;
+        }
         let abort = if is_filtered {
             Abort::FILTERED
         } else {
-            Abort::interruption(exception_condition(trap.code))
+            let condition = if event != 0 { 3 } else { exception_condition(trap.code) };
+            Abort::interruption(condition)
         };
+        let code = ProgramCode(trap.code.0 | TRANSACTION_EVENT | event);
         self.abort_transaction(abort, address, Some((code, trap.data)));
-        (!is_filtered).then_some(code)
+        (!is_filtered).then_some(trap)
     }
 
     /// Aborts the transaction between two instructions. If there is no transaction, the
@@ -570,11 +578,14 @@ impl<A: Arch> Cpu<A> {
         if let Some(at) = self.transaction.start.block {
             // An exception here must not change the data about the first exception.
             let first = (self.translation_address, self.access_identification);
+            // The start of the transaction examined the block for program events.
+            self.checks_accesses = false;
             if self.store_bytes(at, &block).is_err() {
                 self.psw.condition = 1;
             }
             (self.translation_address, self.access_identification) = first;
         }
+        self.update_access_checks();
         self.attention = true;
     }
 
@@ -615,6 +626,7 @@ impl<A: Arch> Cpu<A> {
         self.member.resume_others();
         self.transaction.depth = 0;
         self.transaction.aborts = 0;
+        self.update_access_checks();
     }
 
     /// Aborts the transaction if other CPUs wait for it. The caller stops the execution of
