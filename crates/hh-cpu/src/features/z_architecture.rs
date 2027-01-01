@@ -26,7 +26,7 @@ use crate::access::Access;
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{Ri, Rre, Rs, Rsy, Rxy, S, SsE, Sse};
+use crate::format::{Register, Ri, Rre, Rs, Rsy, Rxy, S, SsE, Sse};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{Nibble, One, Six, Two};
 use crate::operand::HighWord;
@@ -180,8 +180,24 @@ impl Feature<ZArch> for ZArchitecture {
         set.add(Two(0xB905), "LURAG", load_using_real_address::<A, u64>);
         set.add(Two(0xB925), "STURG", store_using_real_address::<A, u64>);
         set.add(Two(0x010E), "SAM64", set_addressing_mode::<A, 64>);
+        set.add(Two(0xB99D), "ESEA", exchange_extended_authority);
         set.add(Two(0xB2B2), "LPSWE", load_program_status_word_extended);
     }
+}
+
+/// `ESEA`: exchanges the extended authorization index in control register 8 and a new one.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operand. `r1` contains the new index in its last 16 bits. The 16 bits before
+///   them receive the old index.
+fn exchange_extended_authority<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
+    const AUTHORITY: Register = Register::new(8);
+    cpu.require_supervisor()?;
+    let new: u32 = cpu.register(op.r1);
+    let old: u32 = cpu.control_register(AUTHORITY);
+    cpu.set_register(op.r1, old & 0xFFFF_0000 | new & 0xFFFF);
+    cpu.set_control_register(AUTHORITY, new << 16 | old & 0xFFFF);
+    Ok(())
 }
 
 /// `STRAG`: stores the real address that the translation tables give for a virtual

@@ -90,7 +90,7 @@ impl Restriction {
             0xD9..=0xDB | 0xEE => Self::Never,
             0xE3 => Self::of_e3(instruction.byte(5)),
             0xE5 => match instruction.byte(1) {
-                0x00..=0x02 | 0x0E | 0x0F => Self::Never,
+                0x00..=0x07 | 0x0E | 0x0F => Self::Never,
                 // MVCRL, TBEGIN and TBEGINC
                 0x0A | 0x60 | 0x61 => Self::NotConstrained,
                 _ => Self::Permitted,
@@ -283,11 +283,13 @@ mod tests {
             0xB29D_0000_0000,
         ];
         all_have(Restriction::Float, &float);
-        // SVC; PC; SSKE; STCTG; PLO; STFLE; PPA; LRAG; MVCOS; PR; SSCH
+        // SVC; PC; SSKE; ESEA; OLL; STCTG; PLO; STFLE; PPA; LRAG; MVCOS; PR; SSCH
         let never = [
             0x0A01_0000_0000,
             0xB218_0000_0000,
             0xB22B_0012_0000,
+            0xB99D_0030_0000,
+            0xE504_0000_0000,
             0xEB00_0000_0025,
             0xEE00_0000_0000,
             0xB2B0_0000_0000,
