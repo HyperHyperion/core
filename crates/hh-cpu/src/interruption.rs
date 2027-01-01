@@ -193,6 +193,9 @@ impl<A: Arch> Cpu<A> {
     pub(crate) fn program_interruption(&mut self, trap: Trap) {
         let code = trap.code;
         self.execute_target = None;
+        if code == ProgramCode::DATA && self.has_all_float_registers() {
+            self.float_control.set_data_exception(trap.data);
+        }
         let length = self.length;
         let failed = Psw {
             address: self.psw.address.wrapping_sub(length.into()) & self.psw.address_mask,

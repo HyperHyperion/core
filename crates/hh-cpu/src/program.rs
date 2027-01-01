@@ -163,6 +163,9 @@ impl Trap {
     /// The data exception of an instruction that uses a floating-point register that the
     /// control program does not permit.
     pub const FLOAT_REGISTER: Self = Self { code: ProgramCode::DATA, data: 1 };
+    /// The data exception of a binary floating-point instruction that the control program
+    /// does not permit.
+    pub const BINARY_FLOAT: Self = Self { code: ProgramCode::DATA, data: 2 };
     /// The data exception of an instruction that compares and then traps.
     pub const COMPARE_AND_TRAP: Self = Self { code: ProgramCode::DATA, data: 0xFF };
 }

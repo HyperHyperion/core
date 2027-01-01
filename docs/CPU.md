@@ -92,6 +92,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `extended-translation-3-enhancement` | 30 |
 | `compare-and-swap-and-store`, `compare-and-swap-and-store-2` | 32 and 33 |
 | `general-instructions-extension` | 34 |
+| `float-extension` | 37 |
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
 | `compression-enhancement` | 47 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
@@ -103,7 +104,7 @@ Some features contain no instructions: the two extended-translation enhancements
 
 The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
-The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions` and `hexadecimal-float-integers` also have no facility bit. Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and functions that the CPU does not contain. Thus the guest does not see the bit.
+The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers` and `float-format-conversion` also have no facility bit. Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and functions that the CPU does not contain. Thus the guest does not see the bit.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -173,6 +174,25 @@ The arithmetic does not examine the characteristic. The function `complete` writ
 
 The module `float::wide` multiplies, divides and calculates square roots with 256 bits, for extended numbers.
 
+### Binary numbers
+
+The type `float::binary::Number` contains a binary (IEEE) number of any size. Thus one implementation calculates with all three sizes. An instruction does these steps:
+
+1. `BinaryFloat::unpack` changes each operand into a `Number`.
+2. A `Calculation`, for example `Sum` or `Quotient`, makes the exact result. If the result has more than 128 bits, the last bit shows that there are more digits.
+3. `Number::round` makes the result short. It sets the flags for the IEEE exceptions, and causes the program interruptions that the masks permit.
+4. `BinaryFloat::pack` makes the bits of the result.
+
+The CPU uses the arithmetic of the host for short and long numbers, if the result is the same. These conditions must be true:
+
+- The rounding method is "to the nearest number".
+- The flag for an inexact result is on, and its mask is off. Then an inexact result changes nothing in the floating-point-control register. After the first inexact result, the flag stays on until the program sets it to zero.
+- The result is a normal number that is not near the limits of its size.
+
+The type `FloatControl` is the floating-point-control register. It contains the masks, the flags, the data-exception code and the rounding methods.
+
+Facility bit 37 selects the functions of the floating-point-extension facility: the rounding method that prepares for a shorter number, and the masks `M3` and `M4` of the instructions that did not have them before.
+
 ### Differences from Hyperion
 
 These instructions follow the architecture, and thus the results are different from Hyperion:
@@ -185,6 +205,17 @@ These instructions follow the architecture, and thus the results are different f
 | `MAER`, `MSER` and others | Do not cause an exception if the characteristic of the product is too large. |
 | `MYHR` | Does not permit the second register of a pair. |
 | `MAYR`, `MYR` and others | Can change the sign if the characteristic is too large or too small, or if the addend loses digits. |
+| `MEEBR`, `LEDBR` and others with a short result | Always give infinity after an overflow. The rounding methods toward zero must give the largest number. |
+| `MXBR` and others | Cause the data-exception code 08 if an overflow gives infinity and only the inexact mask is on. The correct code is 0C. |
+| `AEBR`, `LEDBR` and others | Set the inexact flag to zero if an overflow or an underflow causes a program interruption. |
+| `MXBR` | Gives zero, and not the smallest number, for some results that are much too small, with the rounding method that prepares for a shorter number. |
+| `LEDBR`, `LDXBR`, `LEXBR` | Accept incorrect values of `M3`. |
+| `LEDBR` | Gives an incorrect result if an operand that is not normalized causes an interruption for an underflow. |
+| `FIXBR` | Ignores the rounding method that prepares for a shorter number. |
+| `CFEBR`, `CGEBR` and others | Always give zero for an operand that is not normalized, and can cause an incorrect data-exception code. |
+| `CLGEBR`, `CLFDBR` and others | Give the largest integer for a large negative number. The correct result is zero. |
+| `THDER` | Gives zero for an operand that is not normalized. |
+| `TBEDR`, `TBDR` | Round incorrectly with most rounding methods, and give incorrect results below the smallest normal number. |
 
 ## Address translation
 

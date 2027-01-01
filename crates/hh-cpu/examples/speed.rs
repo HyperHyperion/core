@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hh_cpu::format::Register;
-use hh_cpu::{Cpu, FeatureSet, InstructionSet, ZArch};
+use hh_cpu::{Cpu, Cr0, FeatureSet, InstructionSet, ZArch};
 use hh_processor::Processor;
 use hh_storage::MainStorage;
 
@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 29] = [
+const LOOPS: [Loop; 34] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -99,6 +99,16 @@ const LOOPS: [Loop; 29] = [
     Loop { name: "LD and DD", code: "68000A40 6D000A48" },
     // LD 4,A40; SQXR 0,4
     Loop { name: "LD and SQXR", code: "68400A40 B3360004" },
+    // LD 0,A50; ADB 0,A58
+    Loop { name: "LD and ADB", code: "68000A50 ED000A58001A" },
+    // LD 0,A50; MDB 0,A58
+    Loop { name: "LD and MDB", code: "68000A50 ED000A58001C" },
+    // LD 0,A50; DDB 0,A58
+    Loop { name: "LD and DDB", code: "68000A50 ED000A58001D" },
+    // LD 0,A50; AXBR 0,0
+    Loop { name: "LD and AXBR", code: "68000A50 B34A0000" },
+    // CDB 0,A58
+    Loop { name: "CDB", code: "ED000A580019" },
 ];
 
 /// The decimal operands, and their address: two numbers of 8 bytes, an edit pattern, and a
@@ -106,8 +116,9 @@ const LOOPS: [Loop; 29] = [
 const DECIMAL_AREA: (u64, &str) =
     (0xA00, "001234567890123C 000000098765432D 4020206B2020206B2020214B20204040 000000123456789C");
 
-/// Two long hexadecimal floating-point numbers, and their address.
-const FLOAT_AREA: (u64, &str) = (0xA40, "4212345678901234 4198765432109876");
+/// Two long hexadecimal floating-point numbers and two long binary numbers, and their address.
+const FLOAT_AREA: (u64, &str) =
+    (0xA40, "4212345678901234 4198765432109876 3FF5345678901234 4008765432109877");
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.
 ///
@@ -148,6 +159,7 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> 
         storage.store(TABLES + 0x1000 + 8 * page, page << 12).expect("the address is valid");
     }
     let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));
+    cpu.set_control_register(Register::new(0), Cr0::ALL_FLOAT_REGISTERS);
     cpu.set_control_register(Register::new(1), TABLES);
     cpu.restart();
 

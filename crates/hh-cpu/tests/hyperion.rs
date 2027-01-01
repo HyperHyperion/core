@@ -8,7 +8,8 @@
 //!
 //! - `psw` is the byte with the condition code and the program mask.
 //! - A value is `r1=number` for a general register, `f1=number` for a floating-point
-//!   register, or `address=bytes` for a doubleword in storage. All others are zero before the instruction.
+//!   register, `fpc=number` for the floating-point-control register, or `address=bytes` for a
+//!   doubleword in storage. All others are zero before the instruction.
 //! - After the arrow are the results. A value that is not there did not change.
 //! - `branch` is there if the instruction branched. The target of each branch is 6
 //!   bytes after the next instruction.
@@ -18,6 +19,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
+use hh_cpu::float::FloatControl;
 use hh_cpu::format::Register;
 use hh_cpu::{Arch, Cr0, FeatureSet, ZArch};
 use hh_processor::Processor;
@@ -28,6 +30,7 @@ use support::{Machine, hex, running_psw};
 enum Place {
     Register(u8),
     Float(u8),
+    FloatControl,
     Storage(u64),
 }
 
@@ -47,7 +50,9 @@ impl State {
         for item in text {
             let (name, number) = item.split_once('=').unwrap_or((item, "1"));
             let number = u64::from_str_radix(number, 16).unwrap();
-            if let Some(register) = name.strip_prefix('r') {
+            if name == "fpc" {
+                state.values.insert(Place::FloatControl, number);
+            } else if let Some(register) = name.strip_prefix('r') {
                 state.values.insert(Place::Register(register.parse().unwrap()), number);
             } else if let Some(register) = name.strip_prefix('f') {
                 state.values.insert(Place::Float(register.parse().unwrap()), number);
@@ -67,6 +72,7 @@ fn write(machine: &mut Machine<ZArch>, values: impl Iterator<Item = (Place, u64)
         match place {
             Place::Register(number) => machine.cpu.set_register(Register::new(number), value),
             Place::Float(number) => machine.cpu.set_float_register(Register::new(number), value),
+            Place::FloatControl => machine.cpu.float_control = FloatControl(value as u32),
             Place::Storage(address) => machine.write(address, &value.to_be_bytes()),
         }
     }
@@ -117,6 +123,7 @@ fn execute(
         let value = match place {
             Place::Register(number) => machine.cpu.register(Register::new(number)),
             Place::Float(number) => machine.cpu.float_register(Register::new(number)),
+            Place::FloatControl => machine.cpu.float_control.0.into(),
             Place::Storage(address) => {
                 u64::from_be_bytes(machine.read(address, 8).try_into().unwrap())
             }
@@ -131,9 +138,10 @@ fn execute(
 /// Executes each instruction of a data file, and compares the results.
 ///
 /// - `data`: the contents of the file.
-fn check(data: &str) {
+/// - `control`: control register 0.
+fn check(data: &str, control: u64) {
     let mut machine = Machine::<ZArch>::with_storage(&FeatureSet::default(), 0x8_0000);
-    machine.cpu.set_control_register(Register::new(0), Cr0::ALL_FLOAT_REGISTERS);
+    machine.cpu.set_control_register(Register::new(0), control);
     let mut failures = Vec::new();
     for line in data.lines().filter(|line| !line.starts_with('#')) {
         let (before, after) = line.split_once(" -> ").unwrap();
@@ -143,8 +151,11 @@ fn check(data: &str) {
         let wanted = State::parse(after.split(' '));
 
         // Examine all registers, and the 256 bytes that contain the operand.
-        let mut area: Vec<_> =
-            (0..16).map(Place::Register).chain((0..16).map(Place::Float)).collect();
+        let mut area: Vec<_> = (0..16)
+            .map(Place::Register)
+            .chain((0..16).map(Place::Float))
+            .chain([Place::FloatControl])
+            .collect();
         if let Some(address) = before.values.keys().chain(wanted.values.keys()).find_map(|place| {
             if let Place::Storage(address) = place { Some(address & !0xFF) } else { None }
         }) {
@@ -161,30 +172,35 @@ fn check(data: &str) {
 
 #[test]
 fn integer_instructions_agree_with_hyperion() {
-    check(include_str!("data/integer.txt"));
+    check(include_str!("data/integer.txt"), 0);
 }
 
 #[test]
 fn character_instructions_agree_with_hyperion() {
-    check(include_str!("data/characters.txt"));
+    check(include_str!("data/characters.txt"), 0);
 }
 
 #[test]
 fn decimal_instructions_agree_with_hyperion() {
-    check(include_str!("data/decimal.txt"));
+    check(include_str!("data/decimal.txt"), 0);
 }
 
 #[test]
 fn hexadecimal_float_instructions_agree_with_hyperion() {
-    check(include_str!("data/hexadecimal_float.txt"));
+    check(include_str!("data/hexadecimal_float.txt"), Cr0::ALL_FLOAT_REGISTERS);
+}
+
+#[test]
+fn binary_float_instructions_agree_with_hyperion() {
+    check(include_str!("data/binary_float.txt"), Cr0::ALL_FLOAT_REGISTERS);
 }
 
 #[test]
 fn locked_operations_agree_with_hyperion() {
-    check(include_str!("data/locked.txt"));
+    check(include_str!("data/locked.txt"), 0);
 }
 
 #[test]
 fn sort_instructions_agree_with_hyperion() {
-    check(include_str!("data/sort.txt"));
+    check(include_str!("data/sort.txt"), 0);
 }

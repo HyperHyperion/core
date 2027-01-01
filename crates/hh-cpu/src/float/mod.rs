@@ -13,10 +13,13 @@
 //! `u128` hold the bits of a number of each size. An extended number is in two
 //! registers, and the number of the second register is two more.
 
+pub mod binary;
+mod control;
 pub mod hexadecimal;
 mod rounding;
 pub mod wide;
 
+pub use control::{FloatControl, FloatException};
 pub use rounding::Rounding;
 
 use crate::arch::{Arch, Cr0};
@@ -171,6 +174,12 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub fn has_all_float_registers(&self) -> bool {
         A::HAS_ALL_FLOAT_REGISTERS && self.control[0] & Cr0::ALL_FLOAT_REGISTERS != 0
+    }
+
+    /// Examines that the program is permitted to use binary floating-point instructions.
+    #[inline(always)]
+    pub fn require_binary_float(&self) -> Result<(), Trap> {
+        if self.has_all_float_registers() { Ok(()) } else { Err(Trap::BINARY_FLOAT) }
     }
 }
 

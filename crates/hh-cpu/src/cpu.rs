@@ -19,6 +19,7 @@ use hh_processor::{Clock, CpuIdentity, Exit, IgnoreEvents, Observer, Processor};
 use hh_storage::{CpuGroup, MainStorage, Member};
 
 use crate::arch::{Arch, Cr0};
+use crate::float::FloatControl;
 use crate::format::{Address, Instruction, Register};
 use crate::instruction_set::InstructionSet;
 use crate::operand::{Operand, Word};
@@ -46,6 +47,8 @@ pub struct Cpu<A: Arch> {
     access: [u32; 16],
     /// The floating-point registers.
     pub(crate) float: [u64; 16],
+    /// The floating-point-control register.
+    pub float_control: FloatControl,
     /// The program status word. A handler can change the condition code and the
     /// program mask here. Only an interruption or an instruction such as `LPSWE`
     /// replaces the PSW.
@@ -101,6 +104,7 @@ impl<A: Arch> Cpu<A> {
             control: [0; 16],
             access: [0; 16],
             float: [0; 16],
+            float_control: FloatControl::default(),
             psw: Psw::zero(),
             length: 0,
             execute_target: None,
