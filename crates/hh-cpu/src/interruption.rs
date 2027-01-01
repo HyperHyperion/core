@@ -21,6 +21,8 @@ use crate::operand::Operand;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
 
+/// The place of the external interruption code in the prefix area.
+const EXTERNAL_CODE: u64 = 0x86;
 /// The place of the supervisor-call interruption code in the prefix area.
 const SUPERVISOR_CALL_CODE: u64 = 0x88;
 /// The place of the program interruption code in the prefix area.
@@ -52,8 +54,37 @@ impl<A: Arch> Cpu<A> {
             self.length = 0;
             return Err(ProgramCode::SPECIFICATION.into());
         }
-        self.halt = self.halt_reason();
+        self.update_halt();
         Ok(())
+    }
+
+    /// Calculates from the PSW if the CPU can execute instructions. Use this after
+    /// each change of the PSW state or the system mask.
+    fn update_halt(&mut self) {
+        self.halt = self.halt_reason();
+        self.attention = true;
+    }
+
+    /// Changes the system mask.
+    ///
+    /// - `mask`: the new mask. If it is not valid, the PSW contains it, and the
+    ///   function returns a specification exception.
+    pub fn set_system_mask(&mut self, mask: u8) -> Result<(), Trap> {
+        self.psw.system_mask = mask;
+        // A PSW in BC mode uses all bits of the mask.
+        if A::stores_interruption_code(&self.psw) && mask & 0xB8 != 0 {
+            return Err(ProgramCode::SPECIFICATION.into());
+        }
+        self.update_halt();
+        Ok(())
+    }
+
+    /// Stops the CPU, because it cannot continue.
+    ///
+    /// - `reason`: the reason.
+    fn stop(&mut self, reason: Exit) {
+        self.halt = Some(reason);
+        self.attention = true;
     }
 
     /// Returns the reason why the CPU cannot execute instructions with the
@@ -86,7 +117,7 @@ impl<A: Arch> Cpu<A> {
         if old.is_err()
             || self.storage.read(self.prefix + slots.new, &mut bytes[..A::PSW_SIZE]).is_err()
         {
-            self.halt = Some(Exit::Unsupported("a prefix area outside main storage"));
+            self.stop(Exit::Unsupported("a prefix area outside main storage"));
             return Ok(());
         }
         self.storage.keys().record_access(self.prefix, A::KEY_BLOCK, true);
@@ -111,6 +142,19 @@ impl<A: Arch> Cpu<A> {
     pub(crate) fn supervisor_call(&mut self, number: u8) -> Result<(), Trap> {
         self.record_code(SUPERVISOR_CALL_CODE, number.into());
         self.exchange_psw(A::SUPERVISOR_CALL)
+    }
+
+    /// Does an external interruption.
+    ///
+    /// - `code`: the external interruption code.
+    pub(crate) fn external_interruption(&mut self, code: u16) {
+        self.psw.interruption_code = code;
+        if A::stores_interruption_code(&self.psw) {
+            self.store_in_prefix(EXTERNAL_CODE, code);
+        }
+        if let Err(trap) = self.exchange_psw(A::EXTERNAL) {
+            self.program_interruption(trap.code);
+        }
     }
 
     /// Does a program interruption.
@@ -149,7 +193,7 @@ impl<A: Arch> Cpu<A> {
         // the new PSW is not valid.
         let failed = Psw { address: old.address.wrapping_sub(length.into()), ..old };
         if loaded.is_err() || is_same_state(&failed, &self.psw) {
-            self.halt = Some(Exit::ProgramLoop);
+            self.stop(Exit::ProgramLoop);
         }
     }
 }

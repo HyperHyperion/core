@@ -13,7 +13,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use hh_cpu::{Esa390, FeatureError, FeatureSet, S370, ZArch};
-use hh_processor::{Observer, Processor};
+use hh_processor::{Clock, Observer, Processor};
 use hh_storage::MainStorage;
 
 use crate::architecture::Architecture;
@@ -54,6 +54,7 @@ pub struct Machine {
     /// The model for each architecture, in the sequence of [`Architecture`].
     models: [Box<dyn Model>; 3],
     storage: Arc<MainStorage>,
+    clock: Arc<Clock>,
     cpu: Box<dyn Processor>,
     observer: Arc<Mutex<dyn Observer>>,
 }
@@ -70,9 +71,11 @@ impl Machine {
             Box::new(FeatureSet::<ZArch>::default()),
         ];
         let storage = new_storage(DEFAULT_STORAGE_SIZE)?;
-        let mut cpu = models[architecture as usize].build(Arc::clone(&storage))?;
+        let clock = Arc::new(Clock::default());
+        let model = &models[architecture as usize];
+        let mut cpu = model.build(Arc::clone(&storage), Arc::clone(&clock))?;
         cpu.observe(Box::new(Arc::clone(&observer)));
-        Ok(Self { architecture, models, storage, cpu, observer })
+        Ok(Self { architecture, models, storage, clock, cpu, observer })
     }
 
     /// Returns the architecture.
@@ -152,7 +155,8 @@ impl Machine {
         architecture: Architecture,
         storage: Arc<MainStorage>,
     ) -> Result<(), MachineError> {
-        let mut cpu = self.models[architecture as usize].build(Arc::clone(&storage))?;
+        let model = &self.models[architecture as usize];
+        let mut cpu = model.build(Arc::clone(&storage), Arc::clone(&self.clock))?;
         cpu.observe(Box::new(Arc::clone(&self.observer)));
         for register in 0..16 {
             cpu.set_general_register(register, self.cpu.general_register(register));

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: QPL-1.0
+// CONTROL.C    (C) Copyright Roger Bowler, 1994-2012
+//              (C) Copyright Jan Jaeger, 1999-2012
+//              (C) and others 2013-2023
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
+// Translated to Rust from control.c, Hyperion commit
+// e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
+
+//! The instructions that read and change storage keys.
+
+use hh_storage::{KeyBlock, StorageKey};
+
+use super::handlers::insert_byte;
+use crate::arch::{Arch, S370};
+use crate::cpu::Cpu;
+use crate::feature::Feature;
+use crate::format::{Register, Rr, Rre, S};
+use crate::instruction_set::Installer;
+use crate::instruction_set::Opcode::{One, Two};
+use crate::program::Trap;
+use crate::psw::Psw;
+
+/// The instructions for 2K blocks, S/370 only.
+#[derive(Clone, Copy, Debug)]
+pub struct StorageKey2K;
+
+impl Feature<S370> for StorageKey2K {
+    fn name(&self) -> &'static str {
+        "storage-key-2k"
+    }
+
+    fn install(&self, set: &mut Installer<S370>) {
+        set.add(One(0x08), "SSK", set_storage_key);
+        set.add(One(0x09), "ISK", insert_storage_key);
+        set.add(Two(0xB213), "RRB", |cpu: &mut Cpu<S370>, op: S| {
+            cpu.require_supervisor()?;
+            reset_reference_bit(cpu, cpu.address(op.a2), KeyBlock::TwoK)
+        });
+    }
+}
+
+/// The instructions for 4K blocks.
+#[derive(Clone, Copy, Debug)]
+pub struct StorageKeyExtended;
+
+impl<A: Arch> Feature<A> for StorageKeyExtended {
+    fn name(&self) -> &'static str {
+        "storage-key-extended"
+    }
+
+    fn install(&self, set: &mut Installer<A>) {
+        set.add(Two(0xB229), "ISKE", insert_storage_key_extended);
+        set.add(Two(0xB22B), "SSKE", set_storage_key_extended);
+        set.add(Two(0xB22A), "RRBE", |cpu: &mut Cpu<A>, op: Rre| {
+            cpu.require_supervisor()?;
+            reset_reference_bit(cpu, cpu.address_register(op.r2), KeyBlock::FourK)
+        });
+    }
+}
+
+/// Returns the absolute address of the block for `SSK` or `ISK`.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `register`: the register with the real address. The low four bits must be
+///   zero.
+fn block_address(cpu: &Cpu<S370>, register: Register) -> Result<u64, Trap> {
+    cpu.require_supervisor()?;
+    let address: u64 = cpu.register(register);
+    cpu.require_alignment(address, 16)?;
+    cpu.absolute_in_storage(address & 0x00FF_F800)
+}
+
+/// `SSK`: replaces the key of a 2K block.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r1` contains the key.
+fn set_storage_key(cpu: &mut Cpu<S370>, op: Rr) -> Result<(), Trap> {
+    let address = block_address(cpu, op.r2)?;
+    let key = StorageKey::new(cpu.register(op.r1));
+    cpu.storage().keys().set(address, KeyBlock::TwoK, key);
+    Ok(())
+}
+
+/// `ISK`: inserts the key of a 2K block into a register. In BC mode, the
+/// reference and change bits are zero.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r1` receives the key.
+fn insert_storage_key(cpu: &mut Cpu<S370>, op: Rr) -> Result<(), Trap> {
+    let address = block_address(cpu, op.r2)?;
+    let mask = if cpu.psw.has_state(Psw::EXTENDED_CONTROL) { 0xFE } else { 0xF8 };
+    let key = cpu.storage().keys().get(address, KeyBlock::TwoK).bits() & mask;
+    cpu.set_register(op.r1, insert_byte(cpu.register::<u32>(op.r1), key.into()));
+    Ok(())
+}
+
+/// `ISKE`: inserts the key of a 4K block into a register.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r1` receives the key. `r2` contains the real address.
+fn insert_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let address = cpu.absolute_in_storage(cpu.address_register(op.r2))?;
+    let key = cpu.storage().keys().get(address, KeyBlock::FourK).bits();
+    cpu.set_register(op.r1, insert_byte(cpu.register::<u32>(op.r1), key.into()));
+    Ok(())
+}
+
+/// `SSKE`: replaces the key of a 4K block. This version ignores the mask, because
+/// the facilities that use it are not installed.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r1` contains the key. `r2` contains the real address.
+fn set_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let address = cpu.absolute_in_storage(cpu.address_register(op.r2))?;
+    let key = StorageKey::new(cpu.register(op.r1));
+    cpu.storage().keys().set(address, KeyBlock::FourK, key);
+    Ok(())
+}
+
+/// Sets the reference bit of a key to zero. The condition code shows the
+/// reference and change bits before the change.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `real`: the real address of the block.
+/// - `block`: the size of the block.
+fn reset_reference_bit<A: Arch>(cpu: &mut Cpu<A>, real: u64, block: KeyBlock) -> Result<(), Trap> {
+    let address = cpu.absolute_in_storage(real)?;
+    let keys = cpu.storage().keys();
+    let old = keys.get(address, block).bits();
+    keys.reset_bits(address, block, StorageKey::REFERENCE);
+    let referenced = u8::from(old & StorageKey::REFERENCE != 0);
+    let changed = u8::from(old & StorageKey::CHANGE != 0);
+    cpu.psw.condition = referenced << 1 | changed;
+    Ok(())
+}

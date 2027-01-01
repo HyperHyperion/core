@@ -225,6 +225,14 @@ formats! {
         length2: u64 = |i| u64::from(i.byte(1) & 15) + 1,
     }
 
+    /// Two storage operands, in an instruction whose operation code has two bytes.
+    Sse {
+        /// The address of the first operand.
+        a1: Address = |i| i.base::<false>(),
+        /// The address of the second operand.
+        a2: Address = |i| Instruction(i.0 << 16).base::<false>(),
+    }
+
     /// Two registers and a 16-bit immediate operand.
     Rsi {
         /// The first operand.

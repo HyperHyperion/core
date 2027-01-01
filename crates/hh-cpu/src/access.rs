@@ -97,24 +97,30 @@ impl<A: Arch> Cpu<A> {
         self.control[0] & A::PROTECTION_CONTROLS & bit != 0
     }
 
+    /// Returns true if low-address protection prevents a store.
+    ///
+    /// - `address`: the logical address.
+    #[inline(always)]
+    fn is_low_address_protected(&self, address: u64) -> bool {
+        address & !A::LOW_ADDRESSES == 0 && self.protection_control(Cr0::LOW_ADDRESS)
+    }
+
     /// Returns true if the CPU is permitted to access a block.
     ///
     /// - `address`: the logical address.
     /// - `absolute`: the absolute address.
+    /// - `psw_key`: the access key, in the high four bits.
     /// - `access`: the type of access.
     #[inline(always)]
-    fn is_permitted(&self, address: u64, absolute: u64, access: Access) -> bool {
-        if access == Access::Store
-            && address & !A::LOW_ADDRESSES == 0
-            && self.protection_control(Cr0::LOW_ADDRESS)
-        {
+    fn is_permitted(&self, address: u64, absolute: u64, psw_key: u8, access: Access) -> bool {
+        if access == Access::Store && self.is_low_address_protected(address) {
             return false;
         }
-        if self.psw.key == 0 {
+        if psw_key == 0 {
             return true;
         }
         let key = self.storage.keys().get(absolute, A::KEY_BLOCK);
-        if key.access_control() == self.psw.key
+        if key.access_control() == psw_key
             || key.access_control() == 0x90 && self.protection_control(Cr0::STORAGE_OVERRIDE)
         {
             return true;
@@ -135,12 +141,47 @@ impl<A: Arch> Cpu<A> {
         if absolute >= self.storage.size() {
             return Err(ProgramCode::ADDRESSING.into());
         }
-        if !self.is_permitted(address, absolute, access) {
+        if !self.is_permitted(address, absolute, self.psw.key, access) {
             self.protected_address = address & !(Self::BLOCK_SIZE - 1);
             return Err(ProgramCode::PROTECTION.into());
         }
         self.storage.keys().record_access(absolute, A::KEY_BLOCK, access == Access::Store);
         Ok(absolute)
+    }
+
+    /// Changes a real address into an absolute address. An address that main storage
+    /// does not contain causes an addressing exception.
+    ///
+    /// - `real`: the real address.
+    pub fn absolute_in_storage(&self, real: u64) -> Result<u64, Trap> {
+        let absolute = self.absolute(real);
+        if absolute >= self.storage.size() {
+            return Err(ProgramCode::ADDRESSING.into());
+        }
+        Ok(absolute)
+    }
+
+    /// Tells which accesses to an address an access key permits.
+    ///
+    /// - `address`: the logical address.
+    /// - `key`: the access key, in the high four bits.
+    /// - `access`: the type of access.
+    pub fn permits(&self, address: u64, key: u8, access: Access) -> Result<bool, Trap> {
+        let absolute = self.absolute_in_storage(address)?;
+        Ok(self.is_permitted(address, absolute, key, access))
+    }
+
+    /// Writes zeros to a 4K block. Only low-address protection applies.
+    ///
+    /// - `real`: a real address in the block.
+    pub fn clear_block(&mut self, real: u64) -> Result<(), Trap> {
+        let block = real & !0xFFF;
+        let absolute = self.absolute_in_storage(block)?;
+        if self.is_low_address_protected(block) {
+            self.protected_address = block;
+            return Err(ProgramCode::PROTECTION.into());
+        }
+        Ok(self.storage.write(absolute, &[0; 0x1000])?)
     }
 
     /// Finds the absolute addresses of an operand, and examines access to all of

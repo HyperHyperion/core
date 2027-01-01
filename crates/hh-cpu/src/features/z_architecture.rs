@@ -10,6 +10,7 @@
 //! causes an operation exception.
 
 use super::bimodal_addressing::set_addressing_mode;
+use super::control::{load_using_real_address, store_using_real_address};
 use super::handlers::{
     branch_on_count, branch_on_index, compare_and_swap, compare_characters_under_mask,
     convert_to_binary, convert_to_decimal, insert_characters_under_mask, load_control,
@@ -137,6 +138,8 @@ impl Feature<ZArch> for ZArchitecture {
         set.add(Six(0xEC, 0x45), "BRXLG", branch_relative_on_index::<A, u64, false>);
 
         // Program status.
+        set.add(Two(0xB905), "LURAG", load_using_real_address::<A, u64>);
+        set.add(Two(0xB925), "STURG", store_using_real_address::<A, u64>);
         set.add(Two(0x010E), "SAM64", set_addressing_mode::<A, 64>);
         set.add(Two(0xB98D), "EPSW", extract_psw);
         set.add(Two(0xB2B2), "LPSWE", load_program_status_word_extended);

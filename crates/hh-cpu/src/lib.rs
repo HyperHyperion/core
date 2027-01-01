@@ -34,8 +34,9 @@ pub mod operation;
 pub mod packed;
 mod program;
 mod psw;
+mod timer;
 
-pub use arch::{Arch, Esa390, PswSlots, S370, ZArch};
+pub use arch::{Arch, Cr0, Esa390, PswSlots, S370, ZArch};
 pub use cpu::Cpu;
 pub use feature::{Feature, FeatureError, FeatureSet};
 pub use instruction_set::{Execute, Handler, Installer, InstructionSet, Opcode};

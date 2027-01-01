@@ -33,6 +33,8 @@ impl ProgramCode {
     pub const FIXED_POINT_OVERFLOW: Self = Self(0x0008);
     /// A divisor is zero, or a quotient or a binary number does not fit.
     pub const FIXED_POINT_DIVIDE: Self = Self(0x0009);
+    /// The control registers do not permit the instruction.
+    pub const SPECIAL_OPERATION: Self = Self(0x0013);
     /// A `MONITOR CALL` instruction has a class that the control program selected.
     pub const MONITOR_EVENT: Self = Self(0x0040);
 

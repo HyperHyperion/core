@@ -102,12 +102,28 @@ Some instructions have operands of many megabytes, for example `MVCL`. Their han
 
 Thus the registers are always correct when an exception occurs, and an interruption does not wait for a long operand.
 
+The string instructions (`MVST`, `CLST` and `SRST`) stop at the end of a page, as in Hyperion, because Hyperion's tests examine the number of bytes.
+
+## Clock, timers and external interruptions
+
+All CPUs of a machine share one time-of-day clock, `Clock` in `hh-processor`. Each CPU has its own clock comparator and CPU timer. An S/370 CPU also has the interval timer.
+
+The run loop does not examine the timers for each instruction, because it is slow to read the host clock. It examines them at these times:
+
+- After 1024 instructions.
+- After an instruction that sets `Cpu::attention`. An instruction must set it if it can stop the CPU or permit an interruption. Examples are a change of the PSW, of a control register or of a timer.
+
+An instruction that stores a timer calls `Cpu::yield_to_timer` first. Thus a program does not see an expired timer before the interruption occurs.
+
+When the CPU is in a wait state that an interruption can end, `Processor::run` returns. `Processor::wait_time` then gives the time until the next timer interruption, so that the host thread can sleep.
+
 ## Current limits
 
 - The CPU does not contain dynamic address translation. If a program turns it on, the CPU stops with the result `Exit::Unsupported`.
-- The CPU does not contain external, I/O or machine-check interruptions.
+- The clock comparator, the CPU timer and the interval timer cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
+- `SSKE` ignores its mask, because the facilities that use it are not installed.
 - The CPU does not use access registers to select an address space, because it does not translate addresses.
-- The `general`, `extended-translation`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
+- The `general`, `control`, `extended-translation`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed
 

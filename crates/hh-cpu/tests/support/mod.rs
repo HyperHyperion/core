@@ -44,7 +44,8 @@ impl<A: Arch> Machine<A> {
     /// - `features`: the features of the CPU.
     pub fn with_features(features: &FeatureSet<A>) -> Self {
         let storage = Arc::new(MainStorage::new(0x1_0000).unwrap());
-        let mut cpu = Cpu::new(Arc::clone(&storage), Arc::new(features.build().unwrap()));
+        let mut cpu =
+            Cpu::new(Arc::clone(&storage), Arc::default(), Arc::new(features.build().unwrap()));
         let recorder = Recorder::default();
         cpu.observe(Box::new(recorder.clone()));
         let machine = Self { cpu, storage, recorder };

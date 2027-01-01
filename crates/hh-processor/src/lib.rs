@@ -9,7 +9,12 @@
 //! The machine calls [`Processor::run`] with a large budget. Thus the dynamic
 //! call occurs once for many instructions, and not once for each instruction.
 
+mod clock;
+
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+pub use clock::Clock;
 
 /// The reason why [`Processor::run`] returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +77,34 @@ impl<O: Observer + ?Sized> Observer for Arc<Mutex<O>> {
     }
 }
 
+/// The data that identifies a CPU to the guest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CpuIdentity {
+    /// The address of the CPU in the machine.
+    pub address: u16,
+    /// The serial number: 24 bits.
+    pub serial: u32,
+    /// The machine type, for example `0x3090`.
+    pub model: u16,
+    /// The version code.
+    pub version: u8,
+}
+
+impl Default for CpuIdentity {
+    /// Returns the values that Hyperion uses if the configuration has none.
+    fn default() -> Self {
+        Self { address: 0, serial: 1, model: 0x0586, version: 0xFD }
+    }
+}
+
+impl CpuIdentity {
+    /// Returns the identification that `STIDP` stores.
+    pub fn id(&self) -> u64 {
+        let serial = u64::from(self.serial & 0x00FF_FFFF);
+        u64::from(self.version) << 56 | serial << 32 | u64::from(self.model) << 16
+    }
+}
+
 /// One guest CPU.
 pub trait Processor: Send {
     /// Returns the name of the architecture, for example `z/Arch`.
@@ -91,6 +124,15 @@ pub trait Processor: Send {
     ///
     /// - `budget`: the maximum number of instructions.
     fn run(&mut self, budget: u64) -> Exit;
+
+    /// Returns the time until a timer can end the wait state. It returns `None` if
+    /// no timer can end it.
+    fn wait_time(&self) -> Option<Duration>;
+
+    /// Changes the data that identifies the CPU to the guest.
+    ///
+    /// - `identity`: the new data.
+    fn set_identity(&mut self, identity: CpuIdentity);
 
     /// Returns the number of instructions that the CPU completed or tried.
     fn instruction_count(&self) -> u64;
