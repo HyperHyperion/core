@@ -70,7 +70,7 @@ impl<A: Arch> Feature<A> for AccessRegisters {
 /// - `op`: the operands. `r1` is the access register. The general register `r2` contains
 ///   the authorization index.
 fn test_access<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
-    if !A::has_access_register_mode(cpu.control[0]) {
+    if !A::has_address_space_function(cpu.control[0]) {
         return Err(ProgramCode::SPECIAL_OPERATION.into());
     }
     let token = cpu.access_register(op.r1);

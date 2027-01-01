@@ -15,7 +15,7 @@
 use crate::access::{Access, Overlap};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
-use crate::features::handlers::translate_and_test;
+use crate::features::handlers::{copy_left_to_right, translate_and_test};
 use crate::format::Ss;
 use crate::instruction_set::Opcode::One;
 use crate::instruction_set::{Handler, Installer};
@@ -50,29 +50,7 @@ const MAXIMUM: usize = 256;
 fn move_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
     let from = cpu.span(cpu.operand(op.a2), op.length, Access::Fetch)?;
     let to = cpu.span(cpu.operand(op.a1), op.length, Access::Store)?;
-    let mut buffer = [0; MAXIMUM];
-    let bytes = &mut buffer[..op.length as usize];
-    match Overlap::new(&to, &from, op.length) {
-        Overlap::None => cpu.read_span(from, bytes)?,
-        Overlap::Irregular => {
-            let storage = cpu.storage();
-            for offset in 0..op.length {
-                storage.store::<u8>(to.at(offset), storage.load(from.at(offset))?)?;
-            }
-            return Ok(());
-        }
-        Overlap::Distance(distance) => {
-            // The result contains the bytes before the target again and again.
-            let mut filled = distance as usize;
-            cpu.read_span(from, &mut bytes[..filled])?;
-            while filled < bytes.len() {
-                let count = filled.min(bytes.len() - filled);
-                bytes.copy_within(..count, filled);
-                filled += count;
-            }
-        }
-    }
-    cpu.write_span(to, bytes)
+    copy_left_to_right::<A, MAXIMUM>(cpu, to, from, op.length)
 }
 
 /// Changes the bytes of the first operand, one at a time from left to right. It

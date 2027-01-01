@@ -46,6 +46,24 @@ impl ProgramCode {
     /// The program changed to an address space for which the control program requested
     /// an interruption.
     pub const SPACE_SWITCH: Self = Self(0x001C);
+    /// The address of a program in the entry table does not fit in its address mode.
+    pub const PC_TRANSLATION_SPECIFICATION: Self = Self(0x001F);
+    /// The ASN first table has no valid entry for the address-space number.
+    pub const AFX_TRANSLATION: Self = Self(0x0020);
+    /// The ASN second table has no valid entry for the address-space number.
+    pub const ASX_TRANSLATION: Self = Self(0x0021);
+    /// The linkage table has no valid entry for the program-call number.
+    pub const LX_TRANSLATION: Self = Self(0x0022);
+    /// The entry table has no entry for the program-call number.
+    pub const EX_TRANSLATION: Self = Self(0x0023);
+    /// The program is not permitted to use the address space as its primary space.
+    pub const PRIMARY_AUTHORITY: Self = Self(0x0024);
+    /// The program is not permitted to use the address space as its secondary space.
+    pub const SECONDARY_AUTHORITY: Self = Self(0x0025);
+    /// The linkage first table has no valid entry for the program-call number.
+    pub const LFX_TRANSLATION: Self = Self(0x0026);
+    /// The linkage second table has no valid entry for the program-call number.
+    pub const LSX_TRANSLATION: Self = Self(0x0027);
     /// An access register contains a token that is not correct.
     pub const ALET_SPECIFICATION: Self = Self(0x0028);
     /// The access list has no valid entry for the token.
@@ -58,6 +76,20 @@ impl ProgramCode {
     pub const ASTE_SEQUENCE: Self = Self(0x002C);
     /// The program is not permitted to use the access-list entry.
     pub const EXTENDED_AUTHORITY: Self = Self(0x002D);
+    /// The sequence number of the linkage second table is not the same as in register 15.
+    pub const LSTE_SEQUENCE: Self = Self(0x002E);
+    /// The instance number of the address space is not correct.
+    pub const ASTE_INSTANCE: Self = Self(0x002F);
+    /// The linkage stack has no space for a new entry.
+    pub const STACK_FULL: Self = Self(0x0030);
+    /// The linkage stack has no entry.
+    pub const STACK_EMPTY: Self = Self(0x0031);
+    /// The linkage stack is not correct.
+    pub const STACK_SPECIFICATION: Self = Self(0x0032);
+    /// The entry of the linkage stack is not for a branch or a program call.
+    pub const STACK_TYPE: Self = Self(0x0033);
+    /// The control program does not permit a return from the entry of the linkage stack.
+    pub const STACK_OPERATION: Self = Self(0x0034);
     /// The address is too large for the first translation table.
     pub const ASCE_TYPE: Self = Self(0x0038);
     /// The region first table has no valid entry for the address. The codes of the region

@@ -24,6 +24,7 @@ mod reversed;
 mod storage_key;
 mod translation;
 
+use crate::access::{Overlap, Span};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::{Format, Register, RilB, Rr, Rs, Rsy, Rx, Si, Siy};
@@ -604,4 +605,43 @@ where
     u8: Extend<W>,
 {
     a.and(0xFFu8.extend().not()).or(b)
+}
+
+/// Copies bytes, one at a time from left to right, after the CPU examined access to them.
+/// Thus an operand that overlaps can copy its first byte to all others.
+///
+/// - `MAXIMUM`: the maximum number of bytes.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `to`, `from`: the places of the operands.
+/// - `length`: the number of bytes.
+#[inline(always)]
+pub fn copy_left_to_right<A: Arch, const MAXIMUM: usize>(
+    cpu: &Cpu<A>,
+    to: Span,
+    from: Span,
+    length: u64,
+) -> Result<(), Trap> {
+    let mut buffer = [0; MAXIMUM];
+    let bytes = &mut buffer[..length as usize];
+    match Overlap::new(&to, &from, length) {
+        Overlap::None => cpu.read_span(from, bytes)?,
+        Overlap::Irregular => {
+            let storage = cpu.storage();
+            for offset in 0..length {
+                storage.store::<u8>(to.at(offset), storage.load(from.at(offset))?)?;
+            }
+            return Ok(());
+        }
+        Overlap::Distance(distance) => {
+            // The result contains the bytes before the target again and again.
+            let mut filled = distance as usize;
+            cpu.read_span(from, &mut bytes[..filled])?;
+            while filled < bytes.len() {
+                let count = filled.min(bytes.len() - filled);
+                bytes.copy_within(..count, filled);
+                filled += count;
+            }
+        }
+    }
+    cpu.write_span(to, bytes)
 }

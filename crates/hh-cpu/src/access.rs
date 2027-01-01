@@ -247,7 +247,7 @@ impl<A: Arch> Cpu<A> {
     /// - `address`: the logical address.
     /// - `mapping`: the result of address translation.
     #[inline(always)]
-    fn is_low_address_protected(&self, address: u64, mapping: &Mapping) -> bool {
+    pub(crate) fn is_low_address_protected(&self, address: u64, mapping: &Mapping) -> bool {
         address & !A::LOW_ADDRESSES == 0
             && self.protection_control(Cr0::LOW_ADDRESS)
             && !mapping.is_private
@@ -351,7 +351,12 @@ impl<A: Arch> Cpu<A> {
     /// - `mapping`: the result of address translation.
     /// - `access`: the type of access.
     #[cold]
-    fn protection_exception(&mut self, at: Location, mapping: &Mapping, access: Access) -> Trap {
+    pub(crate) fn protection_exception(
+        &mut self,
+        at: Location,
+        mapping: &Mapping,
+        access: Access,
+    ) -> Trap {
         self.access_identification = self.access_identification_of(at.space);
         let mut address = at.address & !(Self::BLOCK_SIZE - 1);
         if access == Access::Store && mapping.is_protected() {
@@ -413,11 +418,12 @@ impl<A: Arch> Cpu<A> {
     /// it. Thus an instruction can find each exception before it changes storage.
     ///
     /// - `at`: the place of the first byte.
-    /// - `length`: the number of bytes, 1 to 256.
+    /// - `length`: the number of bytes, 1 to the size of a block. Thus the operand is
+    ///   in one or two blocks.
     /// - `access`: the type of access.
     #[inline]
     pub fn span(&mut self, at: Location, length: u64, access: Access) -> Result<Span, Trap> {
-        debug_assert!((1..=256).contains(&length));
+        debug_assert!((1..=Self::BLOCK_SIZE).contains(&length));
         let first = self.translate(at, access)?;
         let first_length = self.block_remainder(at.address);
         let second = if length > first_length {

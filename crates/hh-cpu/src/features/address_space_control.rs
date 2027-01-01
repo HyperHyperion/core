@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: QPL-1.0
 // CONTROL.C    (C) Copyright Roger Bowler, 1994-2012
 //              (C) Copyright Jan Jaeger, 1999-2012
-//              (C) and others 2013-2023
+//              (C) and others 2013-2024
 // Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
 // z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // Translated to Rust from control.c, Hyperion commit
@@ -64,39 +64,20 @@ fn space_number(space: u8) -> u8 {
     space >> 7 | space >> 5 & 2
 }
 
-/// Causes an exception if address translation is off.
-///
-/// - `cpu`: the CPU that executes the instruction.
-fn require_translation<A: Arch>(cpu: &Cpu<A>) -> Result<(), Trap> {
-    if A::translates(&cpu.psw) { Ok(()) } else { Err(ProgramCode::SPECIAL_OPERATION.into()) }
-}
-
-/// Causes an exception if translation is off, or if the program does not have the
-/// authority to read the state of the CPU.
-///
-/// - `cpu`: the CPU that executes the instruction.
-fn require_extraction_authority<A: Arch>(cpu: &Cpu<A>) -> Result<(), Trap> {
-    require_translation(cpu)?;
-    if cpu.control[0] & Cr0::EXTRACTION_AUTHORITY != 0 {
-        return Ok(());
-    }
-    cpu.require_supervisor()
-}
-
 /// `SAC`, `SACF`: selects the address space of the operands.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand. Bits of its address are the number of the address space.
 fn set_address_space_control<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     let number = (cpu.address(op.a2) >> 8 & 0xF) as u8;
-    require_translation(cpu)?;
+    cpu.require_translation()?;
     if cpu.control[0] & Cr0::SECONDARY_SPACE == 0 {
         return Err(ProgramCode::SPECIAL_OPERATION.into());
     }
     match number {
         0 | 1 => {}
         2 | 3 if !A::HAS_HOME_SPACE => return Err(ProgramCode::SPECIFICATION.into()),
-        2 if A::has_access_register_mode(cpu.control[0]) => {}
+        2 if A::has_address_space_function(cpu.control[0]) => {}
         2 => return Err(ProgramCode::SPECIAL_OPERATION.into()),
         3 => cpu.require_supervisor()?,
         _ => return Err(ProgramCode::SPECIFICATION.into()),
@@ -122,7 +103,7 @@ fn set_address_space_control<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Tra
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn insert_address_space_control<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
-    require_extraction_authority(cpu)?;
+    cpu.require_extraction_authority()?;
     let number = space_number(cpu.psw.space);
     let value: u32 = cpu.register(op.r1);
     cpu.set_register(op.r1, value & !0xFF00 | u32::from(number) << 8);
@@ -135,7 +116,7 @@ fn insert_address_space_control<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<()
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands. `r2` contains a virtual address.
 fn insert_virtual_storage_key<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
-    require_extraction_authority(cpu)?;
+    cpu.require_extraction_authority()?;
     let at = cpu.register_operand(op.r2);
     let Mapping { real, .. } =
         cpu.map(at).map_err(|fault| cpu.translation_exception(fault, at, None))?;

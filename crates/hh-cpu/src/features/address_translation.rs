@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: QPL-1.0
 // CONTROL.C    (C) Copyright Roger Bowler, 1994-2012
 //              (C) Copyright Jan Jaeger, 1999-2012
-//              (C) and others 2013-2023
+//              (C) and others 2013-2024
 // DAT.C        (C) Copyright Roger Bowler, 1999-2012
 //              (C) and others 2013-2021
 // Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012

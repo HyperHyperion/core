@@ -61,6 +61,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) translation_address: u64,
     /// The access register of the last access that caused an exception.
     pub(crate) access_identification: u8,
+    /// The registers of `MVPG`, if it caused the last access exception.
+    pub(crate) operand_identification: u8,
     /// The saved results of address translation.
     pub(crate) lookaside: LookasideBuffer,
     /// The saved results of access-register translation.
@@ -103,6 +105,7 @@ impl<A: Arch> Cpu<A> {
             prefix: 0,
             translation_address: 0,
             access_identification: 0,
+            operand_identification: 0,
             lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
             access_list: AccessListBuffer::default(),
             member: CpuGroup::join(storage.cpus()),
@@ -387,16 +390,32 @@ impl<A: Arch> Cpu<A> {
     ///   selects the 64-bit mode. Otherwise, the high bit of the low word selects
     ///   the 31-bit mode. S/370 has only the 24-bit mode.
     pub fn branch_and_set_mode(&mut self, address: u64) {
-        let mode = if A::PSW_SIZE == 16 && address & 1 != 0 {
-            AddressMode::Bits64
-        } else if A::HAS_31_BIT_MODE && address & 0x8000_0000 != 0 {
-            AddressMode::Bits31
-        } else {
-            AddressMode::Bits24
-        };
-        self.psw.set_mode(mode);
-        // The mode bit is not part of the address.
-        self.branch(if mode == AddressMode::Bits64 { address ^ 1 } else { address });
+        self.breaking_event = self.sequential_address();
+        self.psw.set_target::<A>(address);
+    }
+
+    /// Changes the address mode, and continues at a different instruction. This function
+    /// cannot start or stop the 64-bit mode.
+    ///
+    /// - `address`: the address of the instruction. In the 64-bit mode, all its bits are the
+    ///   address. Otherwise, the high bit of the low word selects the 31-bit mode.
+    pub fn branch_in_mode(&mut self, address: u64) {
+        if !self.psw.extended {
+            let is_31_bit = A::HAS_31_BIT_MODE && address & 0x8000_0000 != 0;
+            self.psw.set_mode(if is_31_bit { AddressMode::Bits31 } else { AddressMode::Bits24 });
+        }
+        self.branch(address);
+    }
+
+    /// Returns the address of the next instruction, with bits that tell the address mode.
+    /// [`Cpu::branch_and_set_mode`] can use the result.
+    pub fn return_address(&self) -> u64 {
+        self.psw.address
+            | match self.psw.mode() {
+                AddressMode::Bits64 => 1,
+                AddressMode::Bits31 => 0x8000_0000,
+                AddressMode::Bits24 => 0,
+            }
     }
 
     /// Causes the CPU to execute the current instruction again. A long instruction
@@ -415,6 +434,24 @@ impl<A: Arch> Cpu<A> {
         self.instruction_address().wrapping_add_signed(distance) & self.psw.address_mask
     }
 
+    /// Does an action with a different PSW, and then restores the PSW. Use it to access an
+    /// operand with a different access key or address mode.
+    ///
+    /// - `change`: changes the PSW.
+    /// - `action`: the action. It must not change the PSW.
+    #[inline(always)]
+    pub fn with_psw<T>(
+        &mut self,
+        change: impl FnOnce(&mut Psw),
+        action: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let psw = self.psw;
+        change(&mut self.psw);
+        let result = action(self);
+        self.psw = psw;
+        result
+    }
+
     /// Causes an exception if the CPU is in the problem state.
     #[inline(always)]
     pub fn require_supervisor(&self) -> Result<(), Trap> {
@@ -422,6 +459,17 @@ impl<A: Arch> Cpu<A> {
             return Err(ProgramCode::PRIVILEGED_OPERATION.into());
         }
         Ok(())
+    }
+
+    /// Causes an exception if the program is not permitted to use an access key.
+    ///
+    /// - `key`: the access key, in the high four bits.
+    pub fn require_key(&self, key: u8) -> Result<(), Trap> {
+        // Control register 3 has a mask with one bit for each key.
+        if self.control[3] << (key >> 4) & 0x8000_0000 != 0 {
+            return Ok(());
+        }
+        self.require_supervisor()
     }
 
     /// Causes an exception if an address or a register number is not a multiple

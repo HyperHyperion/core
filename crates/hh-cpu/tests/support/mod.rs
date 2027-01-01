@@ -4,6 +4,9 @@
 
 #![allow(dead_code, reason = "each test file uses a part of this module")]
 
+#[allow(unused_imports, unused_macros, reason = "not all test files use the macro")]
+pub mod tables;
+
 use std::sync::{Arc, Mutex};
 
 use hh_cpu::{Arch, Cpu, FeatureSet};

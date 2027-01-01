@@ -22,6 +22,8 @@
 //! The result is a [`Mapping`], or a [`Fault`] that tells why there is none.
 
 mod access_list;
+mod address_space;
+mod dispatchable_unit;
 mod esa390;
 mod lookaside;
 mod s370;
@@ -33,7 +35,11 @@ pub(crate) use lookaside::LookasideBuffer;
 pub(crate) use s370::{invalid_page_bit as invalid_page_bit_s370, walk as walk_s370};
 pub(crate) use z::{LARGE_SEGMENTS, walk as walk_z};
 
+pub(crate) use address_space::{SPACE_NUMBER_REUSE, SUBSPACE_GROUP};
+
 pub use access_list::SecondTableEntry;
+pub use address_space::{AddressSpace, Authority, PrimarySpace};
+pub use dispatchable_unit::DispatchableUnit;
 pub use z::{Segment, is_real_space, segment};
 
 use crate::access::Access;
@@ -160,6 +166,16 @@ impl From<ProgramCode> for Fault {
     }
 }
 
+impl From<Fault> for Trap {
+    /// Makes a trap that does not tell the address. Use it if the interruption does not
+    /// store one.
+    ///
+    /// - `fault`: the fault.
+    fn from(fault: Fault) -> Self {
+        fault.code.into()
+    }
+}
+
 impl<A: Arch> Cpu<A> {
     /// Finds the designation of an address space.
     ///
@@ -245,7 +261,7 @@ impl<A: Arch> Cpu<A> {
     ///
     /// - `M`: the type of the entry.
     /// - `absolute`: the absolute address of the entry.
-    fn table_entry<M: Operand>(&self, absolute: u64) -> Result<M, Fault> {
+    pub(crate) fn table_entry<M: Operand>(&self, absolute: u64) -> Result<M, Fault> {
         let entry = M::load(&self.storage, absolute).map_err(|_| ProgramCode::ADDRESSING)?;
         self.storage.keys().record_access(absolute, A::KEY_BLOCK, false);
         Ok(entry)
