@@ -16,7 +16,7 @@ The project is in early development. **There is no program to download yet, and 
 | Processor | Most instructions work, in all three architectures |
 | Channels | Work |
 | Card devices, printers, consoles and 3270 terminals | Work |
-| Disks | In progress |
+| Disks | Work with uncompressed disk images |
 | Configuration files, operator commands and the emulator program | Planned |
 | Tapes and network devices | Planned |
 

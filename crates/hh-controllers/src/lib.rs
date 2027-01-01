@@ -15,6 +15,8 @@ mod card_punch;
 mod card_reader;
 #[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
 mod device;
+#[cfg(feature = "disk")]
+mod disk;
 #[cfg(feature = "display")]
 mod display;
 #[cfg(feature = "printer")]
@@ -37,6 +39,8 @@ const DEVICE_TYPES: &[&dyn DeviceType] = &[
     &card_punch::CardPunchType,
     #[cfg(feature = "card-reader")]
     &card_reader::CardReaderType,
+    #[cfg(feature = "disk")]
+    &disk::TrackDiskType,
     #[cfg(feature = "display")]
     &display::DisplayType,
     #[cfg(feature = "printer")]

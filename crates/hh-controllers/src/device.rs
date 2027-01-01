@@ -39,6 +39,8 @@ pub enum DeviceClass {
     Console,
     /// Display terminals and their printers.
     Display,
+    /// Disks.
+    Disk,
 }
 
 impl fmt::Display for DeviceClass {
@@ -50,6 +52,7 @@ impl fmt::Display for DeviceClass {
             Self::Printer => "PRT",
             Self::Console => "CON",
             Self::Display => "DSP",
+            Self::Disk => "DASD",
         })
     }
 }

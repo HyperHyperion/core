@@ -66,6 +66,8 @@ pub struct Step {
     count: u16,
     data: Vec<u8>,
     flags: u8,
+    /// The command at which the channel program continues.
+    target: Option<u32>,
 }
 
 impl Step {
@@ -87,7 +89,7 @@ impl Step {
 /// - `code`: the command code.
 /// - `data`: the data.
 pub fn write(code: u8, data: &[u8]) -> Step {
-    Step { code, count: data.len() as u16, data: data.to_vec(), flags: 0 }
+    Step { code, count: data.len() as u16, data: data.to_vec(), flags: 0, target: None }
 }
 
 /// Makes a command that reads data.
@@ -95,7 +97,7 @@ pub fn write(code: u8, data: &[u8]) -> Step {
 /// - `code`: the command code.
 /// - `count`: the number of bytes.
 pub fn read(code: u8, count: u16) -> Step {
-    Step { code, count, data: Vec::new(), flags: 0 }
+    Step { code, count, data: Vec::new(), flags: 0, target: None }
 }
 
 /// Makes a command without data. Its count is one, and an incorrect length is not an error.
@@ -103,6 +105,13 @@ pub fn read(code: u8, count: u16) -> Step {
 /// - `code`: the command code.
 pub fn control(code: u8) -> Step {
     write(code, &[0]).quiet()
+}
+
+/// Makes a command that continues the channel program at a different command.
+///
+/// - `target`: the position of that command.
+pub fn jump(target: u32) -> Step {
+    Step { code: 0x08, count: 1, data: Vec::new(), flags: 0, target: Some(target) }
 }
 
 /// The end of a channel program.
@@ -182,6 +191,7 @@ impl Bench {
             self.storage.write(address.into(), &step.data).unwrap();
             let is_last = index as usize + 1 == steps.len();
             let chain = if is_last || step.flags & CHAIN_DATA != 0 { 0 } else { CHAIN };
+            let address = step.target.map_or(address, |target| PROGRAM + 8 * target);
             let [_, a1, a2, a3] = address.to_be_bytes();
             let [c0, c1] = step.count.to_be_bytes();
             let word = [step.code, a1, a2, a3, step.flags | chain, 0, c0, c1];
