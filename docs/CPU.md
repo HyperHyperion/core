@@ -546,7 +546,18 @@ The results are different from Hyperion in these cases:
 - Hyperion gives condition code 2 if two CPUs execute `SIGP` at the same time. Here, this is not necessary.
 - An initial CPU reset cannot add a CPU to the machine.
 
-The order that changes the architecture is not available at this time.
+### Change of the architecture
+
+A program can change the architecture of the machine between ESA/390 and z/Architecture with an order of `SIGP`. In ESA/390, the feature `z-architecture-mode` (facility bit 1) permits this. All other CPUs must be stopped.
+
+The interpreter selects the architecture when the compiler makes the program. Thus a CPU cannot change its own architecture. `Processor::run` returns `Exit::ChangeMode`, and `Machine::run` then does these steps:
+
+1. It makes new CPUs for the new architecture.
+2. It gets the state of each old CPU as a `CpuState`, which does not depend on the architecture.
+3. It changes the state as the order tells, and gives it to the new CPU.
+4. It continues the run.
+
+If a PSW is not valid in the new architecture, the CPU does a program interruption. ESA/390 does not have control registers with 64 bits. Thus a CPU keeps the high halves and the PSW in `CapturedState`, and a second order can restore them.
 
 ## Information about the machine
 

@@ -265,6 +265,30 @@ impl Psw {
         (psw, if valid { Ok(()) } else { Err(InvalidPsw) })
     }
 
+    /// Changes a PSW in the 8-byte format into the 16-byte format.
+    ///
+    /// - `bytes`: the PSW in storage format.
+    pub(crate) fn lengthen(bytes: &[u8; 8]) -> [u8; 16] {
+        let [b0, b1, b2, b3, rest @ ..] = *bytes;
+        let word = u32::from_be_bytes(rest);
+        let first = [b0, b1 & !Self::EXTENDED_CONTROL, b2, b3];
+        let first = join::<4, 8>(first, (word & 0x8000_0000).to_be_bytes());
+        join(first, u64::from(word & 0x7FFF_FFFF).to_be_bytes())
+    }
+
+    /// Changes a PSW in the 16-byte format into the 8-byte format. The high part of the
+    /// address is lost.
+    ///
+    /// - `bytes`: the PSW in storage format.
+    pub(crate) fn shorten(bytes: &[u8; 16]) -> [u8; 8] {
+        let mut short = [0; 8];
+        short[..4].copy_from_slice(&bytes[..4]);
+        short[4..].copy_from_slice(&bytes[12..]);
+        short[1] |= Self::EXTENDED_CONTROL;
+        short[4] = short[4] & 0x7F | bytes[4] & 0x80;
+        short
+    }
+
     /// Reads the 8-byte PSW that LOAD PSW uses in z/Architecture. It has the
     /// ESA/390 format, and bit 31 can select 64-bit addresses.
     ///

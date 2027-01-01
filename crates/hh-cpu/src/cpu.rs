@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use hh_processor::signals::{Port, SignalGroup};
 use hh_processor::system::System;
-use hh_processor::{Clock, Exit, IgnoreEvents, Observer, Processor};
+use hh_processor::{CapturedState, Clock, CpuState, Exit, IgnoreEvents, Observer, Processor};
 use hh_storage::{CpuGroup, MainStorage, Member};
 
 use crate::arch::{Arch, Cr0};
@@ -66,6 +66,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) breaking_event: u64,
     /// The TOD programmable field. It is a part of each value that `STCKE` stores.
     pub(crate) programmable_field: u16,
+    /// The z/Architecture state of a CPU that is in ESA/390.
+    pub(crate) captured: CapturedState,
     /// The absolute address of the prefix area.
     pub(crate) prefix: u64,
     /// The address and the address space of the last access that caused an exception.
@@ -87,10 +89,10 @@ pub struct Cpu<A: Arch> {
     /// The run loop must examine the CPU state before the next instruction. Set
     /// this after a change that can stop the CPU or permit an interruption.
     pub(crate) attention: bool,
-    count: u64,
+    pub(crate) count: u64,
     pub(crate) timers: Timers,
     pub(crate) clock: Arc<Clock>,
-    system: Arc<System>,
+    pub(crate) system: Arc<System>,
     pub(crate) storage: Arc<MainStorage>,
     instructions: Arc<InstructionSet<A>>,
     pub(crate) observer: Box<dyn Observer>,
@@ -119,6 +121,7 @@ impl<A: Arch> Cpu<A> {
             execute_target: None,
             breaking_event: 1,
             programmable_field: 0,
+            captured: CapturedState::default(),
             prefix: 0,
             translation_address: 0,
             access_identification: 0,
@@ -674,6 +677,7 @@ impl<A: Arch> Processor for Cpu<A> {
         self.length = 0;
         self.breaking_event = 1;
         self.programmable_field = 0;
+        self.captured = CapturedState::default();
         self.float_control = FloatControl::default();
         self.prefix = 0;
         self.control = [0; 16];
@@ -718,6 +722,14 @@ impl<A: Arch> Processor for Cpu<A> {
         self.port = SignalGroup::join(&system.signals, address);
         self.port.set_operating(self.halt != Some(Exit::Stopped));
         self.system = Arc::clone(system);
+    }
+
+    fn into_state(self: Box<Self>) -> CpuState {
+        self.save()
+    }
+
+    fn set_state(&mut self, state: CpuState) {
+        self.replace_state(state);
     }
 
     fn port(&self) -> &Port {
