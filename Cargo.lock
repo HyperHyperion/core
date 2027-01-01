@@ -253,6 +253,7 @@ dependencies = [
 name = "hh-cpu"
 version = "0.1.0"
 dependencies = [
+ "hh-channel",
  "hh-crypto",
  "hh-processor",
  "hh-storage",
@@ -282,6 +283,7 @@ dependencies = [
 name = "hh-machine"
 version = "0.1.0"
 dependencies = [
+ "hh-channel",
  "hh-cpu",
  "hh-processor",
  "hh-storage",
@@ -291,6 +293,7 @@ dependencies = [
 name = "hh-processor"
 version = "0.1.0"
 dependencies = [
+ "hh-channel",
  "hh-crypto",
  "hh-storage",
 ]

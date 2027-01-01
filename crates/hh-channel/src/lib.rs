@@ -10,6 +10,7 @@
 //! Host threads of this crate run the channel programs. Thus a CPU does not wait for a device.
 
 mod area;
+mod channel_set;
 mod command;
 mod control_unit;
 mod execution;
@@ -24,12 +25,13 @@ mod transfer;
 mod view;
 mod workers;
 
+pub use channel_set::ChannelSets;
 pub use command::{CommandFlags, Direction};
 pub use control_unit::{Command, ControlUnit, Sense, code};
 pub use interruption::SubchannelId;
 pub use path_control::{PathControl, PathFlags};
 pub use request::{Request, RequestFlags};
 pub use status::{ChannelStatus, Response, StatusFlags, StatusWord, UnitStatus};
-pub use subchannel::{DeviceLine, Outcome, Subchannel};
+pub use subchannel::{Answer, DeviceLine, Outcome, Subchannel};
 pub use subsystem::{ChannelMode, ChannelSubsystem, Interruption};
 pub use transfer::Transfer;

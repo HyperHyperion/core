@@ -158,6 +158,17 @@ impl PathControl {
         bytes
     }
 
+    /// Returns true if `MODIFY SUBCHANNEL` can use the word. This channel subsystem has no
+    /// zones and no functions for the guest of a guest.
+    pub fn is_permitted(&self) -> bool {
+        const RESERVED: PathFlags = PathFlags(0x4600 | PathFlags::ALTERNATE_BLOCK.0);
+        !self.flags.intersects(RESERVED)
+            && !self.flags.contains(PathFlags::LIMIT)
+            && (self.zone, self.reserved) == (0, 0)
+            && self.guest_flags & Self::GUEST_SUBCLASS == 0
+            && self.options & !Self::CONCURRENT_SENSE == 0
+    }
+
     /// Returns the interruption subclass.
     pub(crate) fn subclass(&self) -> u8 {
         ((self.flags & PathFlags::SUBCLASS).0 >> 11) as u8

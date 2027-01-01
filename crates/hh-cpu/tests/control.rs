@@ -4,14 +4,13 @@
 
 mod support;
 
-use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_cpu::{Arch, Esa390, FeatureSet, S370, ZArch};
 use hh_processor::{Clock, Event, Exit, Observer, Processor, code_page};
 use hh_storage::{KeyBlock, StorageKey};
-use support::{DONE, Machine, hex, running_psw, wait_psw};
+use support::{DONE, Machine, hex, running_psw, system, wait_psw};
 
 /// The wait state at the end of a test program.
 const WAIT: Exit = Exit::Wait { interruptible: false };
@@ -158,7 +157,7 @@ fn prefix_must_be_in_storage() {
 #[test]
 fn cpu_identification() {
     let mut machine = Machine::<ZArch>::new();
-    machine.cpu.connect(&Arc::default(), 3);
+    machine.cpu.connect(&system(), 3);
     // STIDP 0x800; STAP 0x808; STIDP 0x804
     machine.run("B202 0800 B212 0808 B202 0804");
     assert_eq!(machine.take_codes(), [6]);

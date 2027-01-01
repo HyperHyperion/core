@@ -194,11 +194,11 @@ impl Bench {
 
     /// Starts the channel program at [`PROGRAM`].
     ///
-    /// - `flags`: the options of the request. This function adds format 1.
+    /// - `flags`: the options of the request. This function adds format 1 and a channel path.
     pub fn start(&self, flags: RequestFlags) -> Outcome {
         self.subchannel.start(&Request {
             parameter: PARAMETER,
-            flags: flags | RequestFlags::FORMAT_1,
+            flags: flags | RequestFlags::FORMAT_1 | RequestFlags(0x8000),
             program: PROGRAM,
             ..Request::default()
         })
@@ -208,7 +208,7 @@ impl Bench {
     pub fn interruption(&self) -> Interruption {
         loop {
             let seen = *self.arrived.0.lock().unwrap();
-            if let Some(interruption) = self.channels.accept_interruption(u32::MAX) {
+            if let Some(interruption) = self.channels.accept_interruption(u32::MAX, None) {
                 return interruption;
             }
             // The listener uses the same lock. Thus this function must not hold it while it

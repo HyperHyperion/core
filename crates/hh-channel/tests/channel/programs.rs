@@ -199,7 +199,8 @@ fn format_0_has_24_bit_addresses() {
     let bench = bench(2);
     bench.store(PROGRAM, 0x0800_0000_0000_0000 | u64::from(PROGRAM + 16) << 32);
     bench.store(PROGRAM + 16, 0x0200_0000_0000_0002 | u64::from(DATA) << 32);
-    let request = hh_channel::Request { program: PROGRAM, ..Default::default() };
+    let flags = RequestFlags::PATHS;
+    let request = hh_channel::Request { program: PROGRAM, flags, ..Default::default() };
     bench.subchannel.start(&request);
     assert_eq!(summary(&bench.status()), (GOOD, 0, 0, 3));
     assert_eq!(bench.read(u64::from(DATA), 2), [1, 2]);

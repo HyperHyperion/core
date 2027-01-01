@@ -79,6 +79,11 @@ impl Request {
         Self { parameter: word(0), flags, program: word(2), priority, unit_priority }
     }
 
+    /// Returns the channel paths that the channel can use.
+    pub(crate) fn paths(&self) -> u8 {
+        (self.flags & RequestFlags::PATHS).0.to_be_bytes()[2]
+    }
+
     /// Returns the storage key, in the high four bits of the byte.
     pub(crate) fn key(&self) -> u8 {
         (self.flags & RequestFlags::KEY).0.to_be_bytes()[0]

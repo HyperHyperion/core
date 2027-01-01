@@ -88,7 +88,8 @@ impl Machine {
         ];
         let storage = new_storage(DEFAULT_STORAGE_SIZE)?;
         let clock = Arc::new(Clock::default());
-        let (cpus, system) = (Vec::new(), Arc::default());
+        let system = Arc::new(System::new(Arc::clone(&storage), architecture.channel_mode()));
+        let cpus = Vec::new();
         let mut machine = Self { architecture, models, storage, clock, cpus, system, observer };
         machine.set_cpu_count(1)?;
         Ok(machine)
@@ -120,7 +121,7 @@ impl Machine {
     }
 
     /// Lets the CPUs execute instructions, each in its own host thread. It returns when no
-    /// CPU can continue, or after the time limit. The result tells for each CPU why it
+    /// CPU can continue and no channel program runs, or after the time limit. The result tells for each CPU why it
     /// ended. [`Exit::Budget`] means that the CPU can continue.
     ///
     /// - `limit`: the time limit.
@@ -128,7 +129,7 @@ impl Machine {
         let begin = Instant::now();
         loop {
             let remaining = limit.saturating_sub(begin.elapsed());
-            let mut exits = run(&mut self.cpus, &self.system.signals, remaining);
+            let mut exits = run(&mut self.cpus, &self.system, remaining);
             let request = exits.iter().enumerate().find_map(|(index, exit)| match exit {
                 Exit::ChangeMode(change) => Some((index, *change)),
                 _ => None,
@@ -163,6 +164,7 @@ impl Machine {
             new.set_state(state);
         }
         self.architecture = architecture;
+        self.system.channels.set_mode(architecture.channel_mode());
         Ok(())
     }
 
@@ -270,6 +272,7 @@ impl Machine {
             return self.set_architecture(Architecture::Esa390);
         }
         self.cpus.iter_mut().for_each(|cpu| cpu.reset());
+        self.system.channels.reset();
         Ok(())
     }
 
@@ -290,8 +293,8 @@ impl Machine {
         Ok(())
     }
 
-    /// Replaces the CPUs. The general registers do not change. If the function
-    /// returns an error, the machine does not change.
+    /// Replaces the CPUs, and resets the channel subsystem. The general registers do not
+    /// change. If the function returns an error, the machine does not change.
     ///
     /// - `count`: the number of new CPUs.
     /// - `architecture`: the architecture of the new CPUs.
@@ -303,6 +306,9 @@ impl Machine {
         storage: Arc<MainStorage>,
     ) -> Result<(), MachineError> {
         let mut cpus = self.build_cpus(count, architecture, &storage)?;
+        self.system.channels.reset();
+        self.system.channels.set_mode(architecture.channel_mode());
+        self.system.channels.set_storage(Arc::clone(&storage));
         // The addresses agree with `MAX_CPUS`.
         for (address, cpu) in (0..).zip(&mut cpus) {
             cpu.connect(&self.system, address);

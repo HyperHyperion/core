@@ -2,14 +2,15 @@
 
 //! Runs the CPUs of a machine, each in its own host thread.
 //!
-//! A CPU that cannot continue waits for a signal from a different CPU. The run ends when all
-//! CPUs wait and no signal is pending, because then nothing can start a CPU.
+//! A CPU that cannot continue waits for a signal from a different CPU, or for an interruption
+//! from a channel. The run ends when all CPUs wait, no signal is pending and no channel program
+//! runs, because then nothing can start a CPU.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hh_processor::signals::SignalGroup;
+use hh_processor::system::System;
 use hh_processor::{Exit, Processor};
 
 /// The number of instructions between two tests of the time limit.
@@ -17,7 +18,7 @@ const BUDGET: u64 = 1_000_000;
 
 /// The data that the host threads of one run share.
 struct Run<'a> {
-    signals: &'a SignalGroup,
+    system: &'a System,
     /// The number of CPUs that can continue, or `None` after the end of the run.
     active: Mutex<Option<usize>>,
     begin: Instant,
@@ -35,7 +36,7 @@ impl Run<'_> {
     /// - `active`: the number of CPUs that can continue.
     fn end(&self, active: &mut Option<usize>) {
         *active = None;
-        self.signals.wake_all();
+        self.system.signals.wake_all();
     }
 
     /// Runs one CPU until the end of the run.
@@ -75,8 +76,11 @@ impl Run<'_> {
             let mut active = self.active();
             *active = active.map(|count| count - 1);
             // A CPU becomes active before it acknowledges a signal, and it needs the lock to
-            // become active. Thus the result of `has_news` stays correct.
-            if *active == Some(0) && !self.signals.has_news() {
+            // become active. Thus the result of `has_news` stays correct. The channels send
+            // their last signal before or after the change of `is_busy`, and this also ends the
+            // wait below.
+            let can_change = || self.system.channels.is_busy() || self.system.signals.has_news();
+            if *active == Some(0) && !can_change() {
                 self.end(&mut active);
             }
             if active.is_none() {
@@ -94,15 +98,11 @@ impl Run<'_> {
 /// last exit of each CPU.
 ///
 /// - `cpus`: the CPUs.
-/// - `signals`: the group that connects them.
+/// - `system`: the data that the CPUs share.
 /// - `limit`: the time limit.
-pub(crate) fn run(
-    cpus: &mut [Box<dyn Processor>],
-    signals: &SignalGroup,
-    limit: Duration,
-) -> Vec<Exit> {
+pub(crate) fn run(cpus: &mut [Box<dyn Processor>], system: &System, limit: Duration) -> Vec<Exit> {
     let active = Mutex::new(Some(cpus.len()));
-    let run = &Run { signals, active, begin: Instant::now(), limit };
+    let run = &Run { system, active, begin: Instant::now(), limit };
     let Some((first, others)) = cpus.split_first_mut() else { return Vec::new() };
     thread::scope(|scope| {
         let others: Vec<_> =

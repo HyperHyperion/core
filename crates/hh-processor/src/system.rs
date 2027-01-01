@@ -16,8 +16,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
+use hh_channel::{ChannelMode, ChannelSubsystem};
 use hh_crypto::{IDENTIFICATION, WrappingKeys};
-use hh_storage::ExpandedStorage;
+use hh_storage::{ExpandedStorage, MainStorage};
 
 use crate::code_page;
 use crate::signals::SignalGroup;
@@ -170,26 +171,34 @@ pub struct System {
     pub signals: Arc<SignalGroup>,
     /// The topology of the CPUs.
     pub topology: Topology,
+    /// Runs the channel programs. It wakes all CPUs when there is a new interruption.
+    pub channels: ChannelSubsystem,
     identity: RwLock<Arc<Identity>>,
     wrapping_keys: RwLock<Arc<WrappingKeys>>,
     expanded_storage: RwLock<Option<Arc<ExpandedStorage>>>,
 }
 
-impl Default for System {
-    /// Makes the data for a machine with the default identity.
-    fn default() -> Self {
+impl System {
+    /// Makes the data for a machine with the default identity and no devices.
+    ///
+    /// - `storage`: the main storage of the machine.
+    /// - `mode`: the type of the channels.
+    pub fn new(storage: Arc<MainStorage>, mode: ChannelMode) -> Self {
         let identity = Identity::default();
+        let signals = Arc::<SignalGroup>::default();
+        let channels = ChannelSubsystem::new(storage, mode);
+        let listener = Arc::clone(&signals);
+        channels.on_interruption(move || listener.wake_all());
         Self {
-            signals: Arc::default(),
+            signals,
+            channels,
             topology: Topology::default(),
             wrapping_keys: RwLock::new(Arc::new(identity.make_wrapping_keys())),
             identity: RwLock::new(Arc::new(identity)),
             expanded_storage: RwLock::default(),
         }
     }
-}
 
-impl System {
     /// Returns the data that identifies the machine.
     pub fn identity(&self) -> Arc<Identity> {
         Arc::clone(&self.identity.read().unwrap_or_else(PoisonError::into_inner))

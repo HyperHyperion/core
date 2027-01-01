@@ -4,6 +4,7 @@
 
 #![allow(dead_code, reason = "each test file uses a part of this module")]
 
+pub mod device;
 pub mod spaces;
 #[allow(unused_imports, unused_macros, reason = "not all test files use the macro")]
 pub mod tables;
@@ -11,9 +12,11 @@ pub mod vector;
 
 use std::sync::{Arc, Mutex};
 
+use hh_channel::ChannelMode;
 use hh_cpu::float::FloatControl;
 use hh_cpu::format::Register;
 use hh_cpu::{Arch, Cpu, FeatureSet};
+use hh_processor::system::System;
 use hh_processor::{Event, Exit, Observer, Processor};
 use hh_storage::MainStorage;
 
@@ -148,6 +151,12 @@ pub fn run_float<A: Arch>(
     machine.cpu.run(1);
     let code = machine.take_codes().first().copied().unwrap_or(0);
     (machine, code)
+}
+
+/// Makes the data that a group of CPUs shares. Its channels have a small storage of their own.
+pub fn system() -> Arc<System> {
+    let storage = MainStorage::new(hh_storage::PAGE_SIZE).unwrap();
+    Arc::new(System::new(Arc::new(storage), ChannelMode::ZArchitecture))
 }
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.

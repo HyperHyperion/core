@@ -181,6 +181,14 @@ impl StatusWord {
         bytes
     }
 
+    /// Returns the channel status word of S/370. Its first byte contains the access key.
+    pub fn to_channel_status(self) -> [u8; 8] {
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&self.to_bytes()[4..]);
+        bytes[0] = self.flags.0.to_be_bytes()[0];
+        bytes
+    }
+
     /// Sets the bits to zero that `TEST SUBCHANNEL` clears. It returns true if a status was
     /// pending.
     pub(crate) fn acknowledge(&mut self) -> bool {
@@ -213,8 +221,8 @@ pub struct Response {
     pub extended_control: [u8; 32],
 }
 
-/// The last-used path of the only channel path that a device has.
-const PATH: u8 = 0x80;
+/// The mask of the only channel path that a device has.
+pub(crate) const PATH: u8 = 0x80;
 
 impl Response {
     /// The number of bytes in the block.

@@ -93,12 +93,16 @@ impl CpuState {
 
 #[cfg(test)]
 mod tests {
+    use hh_channel::ChannelMode;
+    use hh_storage::{MainStorage, PAGE_SIZE};
+
     use super::*;
     use crate::signals::SignalGroup;
 
     /// Makes a state in which all control registers have the same value.
     fn state() -> CpuState {
-        let system = Arc::<System>::default();
+        let storage = MainStorage::new(PAGE_SIZE).unwrap();
+        let system = Arc::new(System::new(Arc::new(storage), ChannelMode::ZArchitecture));
         CpuState {
             psw: [7; 16],
             is_stopped: true,

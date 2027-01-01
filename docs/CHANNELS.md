@@ -28,6 +28,18 @@ The crate `hh-channel` contains the channel subsystem. It uses `hh-storage`. It 
 
 A subchannel is in the queue of interruptions one time at most. After a CPU accepts an interruption, the subchannel does not go into the queue again until the program tests it.
 
+## Channels of S/370
+
+An S/370 program uses a device number, not a subchannel. `Subchannel` has four functions for it: `start_io`, `resume_io`, `test_io` and `halt_io`. They return an `Answer`, which contains the condition code and the status that the CPU stores as the channel status word. An accepted interruption also gives its status to the CPU immediately.
+
+`SIO` examines the first command on the CPU thread. If the command is not correct, the program gets the status with condition code 1, and there is no interruption. `SIOF` does not examine the command.
+
+Each CPU uses the channels of one channel set. `ChannelSets` contains the CPU of each set. At the start, CPU 0 has set 0, CPU 1 has set 1, and so on.
+
+## End of a run
+
+`ChannelSubsystem::is_busy` tells if a channel program runs. The machine uses it to find if a CPU that waits can still get an interruption. The channel subsystem calls its listener for a new interruption, and when the last channel program ends.
+
 ## Movement of data
 
 A control unit does not know how the program divides its storage. It calls `put` or `take` one or more times for one command. `Transfer` does this work:
@@ -57,6 +69,8 @@ The trait contains the commands `NO OPERATION`, `SENSE` and `SENSE ID`. A device
 - In Hyperion, a write command that does not use all its data never has an incorrect length. In HyperHyperion it has one, as the architecture tells.
 - If a program halts or clears a subchannel while a device does a command, the status is pending after the device stops. In Hyperion the status is pending immediately, although the device continues.
 - A command with a data chain and a count of zero is a program check in both command formats.
+- `SIO` with an incorrect first command gives condition code 1 and no interruption. Hyperion gives condition code 0, and then an interruption.
+- `HIO` for a device that operates always gives condition code 1 and status bytes of zero. In Hyperion, most devices give condition code 2.
 - A device cannot ask for attention while its channel program is suspended. It must try again later.
 
 ## Speed
@@ -81,5 +95,5 @@ Most of the time for a short channel program is the time in which the host start
 ## Not complete
 
 - The channel measurement block
-- The channel report words
+- The channel report words, and the instructions `STCRW`, `RCHP`, `SCHM` and `CHSC`
 - Interpretive execution with I/O

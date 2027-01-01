@@ -53,6 +53,8 @@ impl ProgramCode {
     pub const TRANSLATION_SPECIFICATION: Self = Self(0x0012);
     /// The control registers do not permit the instruction.
     pub const SPECIAL_OPERATION: Self = Self(0x0013);
+    /// An operand of an input/output instruction is not correct.
+    pub const OPERAND: Self = Self(0x0015);
     /// A constrained transaction did not obey its rules.
     pub const TRANSACTION_CONSTRAINT: Self = Self(0x0018);
     /// A vector instruction found an exception that the program did not mask.

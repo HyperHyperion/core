@@ -117,12 +117,15 @@ impl Interruptions {
     /// Removes the first subchannel of the permitted classes from the queue, and returns it.
     ///
     /// - `mask`: one bit for each permitted class.
-    pub(crate) fn take(&self, mask: u32) -> Option<SubchannelId> {
+    /// - `set`: the permitted subchannel set, or `None` for all sets.
+    pub(crate) fn take(&self, mask: u32, set: Option<u8>) -> Option<SubchannelId> {
         if self.classes() & mask == 0 {
             return None;
         }
         let mut waiting = self.lock();
-        let at = waiting.iter().position(|entry| Waiting::bit(entry.class) & mask != 0)?;
+        let at = waiting.iter().position(|entry| {
+            Waiting::bit(entry.class) & mask != 0 && set.is_none_or(|set| set == entry.id.set)
+        })?;
         let entry = waiting.remove(at);
         self.publish(&waiting);
         Some(entry.id)
