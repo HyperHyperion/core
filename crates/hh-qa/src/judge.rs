@@ -54,6 +54,8 @@ struct Testcase {
     expects_timeout: bool,
     /// The code of the last program interruption.
     program: Option<u16>,
+    /// The instruction that caused the last program interruption.
+    instruction: Vec<u8>,
     /// The program interruption code that the script expects.
     expected_program: Option<u16>,
     /// The last line of the last storage display: a maximum of 16 bytes.
@@ -116,8 +118,10 @@ impl Judge {
     /// Records a program interruption.
     ///
     /// - `code`: the interruption code.
-    pub fn program_interruption(&mut self, code: u16) {
+    /// - `instruction`: the instruction that caused it, if it is known.
+    pub fn program_interruption(&mut self, code: u16, instruction: Vec<u8>) {
         self.test.program = Some(code);
+        self.test.instruction = instruction;
     }
 
     /// Records that the CPU entered a wait state that no interruption can end.
@@ -242,9 +246,11 @@ impl Judge {
     /// - `no_wait`: the test case does not start the CPU.
     fn done(&mut self, no_wait: bool) {
         let Testcase { program, expected_program, stopped, .. } = self.test;
+        let instruction = hex(&self.test.instruction);
         self.check(program == expected_program, || {
             let text = |code: Option<u16>| code.map_or("none".to_owned(), |c| format!("{c:04X}"));
-            format!("program interruption: want {}, got {}", text(expected_program), text(program))
+            let (want, got) = (text(expected_program), text(program));
+            format!("program interruption: want {want}, got {got} (instruction {instruction})")
         });
         self.check(stopped || no_wait, || "the program did not enter a wait state".to_owned());
         self.verdict.completed += 1;
@@ -318,7 +324,7 @@ mod tests {
             let mut judge = Judge::default();
             judge.order("*Program", expected).unwrap();
             if let Some(code) = actual {
-                judge.program_interruption(code);
+                judge.program_interruption(code, Vec::new());
             }
             judge.wait_state(&[0, 2, 0, 0, 0, 0, 0xDE, 0xAD]);
             failures(judge, &["*Done"])

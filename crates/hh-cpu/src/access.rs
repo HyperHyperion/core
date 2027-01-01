@@ -18,7 +18,7 @@ use hh_storage::{Addressing, KeyBlock};
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
 use crate::format::Instruction;
-use crate::operand::Operand;
+use crate::operand::{Operand, Word};
 use crate::program::{ProgramCode, Trap};
 
 /// What the CPU does with a storage operand.
@@ -153,7 +153,7 @@ impl<A: Arch> Cpu<A> {
     pub fn span(&mut self, address: u64, length: u64, access: Access) -> Result<Span, Trap> {
         debug_assert!((1..=256).contains(&length));
         let first = self.translate(address, access)?;
-        let first_length = Self::BLOCK_SIZE - address % Self::BLOCK_SIZE;
+        let first_length = self.block_remainder(address);
         let second = if length > first_length {
             let next = address.wrapping_add(first_length) & self.psw.address_mask;
             self.translate(next, access)?
@@ -161,6 +161,14 @@ impl<A: Arch> Cpu<A> {
             first
         };
         Ok(Span { first, first_length, second })
+    }
+
+    /// Returns the number of bytes from an address to the end of its block.
+    ///
+    /// - `address`: the logical address.
+    #[inline(always)]
+    pub fn block_remainder(&self, address: u64) -> u64 {
+        Self::BLOCK_SIZE - address % Self::BLOCK_SIZE
     }
 
     /// Returns true if an operand is in one block.
@@ -224,8 +232,25 @@ impl<A: Arch> Cpu<A> {
         Ok(())
     }
 
+    /// Replaces a storage operand if it is equal to an expected value, as one
+    /// interlocked operation. It returns the operand before the change.
+    ///
+    /// - `address`: the logical address. It must be a multiple of the size.
+    /// - `expected`: the value that the operand must have.
+    /// - `new`: the new value.
+    pub fn compare_and_swap<W: Word>(
+        &mut self,
+        address: u64,
+        expected: W,
+        new: W,
+    ) -> Result<W, Trap> {
+        self.require_alignment(address, W::SIZE)?;
+        let absolute = self.translate(address, Access::Store)?;
+        Ok(expected.compare_and_swap(new, &self.storage, absolute)?)
+    }
+
     /// Changes one byte in storage as one interlocked operation, and returns the
-    /// new byte.
+    /// byte before the change.
     ///
     /// - `address`: the logical address of the byte.
     /// - `change`: calculates the new byte from the old byte.

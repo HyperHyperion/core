@@ -9,8 +9,16 @@
 //! This version does not contain all of them. Each instruction that is missing
 //! causes an operation exception.
 
-use super::handlers::{branch_on_count, load_multiple, multiply_single, store, store_multiple};
-use super::relative_immediate::{branch_relative_on_count, test_register_under_mask};
+use super::bimodal_addressing::set_addressing_mode;
+use super::handlers::{
+    branch_on_count, branch_on_index, compare_and_swap, compare_characters_under_mask,
+    convert_to_binary, convert_to_decimal, insert_characters_under_mask, load_control,
+    load_multiple, multiply_single, store, store_characters_under_mask, store_control,
+    store_multiple,
+};
+use super::relative_immediate::{
+    branch_relative_on_count, branch_relative_on_index, test_register_under_mask,
+};
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
@@ -74,6 +82,13 @@ impl Feature<ZArch> for ZArchitecture {
         set.add(Six(0xEB, 0x04), "LMG", load_multiple::<A, u64, true>);
         set.add(Six(0xEB, 0x24), "STMG", store_multiple::<A, u64, true>);
 
+        set.add(Six(0xEB, 0x80), "ICMH", insert_characters_under_mask::<A, true, true>);
+        set.add(Six(0xEB, 0x2C), "STCMH", store_characters_under_mask::<A, true, true>);
+        set.add(Six(0xEB, 0x20), "CLMH", compare_characters_under_mask::<A, true, true>);
+        set.add(Six(0xEB, 0x30), "CSG", compare_and_swap::<A, u64, true>);
+        set.add(Six(0xEB, 0x2F), "LCTLG", load_control::<A, u64, true>);
+        set.add(Six(0xEB, 0x25), "STCTG", store_control::<A, u64, true>);
+
         // Arithmetic.
         set.add(Two(0xB900), "LPGR", calculate::<A, Rre, u64, u64>(load_positive));
         set.add(Two(0xB901), "LNGR", calculate::<A, Rre, u64, u64>(load_negative));
@@ -94,6 +109,9 @@ impl Feature<ZArch> for ZArchitecture {
         pair!(set, 0x0C, ("MSGR", "MSG"), replace::<u64>(multiply_single));
         pair!(set, 0x1C, ("MSGFR", "MSGF"), replace::<i32>(multiply_single));
 
+        set.add(Six(0xE3, 0x0E), "CVBG", convert_to_binary::<A, u64, true>);
+        set.add(Six(0xE3, 0x2E), "CVDG", convert_to_decimal::<A, u64, true>);
+
         // Comparisons and bit operations.
         pair!(set, 0x20, ("CGR", "CG"), test::<u64>(compare));
         pair!(set, 0x30, ("CGFR", "CGF"), test::<i32>(compare));
@@ -113,6 +131,14 @@ impl Feature<ZArch> for ZArchitecture {
         set.add(Nibble(0xA7, 0xF), "CGHI", test::<A, Ri, u64, i16>(compare));
         set.add(Six(0xE3, 0x46), "BCTG", branch_on_count::<A, u64, true>);
 
+        set.add(Six(0xEB, 0x44), "BXHG", branch_on_index::<A, u64, true, true>);
+        set.add(Six(0xEB, 0x45), "BXLEG", branch_on_index::<A, u64, true, false>);
+        set.add(Six(0xEC, 0x44), "BRXHG", branch_relative_on_index::<A, u64, true>);
+        set.add(Six(0xEC, 0x45), "BRXLG", branch_relative_on_index::<A, u64, false>);
+
+        // Program status.
+        set.add(Two(0x010E), "SAM64", set_addressing_mode::<A, 64>);
+        set.add(Two(0xB98D), "EPSW", extract_psw);
         set.add(Two(0xB2B2), "LPSWE", load_program_status_word_extended);
     }
 }
@@ -128,4 +154,19 @@ fn load_program_status_word_extended(cpu: &mut Cpu<ZArch>, op: S) -> Result<(), 
     let mut bytes = [0; 16];
     cpu.fetch_bytes(address, &mut bytes)?;
     cpu.load_psw(ZArch::decode_psw(&bytes))
+}
+
+/// `EPSW`: writes the first two words of the PSW to registers. If the second
+/// operand is register 0, the instruction writes only the first word.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+fn extract_psw(cpu: &mut Cpu<ZArch>, op: Rre) -> Result<(), Trap> {
+    let psw = cpu.psw.to_16_bytes();
+    let word = |start: usize| psw[start..start + 4].iter().fold(0, |w, &b| w << 8 | u32::from(b));
+    cpu.set_register(op.r1, word(0));
+    if op.r2.index() != 0 {
+        cpu.set_register(op.r2, word(4));
+    }
+    Ok(())
 }

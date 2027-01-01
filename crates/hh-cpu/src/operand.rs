@@ -113,11 +113,27 @@ pub trait Word: Operand + Ord + Default + Extend<Self> {
 
     /// Returns the number with all bits inverted.
     fn not(self) -> Self;
+
+    /// Returns the number as a signed number.
+    fn to_signed(self) -> i64;
+
+    /// Replaces an integer in storage if it is equal to `self`, as one
+    /// interlocked operation. It returns the integer before the change.
+    ///
+    /// - `new`: the new value.
+    /// - `storage`: main storage.
+    /// - `address`: the absolute address, a multiple of the size.
+    fn compare_and_swap(
+        self,
+        new: Self,
+        storage: &MainStorage,
+        address: u64,
+    ) -> Result<Self, Addressing>;
 }
 
 /// Implements [`Word`] for the two register sizes.
 macro_rules! word {
-    ($($type:ty, $register:ident => $into:expr);* $(;)?) => {$(
+    ($($type:ty as $signed:ty, $register:ident => $into:expr);* $(;)?) => {$(
         impl Word for $type {
             const BITS: u32 = <$type>::BITS;
             const SIGN: Self = 1 << (<$type>::BITS - 1);
@@ -157,13 +173,28 @@ macro_rules! word {
             fn not(self) -> Self {
                 !self
             }
+
+            #[inline(always)]
+            fn to_signed(self) -> i64 {
+                (self as $signed).into()
+            }
+
+            #[inline(always)]
+            fn compare_and_swap(
+                self,
+                new: Self,
+                storage: &MainStorage,
+                address: u64,
+            ) -> Result<Self, Addressing> {
+                storage.compare_and_swap(address, self, new)
+            }
         }
     )*};
 }
 
 word! {
-    u32, register => |value, register| register & 0xFFFF_FFFF_0000_0000 | u64::from(value);
-    u64, _register => |value, _| value;
+    u32 as i32, register => |value, register| register & 0xFFFF_FFFF_0000_0000 | u64::from(value);
+    u64 as i64, _register => |value, _| value;
 }
 
 /// An operand that the CPU extends to the size of a register part.

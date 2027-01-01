@@ -28,8 +28,10 @@ pub mod features;
 pub mod format;
 mod instruction_set;
 mod interruption;
+pub mod long_operand;
 pub mod operand;
 pub mod operation;
+pub mod packed;
 mod program;
 mod psw;
 

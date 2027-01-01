@@ -24,8 +24,6 @@ use crate::cpu::Cpu;
 use crate::format::SecondOperand;
 use crate::instruction_set::Handler;
 use crate::operand::{Extend, Word};
-use crate::program::ProgramCode;
-use crate::psw::Psw;
 
 /// The result of an operation that sets the condition code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,11 +216,7 @@ pub fn calculate<A: Arch, F: SecondOperand, W: Word, M: Extend<W>>(
         let second = op.second::<A, M>(cpu)?.extend();
         let outcome = operation(cpu.register(op.first()), second);
         cpu.set_register(op.first(), outcome.value);
-        cpu.psw.condition = outcome.condition;
-        if outcome.overflow && cpu.psw.program_mask & Psw::FIXED_POINT_OVERFLOW != 0 {
-            return Err(ProgramCode::FIXED_POINT_OVERFLOW.into());
-        }
-        Ok(())
+        cpu.complete(outcome)
     }
 }
 

@@ -35,6 +35,12 @@ impl AddressMode {
             Self::Bits64 => u64::MAX,
         }
     }
+
+    /// Returns true for the 64-bit address mode.
+    #[inline(always)]
+    pub const fn is_64_bit(self) -> bool {
+        matches!(self, Self::Bits64)
+    }
 }
 
 /// The program status word, divided into its fields.
@@ -112,6 +118,15 @@ impl Psw {
             (false, true) => AddressMode::Bits31,
             (false, false) => AddressMode::Bits24,
         }
+    }
+
+    /// Changes the address mode.
+    ///
+    /// - `mode`: the new mode.
+    pub(crate) fn set_mode(&mut self, mode: AddressMode) {
+        self.extended = mode == AddressMode::Bits64;
+        self.basic = mode != AddressMode::Bits24;
+        self.address_mask = mode.mask();
     }
 
     /// Returns true if the PSW has all bits of `bits` in its state.
