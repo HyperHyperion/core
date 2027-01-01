@@ -1,0 +1,665 @@
+// SPDX-License-Identifier: QPL-1.0
+// CHANNEL.C    (C) Copyright Roger Bowler,    1999-2012
+//              (C) Copyright Jan Jaeger,      1999-2012
+//              (C) Copyright Mark L. Gaubatz, 2010, 2013
+//              (C) and others 2013-2023
+//      (C) Copyright Jan Jaeger, 1999-2012
+//      (C) Copyright Mark L. Gaubatz, 2010, 2013
+// IO.C         (C) Copyright Roger Bowler, 1994-2012
+//              (C) Copyright Jan Jaeger, 1999-2012
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
+// Translated to Rust from channel.c and io.c, Hyperion commit
+// e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
+
+//! The state of one subchannel, and the functions of the program for it.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use crate::command::{Direction, Program};
+use crate::control_unit::ControlUnit;
+use crate::execution::{self, Completion};
+use crate::interruption::{SubchannelId, Waiting};
+use crate::path_control::{PathControl, PathFlags};
+use crate::request::{Request, RequestFlags};
+use crate::status::{ChannelStatus, Response, StatusFlags, StatusWord, UnitStatus};
+use crate::subsystem::Shared;
+use crate::transfer::{Monitor, Suspension};
+
+/// The result of a function that the program requested.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The subchannel accepted the function.
+    Accepted,
+    /// The program must first test the subchannel.
+    StatusPending,
+    /// The subchannel cannot do the function now.
+    Busy,
+    /// There is no device, or the subchannel is not enabled.
+    NotOperational,
+}
+
+impl Outcome {
+    /// Returns the condition code.
+    pub fn condition_code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// The position of a channel program in its life.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Phase {
+    /// There is no channel program.
+    #[default]
+    Idle,
+    /// The channel program waits for a host thread.
+    Queued,
+    /// A host thread runs the channel program.
+    Running,
+    /// The channel program waits for the resume function.
+    Suspended,
+}
+
+/// The data of a subchannel that can change.
+#[derive(Debug)]
+struct State {
+    path: PathControl,
+    request: Request,
+    /// The status at the end of a channel program.
+    response: Response,
+    /// The status of a program-controlled interruption.
+    controlled: StatusWord,
+    /// The status that the device supplied without a request.
+    attention: StatusWord,
+    /// A CPU accepted an interruption, and the program did not test the subchannel after it.
+    needs_test: bool,
+    phase: Phase,
+    /// The number of the channel program. It also changes when the subchannel ends a channel
+    /// program before the host thread does. Thus the thread sees that its result is too late.
+    run: u64,
+    /// The device must forget its state before it does the next channel program.
+    must_reset_unit: bool,
+}
+
+impl State {
+    /// Returns true if a status is pending.
+    fn is_pending(&self) -> bool {
+        [&self.response.status, &self.controlled, &self.attention]
+            .iter()
+            .any(|status| status.is_pending())
+    }
+
+    /// Returns the status word that the program gets first.
+    fn first_status(&mut self) -> &mut StatusWord {
+        if self.controlled.is_pending() {
+            &mut self.controlled
+        } else if !self.response.status.is_pending() && self.attention.is_pending() {
+            &mut self.attention
+        } else {
+            &mut self.response.status
+        }
+    }
+
+    /// Returns the flags of the main status word.
+    fn flags(&mut self) -> &mut StatusFlags {
+        &mut self.response.status.flags
+    }
+
+    /// Returns to the state without a channel program.
+    fn stop(&mut self) {
+        self.phase = Phase::Idle;
+        self.run += 1;
+    }
+
+    /// Completes the halt function.
+    fn complete_halt(&mut self) {
+        self.stop();
+        let flags = self.flags();
+        flags.remove(StatusFlags::QUEUES_ACTIVE | StatusFlags::HALT_PENDING);
+        flags.remove(StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE);
+        *flags |= StatusFlags::HALT | StatusFlags::PENDING;
+    }
+
+    /// Completes the clear function.
+    fn complete_clear(&mut self) {
+        self.stop();
+        self.forget_status();
+        self.path.operational_paths = 0xFF;
+        (self.path.last_path, self.path.failed_paths) = (0, 0);
+        let flags = StatusFlags::CLEAR | StatusFlags::PENDING;
+        self.response = Response::new(StatusWord { flags, ..StatusWord::default() });
+    }
+
+    /// Removes the status that the clear function removes.
+    fn forget_status(&mut self) {
+        self.controlled = StatusWord::default();
+        self.attention = StatusWord::default();
+        self.response.status.flags.remove(StatusFlags::CONTROL);
+        self.needs_test = false;
+    }
+}
+
+/// One subchannel, and the device that it has.
+pub struct Subchannel {
+    id: SubchannelId,
+    shared: Arc<Shared>,
+    state: Mutex<State>,
+    /// The control unit. A thread that locks it must not hold the lock of `state`.
+    unit: Mutex<Option<Box<dyn ControlUnit>>>,
+    /// The number of the last channel program that must stop.
+    stopped: AtomicU64,
+    /// The value of `stopped` changed.
+    stop_arrived: Condvar,
+}
+
+/// The functions that the program can request.
+impl Subchannel {
+    /// Returns the name of the subchannel.
+    pub fn id(&self) -> SubchannelId {
+        self.id
+    }
+
+    /// Returns the number of the device.
+    pub fn device(&self) -> u16 {
+        self.lock().path.device
+    }
+
+    /// Returns true if the subchannel has a device.
+    pub fn is_valid(&self) -> bool {
+        self.lock().path.flags.contains(PathFlags::VALID)
+    }
+
+    /// Returns the path management control word and the subchannel status word.
+    pub fn store(&self) -> (PathControl, StatusWord) {
+        let state = self.lock();
+        let is_controlled = state.controlled.is_pending();
+        (state.path, if is_controlled { state.controlled } else { state.response.status })
+    }
+
+    /// Changes the path management control word.
+    ///
+    /// - `new`: the new word. Only the fields that the program can change have an effect.
+    pub fn modify(&self, new: &PathControl) -> Outcome {
+        let mut state = self.lock();
+        if !state.path.flags.contains(PathFlags::VALID) {
+            return Outcome::Accepted;
+        }
+        let flags = *state.flags();
+        if flags.contains(StatusFlags::PENDING) && !flags.contains(StatusFlags::INTERMEDIATE) {
+            return Outcome::StatusPending;
+        }
+        if state.phase != Phase::Idle || state.is_pending() {
+            return Outcome::Busy;
+        }
+        state.path.modify(new);
+        Outcome::Accepted
+    }
+
+    /// Starts a channel program. A different host thread runs it.
+    ///
+    /// - `request`: the operation request block.
+    pub fn start(self: &Arc<Self>, request: &Request) -> Outcome {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return Outcome::NotOperational;
+        }
+        if state.is_pending() || state.needs_test {
+            return Outcome::StatusPending;
+        }
+        if state.phase != Phase::Idle {
+            return Outcome::Busy;
+        }
+        let status = StatusWord::new(request.flags);
+        state.response.status = status;
+        (state.controlled, state.attention) = (status, status);
+        *state.flags() |= StatusFlags::START | StatusFlags::START_PENDING;
+        state.path.parameter = request.parameter;
+        state.request = *request;
+        self.submit(&mut state, false);
+        Outcome::Accepted
+    }
+
+    /// Continues a suspended channel program.
+    pub fn resume(self: &Arc<Self>) -> Outcome {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return Outcome::NotOperational;
+        }
+        if state.is_pending() {
+            return Outcome::StatusPending;
+        }
+        if state.phase != Phase::Suspended {
+            return Outcome::Busy;
+        }
+        state.path.failed_paths = 0;
+        *state.flags() |= StatusFlags::RESUME_PENDING;
+        self.submit(&mut state, true);
+        Outcome::Accepted
+    }
+
+    /// Ends the channel program at the next possible point.
+    pub fn halt(&self) -> Outcome {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return Outcome::NotOperational;
+        }
+        let flags = *state.flags();
+        let has_ended = flags.intersects(StatusFlags::ENDED)
+            || flags & StatusFlags::CONTROL == StatusFlags::PENDING;
+        if (flags.contains(StatusFlags::PENDING) && has_ended) || state.attention.is_pending() {
+            return Outcome::StatusPending;
+        }
+        if flags.intersects(StatusFlags::HALT_PENDING | StatusFlags::CLEAR_PENDING) {
+            return Outcome::Busy;
+        }
+        if flags.contains(StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE | StatusFlags::PENDING) {
+            state.flags().remove(StatusFlags::INTERMEDIATE | StatusFlags::PENDING);
+        }
+        if state.phase == Phase::Running {
+            *state.flags() |= StatusFlags::HALT | StatusFlags::HALT_PENDING;
+            self.signal_stop(&state);
+        } else {
+            state.complete_halt();
+        }
+        self.publish(&state);
+        Outcome::Accepted
+    }
+
+    /// Ends the channel program at the next possible point, and removes all status.
+    pub fn clear(&self) -> Outcome {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return Outcome::NotOperational;
+        }
+        if state.phase == Phase::Running {
+            state.forget_status();
+            *state.flags() |= StatusFlags::CLEAR | StatusFlags::CLEAR_PENDING;
+            self.signal_stop(&state);
+        } else {
+            state.complete_clear();
+        }
+        self.publish(&state);
+        Outcome::Accepted
+    }
+
+    /// Removes a channel program that did not start. If it did start, the result is
+    /// [`Outcome::Busy`].
+    pub fn cancel(&self) -> Outcome {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return Outcome::NotOperational;
+        }
+        if state.is_pending() {
+            return Outcome::StatusPending;
+        }
+        if state.phase != Phase::Queued {
+            return Outcome::Busy;
+        }
+        state.stop();
+        let flags = state.flags();
+        flags.remove(StatusFlags::RESUME_PENDING | StatusFlags::START | StatusFlags::START_PENDING);
+        flags.remove(StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE | StatusFlags::SUSPENDED);
+        Outcome::Accepted
+    }
+
+    /// Returns the status, and then clears it. The outcome is [`Outcome::StatusPending`] if no
+    /// status was pending.
+    pub fn test(&self) -> (Outcome, Option<Response>) {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return (Outcome::NotOperational, None);
+        }
+        let is_main = !state.controlled.is_pending()
+            && (state.response.status.is_pending() || !state.attention.is_pending());
+        let mut response = state.response;
+        if !is_main {
+            response = Response::new(*state.first_status());
+        }
+        let was_pending = state.first_status().acknowledge();
+        state.needs_test = false;
+        self.publish(&state);
+        let outcome = if was_pending { Outcome::Accepted } else { Outcome::StatusPending };
+        (outcome, Some(response))
+    }
+}
+
+/// The functions of the channel subsystem and of the device.
+impl Subchannel {
+    /// Makes a subchannel without a device.
+    ///
+    /// - `id`: the name of the subchannel.
+    /// - `shared`: the data that all subchannels share.
+    pub(crate) fn new(id: SubchannelId, shared: Arc<Shared>) -> Arc<Self> {
+        let state = State {
+            path: PathControl::default(),
+            request: Request::default(),
+            response: Response::new(StatusWord::default()),
+            controlled: StatusWord::default(),
+            attention: StatusWord::default(),
+            needs_test: false,
+            phase: Phase::Idle,
+            run: 0,
+            must_reset_unit: false,
+        };
+        Arc::new(Self {
+            id,
+            shared,
+            state: Mutex::new(state),
+            unit: Mutex::new(None),
+            stopped: AtomicU64::new(0),
+            stop_arrived: Condvar::new(),
+        })
+    }
+
+    /// Gives a device to the subchannel, or removes the device. This function waits until the
+    /// old device completed its command.
+    ///
+    /// - `device`: the device number and the control unit, or `None` to remove the device.
+    pub(crate) fn set_unit(&self, device: Option<(u16, Box<dyn ControlUnit>)>) {
+        // No channel program can start while the subchannel is not valid.
+        self.lock().path.flags.remove(PathFlags::VALID);
+        self.reset();
+        let mut unit = self.unit.lock().unwrap_or_else(PoisonError::into_inner);
+        let (path, new) = match device {
+            Some((number, new)) => (Some(PathControl::new(number)), Some(new)),
+            None => (None, None),
+        };
+        *unit = new;
+        if let Some(path) = path {
+            self.lock().path = path;
+        }
+    }
+
+    /// Ends all functions, and sets the state to its initial value.
+    pub(crate) fn reset(&self) {
+        let mut state = self.lock();
+        self.signal_stop(&state);
+        state.stop();
+        state.path.reset();
+        state.forget_status();
+        state.request = Request::default();
+        state.response = Response::new(StatusWord::default());
+        state.must_reset_unit = true;
+        self.publish(&state);
+    }
+
+    /// Returns true if the subchannel uses a channel path.
+    ///
+    /// - `identifier`: the identifier of the channel path.
+    pub(crate) fn uses_path(&self, identifier: u8) -> bool {
+        let path = self.lock().path;
+        let paths = path.installed_paths & path.available_paths & path.operational_paths;
+        let is_path = |index: usize| paths & 0x80 >> index != 0;
+        path.path_identifiers
+            .iter()
+            .enumerate()
+            .any(|(index, other)| *other == identifier && is_path(index))
+    }
+
+    /// Records that a CPU accepted the interruption. It returns the interruption parameter and
+    /// the class, or `None` if the program removed the status before the CPU could accept it.
+    pub(crate) fn accept(&self) -> Option<(u32, u8)> {
+        let mut state = self.lock();
+        if !state.is_pending() || state.needs_test {
+            return None;
+        }
+        state.needs_test = true;
+        Some((state.path.parameter, self.class(&state)))
+    }
+
+    /// Gives a status of the device that is not the result of a command. If the subchannel
+    /// cannot accept it now, the result is [`Outcome::Busy`].
+    ///
+    /// - `status`: the status.
+    fn present(&self, status: UnitStatus) -> Outcome {
+        let mut state = self.lock();
+        if !self.is_operational(&state) {
+            return Outcome::NotOperational;
+        }
+        if state.phase != Phase::Idle || state.is_pending() {
+            return Outcome::Busy;
+        }
+        let flags = StatusFlags::ALERT | StatusFlags::PENDING;
+        state.attention = StatusWord { flags, unit: status, ..StatusWord::default() };
+        self.publish(&state);
+        Outcome::Accepted
+    }
+
+    /// Returns the state.
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns true if the program can use the device. S/370 has no function to enable a
+    /// subchannel.
+    ///
+    /// - `state`: the state.
+    fn is_operational(&self, state: &State) -> bool {
+        if self.shared.mode().has_subchannels() {
+            state.path.is_enabled()
+        } else {
+            state.path.flags.contains(PathFlags::VALID)
+        }
+    }
+
+    /// Returns the class of an interruption: the subclass, or the channel of S/370.
+    ///
+    /// - `state`: the state.
+    fn class(&self, state: &State) -> u8 {
+        if self.shared.mode().has_subchannels() {
+            state.path.subclass()
+        } else {
+            (state.path.device >> 8).min(31) as u8
+        }
+    }
+
+    /// Adds the subchannel to the queue of interruptions, or removes it.
+    ///
+    /// - `state`: the state.
+    fn publish(&self, state: &State) {
+        if state.is_pending() && !state.needs_test && self.is_operational(state) {
+            let (class, priority) = (self.class(state), state.request.priority);
+            self.shared.add_interruption(Waiting { id: self.id, class, priority });
+        } else {
+            self.shared.interruptions.remove(self.id);
+        }
+    }
+
+    /// Tells the host thread that the channel program must stop.
+    ///
+    /// - `state`: the state.
+    fn signal_stop(&self, state: &State) {
+        self.stopped.store(state.run, Ordering::Release);
+        self.stop_arrived.notify_all();
+    }
+
+    /// Puts the channel program in the queue for the host threads.
+    ///
+    /// - `state`: the state.
+    /// - `resumes`: the channel program was suspended. It has the higher priority.
+    fn submit(self: &Arc<Self>, state: &mut State, resumes: bool) {
+        state.stop();
+        state.phase = Phase::Queued;
+        let (subchannel, run) = (Arc::clone(self), state.run);
+        let priority = u16::from(state.request.priority) << 1 | u16::from(resumes);
+        self.shared.workers.submit(priority, move || subchannel.run(run));
+    }
+
+    /// Runs the channel program. A host thread of the channel subsystem calls this function.
+    ///
+    /// - `run`: the number of the channel program.
+    fn run(&self, run: u64) {
+        let mut unit = self.unit.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(unit) = unit.as_deref_mut() else { return };
+        let (request, path) = {
+            let mut state = self.lock();
+            if state.run != run {
+                return;
+            }
+            state.phase = Phase::Running;
+            if std::mem::take(&mut state.must_reset_unit) {
+                unit.reset();
+            }
+            let flags = state.flags();
+            flags.remove(StatusFlags::START_PENDING | StatusFlags::RESUME_PENDING);
+            flags.remove(StatusFlags::SUSPENDED);
+            *flags |= StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE;
+            (state.request, state.path)
+        };
+        let program = Program::new(self.shared.view(&request, &path), &request);
+        let monitor = RunningProgram { subchannel: self, request: &request, run };
+        let completion = execution::run(program, unit, &monitor);
+        let mut state = self.lock();
+        if state.run != run || state.phase != Phase::Running {
+            return;
+        }
+        let flags = *state.flags();
+        if flags.contains(StatusFlags::CLEAR_PENDING) {
+            state.complete_clear();
+        } else if flags.contains(StatusFlags::HALT_PENDING) {
+            state.complete_halt();
+        } else if let Some(completion) = completion {
+            self.complete(&mut state, &completion, unit);
+        }
+        self.publish(&state);
+    }
+
+    /// Stores the result of a channel program.
+    ///
+    /// - `state`: the state.
+    /// - `completion`: the result.
+    /// - `unit`: the control unit.
+    fn complete(&self, state: &mut State, completion: &Completion, unit: &mut dyn ControlUnit) {
+        state.stop();
+        let mut status = state.response.status;
+        status.flags.remove(StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE);
+        status.flags |= StatusFlags::PRIMARY | StatusFlags::SECONDARY | StatusFlags::PENDING;
+        let Completion { address, unit: unit_status, channel, residual, direction } = *completion;
+        if !channel.is_empty() || unit_status != UnitStatus::COMPLETE {
+            status.flags |= StatusFlags::ALERT;
+        }
+        (status.address, status.count) = (address, residual);
+        (status.unit, status.channel) = (unit_status, channel);
+        state.response = Response::new(status);
+        if channel.intersects(ChannelStatus::LOGOUT) {
+            state.response.add_logout(match direction {
+                None => 0,
+                Some(Direction::Read) => 1,
+                Some(Direction::Write) => 2,
+                Some(Direction::ReadBackward) => 3,
+            });
+        }
+        let has_sense = unit_status.contains(UnitStatus::UNIT_CHECK);
+        if has_sense && state.path.options & PathControl::CONCURRENT_SENSE != 0 {
+            state.response.add_sense(unit.sense().bytes());
+            unit.sense().clear();
+        }
+    }
+}
+
+/// The connection of a channel program to its subchannel.
+struct RunningProgram<'a> {
+    subchannel: &'a Subchannel,
+    request: &'a Request,
+    /// The number of the channel program.
+    run: u64,
+}
+
+impl RunningProgram<'_> {
+    /// Changes the state of the subchannel, unless the channel program must stop.
+    ///
+    /// - `change`: the change.
+    fn change(&self, change: impl FnOnce(&mut State)) {
+        let mut state = self.subchannel.lock();
+        if !self.is_stopped() {
+            change(&mut state);
+            self.subchannel.publish(&state);
+        }
+    }
+}
+
+impl Monitor for RunningProgram<'_> {
+    fn start(&self, address: u32) {
+        if self.request.flags.contains(RequestFlags::INITIAL_STATUS) {
+            self.change(|state| {
+                let status = &mut state.response.status;
+                status.address = address;
+                status.flags |= StatusFlags::INITIAL_STATUS;
+                status.flags |= StatusFlags::INTERMEDIATE | StatusFlags::PENDING;
+            });
+        }
+    }
+
+    fn suspend(&self, suspension: Suspension) {
+        self.change(|state| {
+            state.phase = Phase::Suspended;
+            // The resume function fetches the same command again.
+            state.request.program = suspension.address.wrapping_sub(8);
+            let is_quiet = self.request.flags.contains(RequestFlags::QUIET_SUSPEND);
+            let status = &mut state.response.status;
+            status.flags.remove(StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE);
+            status.flags |= StatusFlags::SUSPENDED;
+            status.address = suspension.address;
+            status.count = suspension.count;
+            status.unit = UnitStatus::default();
+            status.channel = ChannelStatus::default();
+            if suspension.interrupts {
+                status.channel = ChannelStatus::PROGRAM_CONTROLLED;
+                state.controlled.flags.remove(StatusFlags::PENDING);
+            }
+            if suspension.interrupts || !is_quiet {
+                status.flags |= StatusFlags::INTERMEDIATE | StatusFlags::PENDING;
+            }
+        });
+    }
+
+    fn interrupt(&self, address: u32) {
+        self.change(|state| {
+            let options = RequestFlags::KEY | RequestFlags::FORMAT_1;
+            state.controlled = StatusWord {
+                flags: StatusFlags((self.request.flags & options).0)
+                    | StatusFlags::START
+                    | StatusFlags::ACTIVE
+                    | StatusFlags::INTERMEDIATE
+                    | StatusFlags::PENDING,
+                address,
+                channel: ChannelStatus::PROGRAM_CONTROLLED,
+                ..StatusWord::default()
+            };
+        });
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.subchannel.stopped.load(Ordering::Acquire) >= self.run
+    }
+
+    fn wait_for_stop(&self, limit: Duration) -> bool {
+        let state = self.subchannel.lock();
+        let wait =
+            self.subchannel.stop_arrived.wait_timeout_while(state, limit, |_| !self.is_stopped());
+        !wait.unwrap_or_else(PoisonError::into_inner).1.timed_out()
+    }
+}
+
+/// The connection of a device to its subchannel. The device uses it to ask for attention.
+#[derive(Clone)]
+pub struct DeviceLine(std::sync::Weak<Subchannel>);
+
+impl DeviceLine {
+    /// Makes the line of a subchannel.
+    ///
+    /// - `subchannel`: the subchannel.
+    pub(crate) fn new(subchannel: &Arc<Subchannel>) -> Self {
+        Self(Arc::downgrade(subchannel))
+    }
+
+    /// Gives a status that is not the result of a command, such as [`UnitStatus::ATTENTION`],
+    /// to the program. If the result is [`Outcome::Busy`], the device must try again later.
+    ///
+    /// - `status`: the status.
+    pub fn present(&self, status: UnitStatus) -> Outcome {
+        self.0.upgrade().map_or(Outcome::NotOperational, |subchannel| subchannel.present(status))
+    }
+}
