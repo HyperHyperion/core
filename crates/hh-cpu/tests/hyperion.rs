@@ -163,6 +163,11 @@ fn character_instructions_agree_with_hyperion() {
 }
 
 #[test]
+fn decimal_instructions_agree_with_hyperion() {
+    check(include_str!("data/decimal.txt"));
+}
+
+#[test]
 fn locked_operations_agree_with_hyperion() {
     check(include_str!("data/locked.txt"));
 }

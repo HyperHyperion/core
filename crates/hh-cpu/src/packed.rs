@@ -8,6 +8,13 @@
 //! Packed decimal numbers.
 //!
 //! Each byte contains two digits. The last half byte contains the sign.
+//!
+//! The functions of this module process all digits of a number together, in one
+//! integer with four bits for each digit. A loop that processes one digit at a time
+//! is 5 to 20 times slower.
+
+use std::cmp::Ordering;
+use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
 
 use crate::program::{ProgramCode, Trap};
 
@@ -20,68 +27,390 @@ pub const PLUS: u8 = 0x0C;
 /// The sign that the CPU writes for a number that is less than zero.
 const MINUS: u8 = 0x0D;
 
-/// Changes a packed decimal number into an integer. A digit or a sign that is not
-/// valid causes a data exception.
+/// The maximum number of bytes in a number.
+pub const MAXIMUM_LENGTH: usize = 16;
+/// The maximum number of digits in a number.
+pub const MAXIMUM_DIGITS: u32 = 31;
+
+/// The number 1 in each digit.
+const ONES: u128 = u128::MAX / 15;
+/// The number 6 in each digit, except the first of the 32 digits. The sum of this number
+/// and a digit has a carry into the next digit if the digit is more than 9.
+const SIXES: u128 = (ONES * 6) >> 4;
+/// The bits that receive a carry from the digit on the right.
+const CARRIES: u128 = ONES << 4;
+/// 10 to the power of 16: one more than the largest number of 16 digits.
+const SIXTEEN_DIGITS: u128 = 10_000_000_000_000_000;
+
+/// A packed decimal number.
 ///
-/// - `packed`: the number, 1 to 16 bytes.
-pub fn to_integer(packed: &[u8]) -> Result<i128, Trap> {
-    let digits = packed.iter().flat_map(|byte| [byte >> 4, byte & 0x0F]);
-    let (count, mut magnitude) = (2 * packed.len() - 1, 0i128);
-    for digit in digits.take(count) {
-        if digit > 9 {
+/// Zero can have a minus sign. A comparison does not find a difference between the two
+/// zeros.
+#[derive(Clone, Copy, Debug)]
+pub struct Packed {
+    /// The digits, with four bits for each. The last digit is in the low bits. An
+    /// operation with two numbers of 31 digits can make a number of 32 digits.
+    digits: u128,
+    /// True if the sign is minus.
+    negative: bool,
+}
+
+impl Packed {
+    /// Reads a number from storage. A digit or a sign that is not valid causes a data
+    /// exception.
+    ///
+    /// - `all`: the digits and the sign. The sign is in the low four bits.
+    #[inline]
+    pub fn from_bits(all: u128) -> Result<Self, Trap> {
+        let (digits, sign) = (all >> 4, all as u8 & 0x0F);
+        let has_invalid_digit = ((digits + SIXES) ^ digits ^ SIXES) & CARRIES != 0;
+        if has_invalid_digit || sign <= 9 {
             return Err(ProgramCode::DATA.into());
         }
-        magnitude = magnitude * 10 + i128::from(digit);
+        Ok(Self { digits, negative: MINUS_SIGNS.contains(&sign) })
     }
-    match packed[packed.len() - 1] & 0x0F {
-        sign if PLUS_SIGNS.contains(&sign) => Ok(magnitude),
-        sign if MINUS_SIGNS.contains(&sign) => Ok(-magnitude),
-        _ => Err(ProgramCode::DATA.into()),
+
+    /// Writes the number. It loses digits on the left if they do not fit.
+    ///
+    /// - `bytes`: receives the number, 1 to 16 bytes.
+    #[inline]
+    pub fn write(self, bytes: &mut [u8]) {
+        let sign = if self.negative { MINUS } else { PLUS };
+        let all = (self.digits << 4 | u128::from(sign)).to_be_bytes();
+        bytes.copy_from_slice(&all[MAXIMUM_LENGTH - bytes.len()..]);
+    }
+
+    /// Returns true if all digits are zero. The sign can be plus or minus.
+    #[inline]
+    pub fn is_zero(self) -> bool {
+        self.digits == 0
+    }
+
+    /// Returns the number of digits after the zeros on the left.
+    #[inline]
+    pub fn digit_count(self) -> u32 {
+        (u128::BITS - self.digits.leading_zeros()).div_ceil(4)
+    }
+
+    /// Returns the same number, but changes a zero with a minus sign into a zero with a
+    /// plus sign.
+    #[inline]
+    pub fn with_positive_zero(self) -> Self {
+        Self { negative: self.negative && !self.is_zero(), ..self }
+    }
+
+    /// Moves the digits to the left. It loses the digits that go out of the number.
+    ///
+    /// - `count`: the number of digits, 0 to 31.
+    #[inline]
+    pub fn shift_left(self, count: u32) -> Self {
+        Self { digits: self.digits << (4 * count), ..self }
+    }
+
+    /// Moves the digits to the right.
+    ///
+    /// - `count`: the number of digits, 1 to 32.
+    /// - `rounding`: a digit. The function adds it to the last digit that goes out of the
+    ///   number, and adds the carry to the result.
+    #[inline]
+    pub fn shift_right(self, count: u32, rounding: u8) -> Self {
+        let digits = self.digits >> (4 * (count - 1));
+        let carry = digits as u8 & 0x0F > 9 - rounding;
+        Self { digits: add_digits(digits >> 4, carry.into()), ..self }
     }
 }
 
-/// Changes an integer into a packed decimal number.
-///
-/// - `value`: the integer.
-/// - `packed`: receives the number, with zeros on the left. It loses digits on the
-///   left if they do not fit.
-pub fn from_integer(value: i128, packed: &mut [u8]) {
-    let mut magnitude = value.unsigned_abs();
-    let mut next_digit = || {
-        let digit = (magnitude % 10) as u8;
-        magnitude /= 10;
-        digit
-    };
-    let mut low = if value < 0 { MINUS } else { PLUS };
-    for byte in packed.iter_mut().rev() {
-        *byte = next_digit() << 4 | low;
-        low = next_digit();
+impl Ord for Packed {
+    /// Compares the values of two numbers.
+    ///
+    /// - `other`: the second number.
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (first, second) = (self.with_positive_zero(), other.with_positive_zero());
+        match (first.negative, second.negative) {
+            (false, false) => first.digits.cmp(&second.digits),
+            (true, true) => second.digits.cmp(&first.digits),
+            (true, false) => Ordering::Less,
+            (false, true) => Ordering::Greater,
+        }
     }
+}
+
+impl PartialOrd for Packed {
+    /// Compares the values of two numbers.
+    ///
+    /// - `other`: the second number.
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Packed {
+    /// Returns true if two numbers have the same value.
+    ///
+    /// - `other`: the second number.
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Packed {}
+
+impl Neg for Packed {
+    type Output = Self;
+
+    /// Changes the sign, also if the number is zero.
+    #[inline]
+    fn neg(self) -> Self {
+        Self { negative: !self.negative, ..self }
+    }
+}
+
+impl Add for Packed {
+    type Output = Self;
+
+    /// Adds two numbers. The sum can have 32 digits.
+    ///
+    /// - `other`: the second number.
+    #[inline]
+    fn add(self, other: Self) -> Self {
+        if self.negative == other.negative {
+            return Self { digits: add_digits(self.digits, other.digits), ..self };
+        }
+        // Subtract the smaller number from the larger number.
+        let (larger, smaller) =
+            if self.digits >= other.digits { (self, other) } else { (other, self) };
+        Self { digits: subtract_digits(larger.digits, smaller.digits), ..larger }
+    }
+}
+
+impl Sub for Packed {
+    type Output = Self;
+
+    /// Subtracts a number. The difference can have 32 digits.
+    ///
+    /// - `other`: the number to subtract.
+    #[inline]
+    fn sub(self, other: Self) -> Self {
+        self + -other
+    }
+}
+
+/// Makes an operator that changes the digits of two numbers into binary integers.
+macro_rules! binary_operator {
+    ($($(#[$doc:meta])* $operator:ident::$function:ident, $symbol:tt, $negative:expr;)*) => {$(
+        impl $operator for Packed {
+            type Output = Self;
+
+            $(#[$doc])*
+            fn $function(self, other: Self) -> Self {
+                let digits = from_binary(to_binary(self.digits) $symbol to_binary(other.digits));
+                Self { digits, negative: $negative(self, other) }
+            }
+        }
+    )*};
+}
+
+binary_operator! {
+    /// Multiplies two numbers. The product must have 32 digits or less. The signs of the
+    /// two numbers select its sign, also if it is zero.
+    ///
+    /// - `other`: the second number.
+    Mul::mul, *, |first: Self, second: Self| first.negative != second.negative;
+    /// Divides by a number that is not zero. The signs of the two numbers select the sign
+    /// of the quotient, also if it is zero.
+    ///
+    /// - `other`: the divisor.
+    Div::div, /, |first: Self, second: Self| first.negative != second.negative;
+    /// Returns the remainder of a division by a number that is not zero. The remainder
+    /// has the sign of the dividend, also if it is zero.
+    ///
+    /// - `other`: the divisor.
+    Rem::rem, %, |first: Self, _| first.negative;
+}
+
+impl From<i64> for Packed {
+    /// Changes an integer into a packed decimal number.
+    ///
+    /// - `value`: the integer.
+    fn from(value: i64) -> Self {
+        Self { digits: from_binary(value.unsigned_abs().into()), negative: value < 0 }
+    }
+}
+
+impl From<Packed> for i128 {
+    /// Changes a packed decimal number into an integer.
+    ///
+    /// - `packed`: the number.
+    fn from(packed: Packed) -> Self {
+        let magnitude = to_binary(packed.digits) as Self;
+        if packed.negative { -magnitude } else { magnitude }
+    }
+}
+
+/// Adds the digits of two numbers.
+///
+/// - `first`, `second`: the numbers, with 31 digits or less.
+#[inline]
+fn add_digits(first: u128, second: u128) -> u128 {
+    // The sixes cause a carry of the binary addition if the sum of two digits is more
+    // than 9. Then subtract six from each digit without a carry.
+    let excess = first + SIXES;
+    let sum = excess + second;
+    let not_carried = !(excess ^ second ^ sum) & CARRIES;
+    sum - (not_carried >> 2 | not_carried >> 3)
+}
+
+/// Subtracts the digits of two numbers.
+///
+/// - `larger`: the first number, with 31 digits or less.
+/// - `smaller`: the number to subtract. It must not be more than the first number.
+#[inline]
+fn subtract_digits(larger: u128, smaller: u128) -> u128 {
+    // A digit that borrows receives 16 and not 10. Thus subtract six from it.
+    let difference = larger - smaller;
+    let borrowed = (larger ^ smaller ^ difference) & CARRIES;
+    difference - (borrowed >> 2 | borrowed >> 3)
+}
+
+/// Changes decimal digits into a binary integer.
+///
+/// - `digits`: the number, with 32 digits or less.
+#[inline]
+fn to_binary(digits: u128) -> u128 {
+    /// Does the function for 16 digits. Each step joins two adjacent groups of digits.
+    /// A group on the left has 10, 100, 10000 or 100000000 as its unit, and not 16,
+    /// 256, 65536 or 4294967296. The step subtracts the difference.
+    fn half(digits: u64) -> u64 {
+        let pairs = digits - 0x6 * (digits >> 4 & 0x0F0F_0F0F_0F0F_0F0F);
+        let fours = pairs - (0x100 - 100) * (pairs >> 8 & 0x00FF_00FF_00FF_00FF);
+        let eights = fours - (0x1_0000 - 10_000) * (fours >> 16 & 0x0000_FFFF_0000_FFFF);
+        eights - (0x1_0000_0000 - 100_000_000) * (eights >> 32)
+    }
+    u128::from(half((digits >> 64) as u64)) * SIXTEEN_DIGITS + u128::from(half(digits as u64))
+}
+
+/// Changes a binary integer into decimal digits.
+///
+/// - `value`: the integer, with 32 digits or less.
+#[inline]
+fn from_binary(value: u128) -> u128 {
+    /// Does the function for 16 digits. Each step divides all groups of digits into
+    /// two groups, and is the opposite of a step of [`to_binary`]. A multiplication and a
+    /// shift replace each division.
+    fn half(value: u64) -> u64 {
+        let eights = value + (0x1_0000_0000 - 100_000_000) * (value / 100_000_000);
+        let fours = in_halves(eights, 0x0000_0000_FFFF_FFFF, |lane| {
+            lane + (0x1_0000 - 10_000) * (lane / 10_000)
+        });
+        let pairs = in_halves(fours, 0x0000_FFFF_0000_FFFF, |lanes| {
+            lanes + (0x100 - 100) * ((lanes * 5243) >> 19 & 0x0000_007F_0000_007F)
+        });
+        in_halves(pairs, 0x00FF_00FF_00FF_00FF, |lanes| {
+            lanes + 0x6 * ((lanes * 103) >> 10 & 0x000F_000F_000F_000F)
+        })
+    }
+
+    /// Applies a function to the even groups and to the odd groups of a number. Thus each
+    /// group has zeros on its left, and its product has sufficient space.
+    ///
+    /// - `value`: the number.
+    /// - `even`: the bits of the even groups.
+    /// - `change`: the function.
+    fn in_halves(value: u64, even: u64, change: impl Fn(u64) -> u64) -> u64 {
+        let width = even.trailing_ones();
+        change(value & even) | change(value >> width & even) << width
+    }
+
+    if value < SIXTEEN_DIGITS {
+        return half(value as u64).into();
+    }
+    let (high, low) = (value / SIXTEEN_DIGITS, value % SIXTEEN_DIGITS);
+    u128::from(half(high as u64)) << 64 | u128::from(half(low as u64))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Makes a packed decimal number from an integer with 31 digits or less.
+    fn packed(value: i128) -> Packed {
+        Packed { digits: from_binary(value.unsigned_abs()), negative: value < 0 }
+    }
+
+    /// Integers with different numbers of digits.
+    fn values() -> Vec<i128> {
+        let random = |state: &i128| Some(state.wrapping_mul(0x5851_F42D_4C95_7F2D) + 0x1405_7B7F);
+        let largest = 10i128.pow(MAXIMUM_DIGITS) - 1;
+        std::iter::successors(Some(1), random)
+            .take(200)
+            .zip((0..MAXIMUM_DIGITS).cycle())
+            .map(|(value, digits)| value % 10i128.pow(digits + 1))
+            .chain([0, 1, -1, 9, 10, largest, -largest, i64::MAX.into(), i64::MIN.into()])
+            .collect()
+    }
+
     #[test]
     fn numbers_keep_their_value() {
-        for value in [0, 1, -1, 1234, i128::from(i64::MAX), i128::from(i64::MIN)] {
-            let mut packed = [0xFF; 16];
-            from_integer(value, &mut packed);
-            assert_eq!(to_integer(&packed), Ok(value));
+        for value in values() {
+            let mut bytes = [0xFF; MAXIMUM_LENGTH];
+            packed(value).write(&mut bytes);
+            // The hexadecimal digits of the bytes are the decimal digits.
+            let sign = if value < 0 { 'd' } else { 'c' };
+            let text = format!("{:031}{sign}", value.unsigned_abs());
+            assert_eq!(format!("{:032x}", u128::from_be_bytes(bytes)), text);
+            let read = Packed::from_bits(u128::from_be_bytes(bytes)).unwrap();
+            assert_eq!(i128::from(read), value);
+            assert_eq!(
+                read.digit_count(),
+                value.unsigned_abs().checked_ilog10().map_or(0, |n| n + 1)
+            );
         }
-        let mut packed = [0; 3];
-        from_integer(-1234, &mut packed);
-        assert_eq!(packed, [0x01, 0x23, 0x4D]);
+        let mut bytes = [0; 3];
+        Packed::from(-1234).write(&mut bytes);
+        assert_eq!(bytes, [0x01, 0x23, 0x4D]);
+    }
+
+    #[test]
+    fn arithmetic_agrees_with_integers() {
+        let values = values();
+        for (&a, &b) in values.iter().zip(values.iter().rev().chain(&values[..40])) {
+            let (first, second) = (packed(a), packed(b));
+            assert_eq!(i128::from(first + second), a + b);
+            assert_eq!(i128::from(first - second), a - b);
+            assert_eq!(first.cmp(&second), a.cmp(&b));
+            if let Some(product) = a.checked_mul(b).filter(|p| p.unsigned_abs() < 10u128.pow(31)) {
+                assert_eq!(i128::from(first * second), product);
+            }
+            if b != 0 {
+                assert_eq!(i128::from(first / second), a / b);
+                assert_eq!(i128::from(first % second), a % b);
+            }
+            for count in 1..32 {
+                let unit = 10i128.pow(count - 1);
+                let rounded = (a.abs() / unit + 5) / 10 * a.signum();
+                assert_eq!(i128::from(first.shift_right(count, 5)), rounded);
+            }
+        }
+        assert!(packed(10i128.pow(31) - 1).shift_right(32, 9).is_zero());
+        assert_eq!(-packed(0), packed(0));
     }
 
     #[test]
     fn signs_and_invalid_data() {
+        let read = |bits| Packed::from_bits(bits).map(i128::from);
         for (sign, value) in [(0xA, 5), (0xB, -5), (0xC, 5), (0xD, -5), (0xE, 5), (0xF, 5)] {
-            assert_eq!(to_integer(&[0x50 | sign]), Ok(value));
+            assert_eq!(read(0x50 | sign), Ok(value));
         }
-        for packed in [[0x00, 0x59], [0xA0, 0x0C], [0x0A, 0x0C]] {
-            assert_eq!(to_integer(&packed), Err(ProgramCode::DATA.into()));
+        // Put an incorrect digit in each place.
+        for place in 1..32 {
+            assert!(read(9 << (4 * place) | 0xC).is_ok());
+            assert!(read(10 << (4 * place) | 0xC).is_err());
+        }
+        for bits in [0x0059, 0x99FC] {
+            assert_eq!(read(bits), Err(ProgramCode::DATA.into()));
         }
     }
 }

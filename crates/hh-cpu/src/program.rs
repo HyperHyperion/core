@@ -33,6 +33,10 @@ impl ProgramCode {
     pub const FIXED_POINT_OVERFLOW: Self = Self(0x0008);
     /// A divisor is zero, or a quotient or a binary number does not fit.
     pub const FIXED_POINT_DIVIDE: Self = Self(0x0009);
+    /// The result of a decimal operation does not fit.
+    pub const DECIMAL_OVERFLOW: Self = Self(0x000A);
+    /// A decimal divisor is zero, or a decimal quotient does not fit.
+    pub const DECIMAL_DIVIDE: Self = Self(0x000B);
     /// The segment table has no valid entry for the address.
     pub const SEGMENT_TRANSLATION: Self = Self(0x0010);
     /// The page table has no valid entry for the address.

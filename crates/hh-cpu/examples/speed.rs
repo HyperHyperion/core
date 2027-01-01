@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 20] = [
+const LOOPS: [Loop; 25] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -81,7 +81,22 @@ const LOOPS: [Loop; 20] = [
         name: "CMPSC, 2000 bytes",
         code: "A50F1000 41106000 1884 41900FFF A5AF8000 41B007D0 B263008A",
     },
+    // CP A00(8),A08(8)
+    Loop { name: "CP, 8 bytes", code: "F9770A000A08" },
+    // ZAP 900(8),A00(8); AP 900(8),A08(8)
+    Loop { name: "ZAP and AP, 8 bytes", code: "F87709000A00 FA7709000A08" },
+    // ZAP 900(16),A00(8); MP 900(16),A08(8); DP 900(16),A08(8)
+    Loop { name: "ZAP, MP and DP, 16 bytes", code: "F8F709000A00 FCF709000A08 FDF709000A08" },
+    // MVC 900(16),A10; ED 900(16),A00
+    Loop { name: "MVC and ED, 16 bytes", code: "D20F09000A10 DE0F09000A00" },
+    // CVB 1,A20; CVD 1,900
+    Loop { name: "CVB and CVD", code: "4F100A20 4E100900" },
 ];
+
+/// The decimal operands, and their address: two numbers of 8 bytes, an edit pattern, and a
+/// number that fits in 32 bits.
+const DECIMAL_AREA: (u64, &str) =
+    (0xA00, "001234567890123C 000000098765432D 4020206B2020206B2020214B20204040 000000123456789C");
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.
 ///
@@ -109,6 +124,7 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> 
     program.extend(distance.to_be_bytes());
     let text: Vec<u8> = TEXT.bytes().cycle().take(TEXT_AREA.1).collect();
     storage.write(TEXT_AREA.0, &text).expect("the address is valid");
+    storage.write(DECIMAL_AREA.0, &bytes(DECIMAL_AREA.1)).expect("the address is valid");
     let mut psw = PSW;
     psw[0] = mask;
     storage.write(0x1A0, &psw).expect("the address is valid");

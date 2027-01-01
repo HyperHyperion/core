@@ -98,7 +98,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
+The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -139,6 +139,17 @@ Obey these rules:
 - Examine all exceptions before you change registers or storage. The exceptions that complete an instruction, such as fixed-point overflow, are different.
 - Do not change the PSW address, except to branch.
 - Do not store data in a closure. The table contains only functions, and the compiler rejects a handler that contains data.
+
+## Decimal numbers
+
+The type `packed::Packed` is a packed decimal number of 31 digits or less, with its sign. It keeps all digits in one integer of 128 bits. The operators `+`, `-`, `*`, `/` and `%` calculate the digits and the sign of the result.
+
+- Addition and subtraction process all digits together, and then correct the digits that have a carry.
+- Multiplication and division change the digits into binary numbers, and change the result into digits again. Each change joins or divides groups of digits, with one step for groups of 2, 4, 8 and 16 digits.
+
+`examples/speed.rs` measures the decimal instructions. In a test with numbers of different lengths, this multiplication was 10 to 19 times faster than a multiplication of each pair of digits.
+
+Use `Cpu::read_integer` to read a number from storage.
 
 ## Address translation
 
