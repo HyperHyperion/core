@@ -103,6 +103,10 @@ impl Psw {
     pub const FIXED_POINT_OVERFLOW: u8 = 0x08;
     /// The decimal-overflow bit in the program mask.
     pub const DECIMAL_OVERFLOW: u8 = 0x04;
+    /// The exponent-underflow bit in the program mask.
+    pub const EXPONENT_UNDERFLOW: u8 = 0x02;
+    /// The significance bit in the program mask.
+    pub const SIGNIFICANCE: u8 = 0x01;
 
     /// Returns a PSW that contains zeros.
     pub const fn zero() -> Self {

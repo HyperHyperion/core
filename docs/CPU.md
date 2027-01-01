@@ -81,8 +81,11 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `conditional-storage-key` | 10 |
 | `ipte-range` | 13 |
 | `extended-translation-2` (also in ESA/390) | 16 |
+| `long-displacement` | 18 and 19 |
+| `hexadecimal-multiply-add` | 20 |
 | `extended-immediate` | 21 |
 | `extended-translation-3` | 22 |
+| `hexadecimal-unnormalized` | 23 |
 | `extended-translation-2-enhancement` | 24 |
 | `parsing-enhancement` | 26 |
 | `move-with-optional-specifications` | 27 |
@@ -99,6 +102,8 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
 The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
+
+The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions` and `hexadecimal-float-integers` also have no facility bit. Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and functions that the CPU does not contain. Thus the guest does not see the bit.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -128,6 +133,7 @@ Handlers for other groups of instructions are in `features/handlers`:
 | `bits.rs` | Shifts, rotations, and operations on selected bits. |
 | `conditional.rs` | Instructions that compare and then branch or trap, and loads and stores on a condition. |
 | `double.rs` | Multiplication and division with a pair of registers. |
+| `float.rs` | Loads and stores of floating-point numbers. |
 | `long.rs` | Moves and comparisons of long operands with condition code 3. |
 | `real_address.rs` | Instructions that load a real address, or that change a table entry and then purge. |
 | `reversed.rs` | Loads and stores with the low byte first. |
@@ -150,6 +156,35 @@ The type `packed::Packed` is a packed decimal number of 31 digits or less, with 
 `examples/speed.rs` measures the decimal instructions. In a test with numbers of different lengths, this multiplication was 10 to 19 times faster than a multiplication of each pair of digits.
 
 Use `Cpu::read_integer` to read a number from storage.
+
+## Floating-point numbers
+
+The module `float` contains the floating-point registers and the arithmetic. The types `u32`, `u64` and `u128` hold the bits of a short, a long and an extended number. The trait `FloatSize` reads these numbers from registers and storage. It also examines that the program is permitted to use the register:
+
+- In S/370, a program has registers 0, 2, 4 and 6. A different register causes a specification exception.
+- In ESA/390 and z/Architecture, a bit in control register 0 permits all 16 registers. If the bit is off, a different register causes a data exception with the code 1.
+- An extended number is in two registers. The number of the second register is two more.
+
+### Hexadecimal numbers
+
+The type `float::hexadecimal::Number` contains the sign, the characteristic and the fraction of a number. One generic implementation calculates with all three sizes. The fraction is in an integer that has free digits at the left. Thus addition needs no larger integer for the carry and the guard digit.
+
+The arithmetic does not examine the characteristic. The function `complete` writes the result of each instruction, and causes the exceptions for overflow, underflow and significance.
+
+The module `float::wide` multiplies, divides and calculates square roots with 256 bits, for extended numbers.
+
+### Differences from Hyperion
+
+These instructions follow the architecture, and thus the results are different from Hyperion:
+
+| Instruction | Hyperion |
+| --- | --- |
+| `LDXR` | Uses an incorrect bit to round. |
+| `MXDR` | Writes the low part of the product to an incorrect register. |
+| `LXER` | Writes an incorrect characteristic to the second register. |
+| `MAER`, `MSER` and others | Do not cause an exception if the characteristic of the product is too large. |
+| `MYHR` | Does not permit the second register of a pair. |
+| `MAYR`, `MYR` and others | Can change the sign if the characteristic is too large or too small, or if the addend loses digits. |
 
 ## Address translation
 

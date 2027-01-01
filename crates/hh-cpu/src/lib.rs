@@ -25,6 +25,7 @@ mod arch;
 mod cpu;
 mod feature;
 pub mod features;
+pub mod float;
 pub mod format;
 mod instruction_set;
 mod interruption;

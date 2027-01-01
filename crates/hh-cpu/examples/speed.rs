@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 25] = [
+const LOOPS: [Loop; 29] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -91,12 +91,23 @@ const LOOPS: [Loop; 25] = [
     Loop { name: "MVC and ED, 16 bytes", code: "D20F09000A10 DE0F09000A00" },
     // CVB 1,A20; CVD 1,900
     Loop { name: "CVB and CVD", code: "4F100A20 4E100900" },
+    // LD 0,A40; AD 0,A48
+    Loop { name: "LD and AD", code: "68000A40 6A000A48" },
+    // LD 0,A40; MD 0,A48
+    Loop { name: "LD and MD", code: "68000A40 6C000A48" },
+    // LD 0,A40; DD 0,A48
+    Loop { name: "LD and DD", code: "68000A40 6D000A48" },
+    // LD 4,A40; SQXR 0,4
+    Loop { name: "LD and SQXR", code: "68400A40 B3360004" },
 ];
 
 /// The decimal operands, and their address: two numbers of 8 bytes, an edit pattern, and a
 /// number that fits in 32 bits.
 const DECIMAL_AREA: (u64, &str) =
     (0xA00, "001234567890123C 000000098765432D 4020206B2020206B2020214B20204040 000000123456789C");
+
+/// Two long hexadecimal floating-point numbers, and their address.
+const FLOAT_AREA: (u64, &str) = (0xA40, "4212345678901234 4198765432109876");
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.
 ///
@@ -124,7 +135,9 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> 
     program.extend(distance.to_be_bytes());
     let text: Vec<u8> = TEXT.bytes().cycle().take(TEXT_AREA.1).collect();
     storage.write(TEXT_AREA.0, &text).expect("the address is valid");
-    storage.write(DECIMAL_AREA.0, &bytes(DECIMAL_AREA.1)).expect("the address is valid");
+    for (address, digits) in [DECIMAL_AREA, FLOAT_AREA] {
+        storage.write(address, &bytes(digits)).expect("the address is valid");
+    }
     let mut psw = PSW;
     psw[0] = mask;
     storage.write(0x1A0, &psw).expect("the address is valid");

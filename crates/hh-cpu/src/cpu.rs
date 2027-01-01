@@ -44,6 +44,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) control: [u64; 16],
     /// The access registers.
     access: [u32; 16],
+    /// The floating-point registers.
+    pub(crate) float: [u64; 16],
     /// The program status word. A handler can change the condition code and the
     /// program mask here. Only an interruption or an instruction such as `LPSWE`
     /// replaces the PSW.
@@ -98,6 +100,7 @@ impl<A: Arch> Cpu<A> {
             general: [0; 16],
             control: [0; 16],
             access: [0; 16],
+            float: [0; 16],
             psw: Psw::zero(),
             length: 0,
             execute_target: None,
