@@ -117,7 +117,7 @@ impl<A: Arch> Cpu<A> {
         clock: Arc<Clock>,
         instructions: Arc<InstructionSet<A>>,
     ) -> Self {
-        let system = Arc::<System>::default();
+        let system = Arc::new(System::new(Arc::clone(&storage), A::CHANNELS));
         let mut cpu = Self {
             general: [0; 16],
             control: [0; 16],
@@ -681,7 +681,7 @@ impl<A: Arch> Cpu<A> {
             if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
                 return exit;
             }
-            if self.take_external() {
+            if self.take_external() || self.take_input_output() {
                 // The new PSW can also be a wait state, or permit an interruption.
                 remaining -= 1;
                 continue;

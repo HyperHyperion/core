@@ -13,11 +13,13 @@
 //! The channel subsystem: all subchannels of a machine.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::fmt;
+use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use hh_storage::{KeyBlock, MainStorage};
 
+use crate::channel_set::ChannelSets;
 use crate::control_unit::ControlUnit;
 use crate::interruption::{Interruptions, SubchannelId, Waiting};
 use crate::path_control::{PathControl, PathFlags};
@@ -57,12 +59,15 @@ impl ChannelMode {
 
 /// The data that all subchannels share.
 pub(crate) struct Shared {
-    storage: Arc<MainStorage>,
+    /// See [`ChannelSubsystem::set_storage`].
+    storage: RwLock<Arc<MainStorage>>,
     pub(crate) workers: Workers,
     pub(crate) interruptions: Interruptions,
     mode: AtomicU8,
     /// See [`ChannelSubsystem::set_address_limit`].
     address_limit: AtomicU64,
+    /// See [`ChannelSubsystem::is_busy`].
+    running: AtomicUsize,
     /// See [`ChannelSubsystem::on_interruption`].
     listener: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -81,20 +86,51 @@ impl Shared {
     ///
     /// - `entry`: the subchannel.
     pub(crate) fn add_interruption(&self, entry: Waiting) {
-        if self.interruptions.add(entry)
-            && let Some(listener) = self.listener.get()
-        {
+        if self.interruptions.add(entry) {
+            self.call_listener();
+        }
+    }
+
+    /// Tells the CPUs that the state changed.
+    fn call_listener(&self) {
+        if let Some(listener) = self.listener.get() {
             listener();
         }
     }
 
+    /// Gives a channel program to a host thread.
+    ///
+    /// - `priority`: the priority. A large number is first.
+    /// - `program`: runs the channel program.
+    pub(crate) fn submit(self: &Arc<Self>, priority: u16, program: impl FnOnce() + Send + 'static) {
+        self.running.fetch_add(1, Ordering::AcqRel);
+        let shared = Arc::clone(self);
+        self.workers.submit(priority, move || {
+            program();
+            if shared.running.fetch_sub(1, Ordering::AcqRel) == 1 {
+                shared.call_listener();
+            }
+        });
+    }
+
+    /// Returns main storage.
+    pub(crate) fn storage(&self) -> Arc<MainStorage> {
+        Arc::clone(&self.storage.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
     /// Returns the access of a channel program to main storage.
     ///
+    /// - `storage`: main storage.
     /// - `request`: the operation request block.
     /// - `path`: the path management control word, which contains the limit mode.
-    pub(crate) fn view(&self, request: &Request, path: &PathControl) -> View<'_> {
+    pub(crate) fn view<'a>(
+        &self,
+        storage: &'a MainStorage,
+        request: &Request,
+        path: &PathControl,
+    ) -> View<'a> {
         let mode = self.mode();
-        let mut addresses = 0..self.storage.size().min(mode.addressable());
+        let mut addresses = 0..storage.size().min(mode.addressable());
         if request.flags.contains(RequestFlags::ADDRESS_LIMIT) {
             let limit = self.address_limit.load(Ordering::Acquire);
             if path.flags.contains(PathFlags::LIMIT_LOW) {
@@ -104,7 +140,7 @@ impl Shared {
                 addresses.end = addresses.end.min(limit);
             }
         }
-        View { storage: &self.storage, key_block: mode.key_block(), key: request.key(), addresses }
+        View { storage, key_block: mode.key_block(), key: request.key(), addresses }
     }
 }
 
@@ -130,6 +166,17 @@ struct Directory {
 pub struct ChannelSubsystem {
     shared: Arc<Shared>,
     directory: RwLock<Directory>,
+    /// The CPUs that use the channel sets. Only S/370 has channel sets.
+    pub sets: ChannelSets,
+}
+
+impl fmt::Debug for ChannelSubsystem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChannelSubsystem")
+            .field("mode", &self.mode())
+            .field("sets", &self.sets)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ChannelSubsystem {
@@ -139,21 +186,46 @@ impl ChannelSubsystem {
     /// - `mode`: the type of the channels.
     pub fn new(storage: Arc<MainStorage>, mode: ChannelMode) -> Self {
         let shared = Shared {
-            storage,
+            storage: RwLock::new(storage),
             workers: Workers::default(),
             interruptions: Interruptions::default(),
             mode: AtomicU8::new(mode as u8),
             address_limit: AtomicU64::new(0),
+            running: AtomicUsize::new(0),
             listener: OnceLock::new(),
         };
-        Self { shared: Arc::new(shared), directory: RwLock::default() }
+        Self {
+            shared: Arc::new(shared),
+            directory: RwLock::default(),
+            sets: ChannelSets::default(),
+        }
     }
 
-    /// Changes the type of the channels. No channel program must run.
+    /// Changes the type of the channels. A channel program that runs continues with its
+    /// storage addresses.
     ///
     /// - `mode`: the type of the channels.
     pub fn set_mode(&self, mode: ChannelMode) {
         self.shared.mode.store(mode as u8, Ordering::Release);
+    }
+
+    /// Returns the type of the channels.
+    pub fn mode(&self) -> ChannelMode {
+        self.shared.mode()
+    }
+
+    /// Replaces main storage. Reset the channel subsystem before, because a channel program
+    /// that runs continues to use the old storage.
+    ///
+    /// - `storage`: the new main storage.
+    pub fn set_storage(&self, storage: Arc<MainStorage>) {
+        *self.shared.storage.write().unwrap_or_else(PoisonError::into_inner) = storage;
+    }
+
+    /// Returns true if a channel program runs or waits for a host thread. Before the result
+    /// becomes false, the interruptions of the channel programs are in the queue.
+    pub fn is_busy(&self) -> bool {
+        self.shared.running.load(Ordering::Acquire) != 0
     }
 
     /// Sets the address that divides storage for the limit modes of the subchannels.
@@ -163,10 +235,10 @@ impl ChannelSubsystem {
         self.shared.address_limit.store(limit, Ordering::Release);
     }
 
-    /// Supplies a function that the channel subsystem calls when there is a new interruption.
-    /// The function must not wait, and it must not use the channel subsystem. If it uses a
-    /// lock, a caller of the channel subsystem must not hold the same lock. Only the first call
-    /// has an effect.
+    /// Supplies a function that the channel subsystem calls when there is a new interruption,
+    /// and when [`ChannelSubsystem::is_busy`] becomes false. The function must not wait, and it
+    /// must not use the channel subsystem. If it uses a lock, a caller of the channel subsystem
+    /// must not hold the same lock. Only the first call has an effect.
     ///
     /// - `listener`: the function.
     pub fn on_interruption(&self, listener: impl Fn() + Send + Sync + 'static) {
@@ -258,9 +330,11 @@ impl ChannelSubsystem {
     /// Removes the first interruption of the permitted classes from the queue.
     ///
     /// - `mask`: one bit for each permitted class. Class 0 is the first bit.
-    pub fn accept_interruption(&self, mask: u32) -> Option<Interruption> {
+    /// - `set`: the channel set of an S/370 CPU, or `None` for the interruptions of all
+    ///   subchannel sets.
+    pub fn accept_interruption(&self, mask: u32, set: Option<u8>) -> Option<Interruption> {
         loop {
-            let id = self.shared.interruptions.take(mask)?;
+            let id = self.shared.interruptions.take(mask, set)?;
             let subchannel = self.subchannel(id)?;
             // If a different CPU removed the status a moment ago, this function continues with
             // the next interruption.
@@ -270,8 +344,36 @@ impl ChannelSubsystem {
         }
     }
 
-    /// Ends all functions, and sets all subchannels to their initial state.
+    /// Returns the subchannels of the devices on an S/370 channel.
+    ///
+    /// - `set`: the channel set.
+    /// - `channel`: the channel. It is the first byte of the device number.
+    pub fn channel(&self, set: u8, channel: u8) -> Vec<Arc<Subchannel>> {
+        let first = u16::from_be_bytes([channel, 0]);
+        let directory = self.directory.read().unwrap_or_else(PoisonError::into_inner);
+        directory
+            .devices
+            .range((set, first)..=(set, first | 0xFF))
+            .filter_map(|(_, id)| directory.subchannels.get(id))
+            .filter(|subchannel| subchannel.is_valid())
+            .cloned()
+            .collect()
+    }
+
+    /// Returns the channel paths that a channel program uses now, with one bit for each
+    /// identifier. Identifier 0 is the first bit of the first byte.
+    pub fn busy_paths(&self) -> [u8; 32] {
+        let mut paths = [0; 32];
+        for identifier in self.subchannels().iter().filter_map(|other| other.busy_path()) {
+            paths[usize::from(identifier / 8)] |= 0x80 >> (identifier % 8);
+        }
+        paths
+    }
+
+    /// Ends all functions, and sets all subchannels and the channel sets to their initial
+    /// state.
     pub fn reset(&self) {
+        self.sets.reset();
         for subchannel in self.subchannels() {
             subchannel.reset();
         }

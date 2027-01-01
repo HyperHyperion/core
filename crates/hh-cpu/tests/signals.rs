@@ -10,7 +10,7 @@ use hh_cpu::format::{Register, VectorRegister};
 use hh_cpu::vector::Vector;
 use hh_cpu::{Arch, Cpu, Esa390, FeatureSet, S370, ZArch};
 use hh_processor::{Exit, Processor};
-use support::{DONE, Machine, hex, running_psw, wait_psw};
+use support::{DONE, Machine, hex, running_psw, system, wait_psw};
 
 const WAIT: Exit = Exit::Wait { interruptible: false };
 /// The address of the second CPU.
@@ -31,7 +31,7 @@ impl<A: Arch> Pair<A> {
         let mut sender = Machine::with_features(&features);
         let instructions = Arc::new(features.build().unwrap());
         let mut target = Cpu::new(Arc::clone(&sender.storage), Arc::default(), instructions);
-        let system = Arc::default();
+        let system = system();
         sender.cpu.connect(&system, 2);
         target.connect(&system, TARGET);
         Self { sender, target }

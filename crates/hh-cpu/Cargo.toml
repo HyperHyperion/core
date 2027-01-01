@@ -11,6 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+hh-channel = { path = "../hh-channel" }
 hh-crypto = { path = "../hh-crypto" }
 hh-processor = { path = "../hh-processor" }
 hh-storage = { path = "../hh-storage" }

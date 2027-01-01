@@ -14,6 +14,8 @@
 
 //! The state of one subchannel, and the functions of the program for it.
 
+mod system370;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -24,9 +26,11 @@ use crate::execution::{self, Completion};
 use crate::interruption::{SubchannelId, Waiting};
 use crate::path_control::{PathControl, PathFlags};
 use crate::request::{Request, RequestFlags};
-use crate::status::{ChannelStatus, Response, StatusFlags, StatusWord, UnitStatus};
+use crate::status::{ChannelStatus, PATH, Response, StatusFlags, StatusWord, UnitStatus};
 use crate::subsystem::Shared;
 use crate::transfer::{Monitor, Suspension};
+
+pub use system370::Answer;
 
 /// The result of a function that the program requested.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -171,6 +175,11 @@ impl Subchannel {
         self.lock().path.flags.contains(PathFlags::VALID)
     }
 
+    /// Returns true if the program can use the subchannel.
+    pub fn is_enabled(&self) -> bool {
+        self.is_operational(&self.lock())
+    }
+
     /// Returns the path management control word and the subchannel status word.
     pub fn store(&self) -> (PathControl, StatusWord) {
         let state = self.lock();
@@ -202,7 +211,10 @@ impl Subchannel {
     /// - `request`: the operation request block.
     pub fn start(self: &Arc<Self>, request: &Request) -> Outcome {
         let mut state = self.lock();
-        if !self.is_operational(&state) {
+        let has_paths = self.shared.mode().has_subchannels();
+        if !self.is_operational(&state)
+            || has_paths && request.paths() & state.path.available_paths == 0
+        {
             return Outcome::NotOperational;
         }
         if state.is_pending() || state.needs_test {
@@ -216,6 +228,10 @@ impl Subchannel {
         (state.controlled, state.attention) = (status, status);
         *state.flags() |= StatusFlags::START | StatusFlags::START_PENDING;
         state.path.parameter = request.parameter;
+        if has_paths {
+            state.path.logical_paths = request.paths();
+        }
+        (state.path.failed_paths, state.path.last_path) = (0, PATH);
         state.request = *request;
         self.submit(&mut state, false);
         Outcome::Accepted
@@ -311,6 +327,15 @@ impl Subchannel {
         if !self.is_operational(&state) {
             return (Outcome::NotOperational, None);
         }
+        let (was_pending, response) = self.take_status(&mut state);
+        let outcome = if was_pending { Outcome::Accepted } else { Outcome::StatusPending };
+        (outcome, Some(response))
+    }
+
+    /// Returns the status, and true if it was pending. It then clears the status.
+    ///
+    /// - `state`: the state.
+    fn take_status(&self, state: &mut State) -> (bool, Response) {
         let is_main = !state.controlled.is_pending()
             && (state.response.status.is_pending() || !state.attention.is_pending());
         let mut response = state.response;
@@ -319,9 +344,8 @@ impl Subchannel {
         }
         let was_pending = state.first_status().acknowledge();
         state.needs_test = false;
-        self.publish(&state);
-        let outcome = if was_pending { Outcome::Accepted } else { Outcome::StatusPending };
-        (outcome, Some(response))
+        self.publish(state);
+        (was_pending, response)
     }
 }
 
@@ -396,6 +420,12 @@ impl Subchannel {
             .iter()
             .enumerate()
             .any(|(index, other)| *other == identifier && is_path(index))
+    }
+
+    /// Returns the identifier of the channel path, if a channel program runs.
+    pub(crate) fn busy_path(&self) -> Option<u8> {
+        let state = self.lock();
+        (state.phase == Phase::Running).then_some(state.path.path_identifiers[0])
     }
 
     /// Records that a CPU accepted the interruption. It returns the interruption parameter and
@@ -484,7 +514,7 @@ impl Subchannel {
         state.phase = Phase::Queued;
         let (subchannel, run) = (Arc::clone(self), state.run);
         let priority = u16::from(state.request.priority) << 1 | u16::from(resumes);
-        self.shared.workers.submit(priority, move || subchannel.run(run));
+        self.shared.submit(priority, move || subchannel.run(run));
     }
 
     /// Runs the channel program. A host thread of the channel subsystem calls this function.
@@ -508,7 +538,8 @@ impl Subchannel {
             *flags |= StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE;
             (state.request, state.path)
         };
-        let program = Program::new(self.shared.view(&request, &path), &request);
+        let storage = self.shared.storage();
+        let program = Program::new(self.shared.view(&storage, &request, &path), &request);
         let monitor = RunningProgram { subchannel: self, request: &request, run };
         let completion = execution::run(program, unit, &monitor);
         let mut state = self.lock();

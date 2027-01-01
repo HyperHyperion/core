@@ -45,13 +45,17 @@ impl ControlUnit for Unit {
 /// - `bytes`: the number of bytes that the program moves.
 fn measure(name: &str, channels: &ChannelSubsystem, subchannel: &Arc<Subchannel>, bytes: u64) {
     const COUNT: u32 = 2_000;
-    let request = Request { flags: RequestFlags::FORMAT_1, program: PROGRAM, ..Request::default() };
+    let request = Request {
+        flags: RequestFlags::FORMAT_1 | RequestFlags::PATHS,
+        program: PROGRAM,
+        ..Request::default()
+    };
     let best = (0..5)
         .map(|_| {
             let start = Instant::now();
             for _ in 0..COUNT {
                 subchannel.start(&request);
-                while channels.accept_interruption(u32::MAX).is_none() {
+                while channels.accept_interruption(u32::MAX, None).is_none() {
                     std::hint::spin_loop();
                 }
                 let response = subchannel.test().1.expect("the subchannel has a status");

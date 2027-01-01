@@ -9,7 +9,7 @@ use std::sync::Arc;
 use hh_cpu::{Arch, Cpu, Esa390, FeatureSet, ZArch};
 use hh_processor::system::{Identity, System};
 use hh_processor::{Processor, code_page};
-use support::{Machine, hex};
+use support::{Machine, hex, system};
 
 /// The address of the block.
 const BLOCK: u64 = 0x3000;
@@ -58,7 +58,7 @@ fn the_current_level_is_the_partition() {
     // The block does not change.
     assert_eq!(machine.read(BLOCK, 1), [0xFF]);
 
-    let system = Arc::<System>::default();
+    let system = system();
     system.set_identity(Identity { partition: None, ..Identity::default() });
     machine.cpu.connect(&system, 0);
     store(&mut machine, 0, 0);
@@ -90,7 +90,7 @@ fn incorrect_requests_have_no_result() {
 
 #[test]
 fn the_machine_has_names_and_numbers() {
-    let system = Arc::default();
+    let system = system();
     let (mut machine, _others) = three_cpus(&system);
     system.set_identity(Identity {
         serial: 0xABCDEF,
@@ -113,7 +113,7 @@ fn the_machine_has_names_and_numbers() {
 
 #[test]
 fn the_guest_can_count_the_cpus() {
-    let system = Arc::default();
+    let system = system();
     let (mut machine, others) = three_cpus(&system);
     let counts = hex("0080 0003 0000 007D");
     assert_eq!(store(&mut machine, 0x1000_0002, 2), 0);
@@ -144,7 +144,7 @@ fn topology_function(machine: &mut Machine<ZArch>, function: u64) -> u8 {
 
 #[test]
 fn the_topology_has_a_mask_of_the_cpus() {
-    let system = Arc::default();
+    let system = system();
     let (mut machine, _others) = three_cpus(&system);
     assert_eq!(topology_function(&mut machine, 0), 2);
     assert_eq!(machine.gr(4), 0x100);

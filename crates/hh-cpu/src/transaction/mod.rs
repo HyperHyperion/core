@@ -67,6 +67,8 @@ pub(crate) struct Abort {
 impl Abort {
     /// An external interruption.
     pub(crate) const EXTERNAL: Self = Self::transient(2);
+    /// An input/output interruption.
+    pub(crate) const INPUT_OUTPUT: Self = Self::transient(6);
     /// The transaction uses too many pages.
     const FETCH_OVERFLOW: Self = Self::transient(7);
     /// The transaction uses too many pages.

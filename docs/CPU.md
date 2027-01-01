@@ -126,7 +126,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage` and `dat-enhancement-2` features have no facility bit.
+The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `subchannel-control`, `cancel-subchannel`, `channels`, `channel-set-switching`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -658,6 +658,23 @@ The interpreter selects the architecture when the compiler makes the program. Th
 4. It continues the run.
 
 If a PSW is not valid in the new architecture, the CPU does a program interruption. ESA/390 does not have control registers with 64 bits. Thus a CPU keeps the high halves and the PSW in `CapturedState`, and a second order can restore them.
+
+## Input and output
+
+`System` contains the `ChannelSubsystem` of the machine. See [Channel design](CHANNELS.md). The CPU has two groups of instructions for it:
+
+| Feature | Architecture | Instructions |
+| --- | --- | --- |
+| `subchannel-control` | ESA/390 and z/Architecture | `SSCH`, `TSCH`, `MSCH`, `STSCH`, `HSCH`, `CSCH`, `RSCH`, `TPI`, `SAL` and `STCPS` |
+| `cancel-subchannel` | ESA/390 and z/Architecture | `XSCH` |
+| `channels` | S/370 | `SIO`, `SIOF`, `RIO`, `TIO`, `CLRIO`, `HIO`, `HDV`, `TCH` and `STIDC` |
+| `channel-set-switching` | S/370 | `CONCS` and `DISCS` |
+
+An instruction only examines its operands and calls a function of `Subchannel`. The function does not wait for the device.
+
+The CPU examines the queue of input/output interruptions at the same time as its timers. If no interruption is pending, this is one load from host storage. `Arch::input_output_mask` returns the classes that the PSW and the control registers permit. In S/370, a class is a channel. External interruptions are first.
+
+The channel subsystem wakes the CPUs that wait when there is a new interruption. `Machine::run` continues while a channel program runs, although all CPUs wait.
 
 ## Information about the machine
 

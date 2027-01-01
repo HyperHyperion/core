@@ -11,6 +11,7 @@ use std::fmt;
 use std::ops::RangeInclusive;
 use std::str::FromStr;
 
+use hh_channel::ChannelMode;
 use hh_cpu::{Arch, Esa390, S370, ZArch};
 use hh_storage::KeyBlock;
 
@@ -55,6 +56,15 @@ impl Architecture {
             Self::S370 => S370::KEY_BLOCK,
             Self::Esa390 => Esa390::KEY_BLOCK,
             Self::ZArch => ZArch::KEY_BLOCK,
+        }
+    }
+
+    /// Returns the type of the channels.
+    pub fn channel_mode(self) -> ChannelMode {
+        match self {
+            Self::S370 => S370::CHANNELS,
+            Self::Esa390 => Esa390::CHANNELS,
+            Self::ZArch => ZArch::CHANNELS,
         }
     }
 

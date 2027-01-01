@@ -10,6 +10,7 @@
 
 use std::fmt::Debug;
 
+use hh_channel::ChannelMode;
 use hh_storage::KeyBlock;
 
 use crate::cpu::Cpu;
@@ -58,6 +59,10 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     const PROGRAM: PswSlots;
     /// The PSWs of the external interruption.
     const EXTERNAL: PswSlots;
+    /// The PSWs of the input/output interruption.
+    const INPUT_OUTPUT: PswSlots;
+    /// The type of the channels.
+    const CHANNELS: ChannelMode;
     /// True if the architecture has the interval timer.
     const HAS_INTERVAL_TIMER: bool = false;
     /// The place where `MONITOR CALL` stores the monitor code.
@@ -195,6 +200,15 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
         psw.system_mask & 0x03 != 0 || psw.has_state(Psw::MACHINE_CHECK)
     }
 
+    /// Returns one bit for each class of input/output interruptions that the CPU permits.
+    /// Class 0 is the first bit.
+    ///
+    /// - `psw`: the current PSW.
+    /// - `control`: the control registers.
+    fn input_output_mask(psw: &Psw, control: &[u64; 16]) -> u32 {
+        if psw.system_mask & Psw::INPUT_OUTPUT != 0 { control[6] as u32 } else { 0 }
+    }
+
     /// Returns true if the PSW turns on dynamic address translation.
     ///
     /// - `psw`: the current PSW.
@@ -274,6 +288,8 @@ impl Arch for S370 {
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x20, new: 0x60 };
     const PROGRAM: PswSlots = PswSlots { old: 0x28, new: 0x68 };
     const EXTERNAL: PswSlots = PswSlots { old: 0x18, new: 0x58 };
+    const INPUT_OUTPUT: PswSlots = PswSlots { old: 0x38, new: 0x78 };
+    const CHANNELS: ChannelMode = ChannelMode::System370;
     const HAS_INTERVAL_TIMER: bool = true;
     const MONITOR_CODE: u64 = 0x9C;
     const TRANSLATION_ADDRESS: u64 = 0x90;
@@ -336,6 +352,18 @@ impl Arch for S370 {
         psw.system_mask & mask != 0 || psw.has_state(Psw::MACHINE_CHECK)
     }
 
+    fn input_output_mask(psw: &Psw, control: &[u64; 16]) -> u32 {
+        // In BC mode, channels 0 to 5 have a bit in the system mask. The other channels have
+        // one bit together, and also a bit in control register 2.
+        const OWN_BITS: u32 = 0xFC00_0000;
+        let mask = if psw.system_mask & Psw::INPUT_OUTPUT != 0 { control[2] as u32 } else { 0 };
+        if psw.has_state(Psw::EXTENDED_CONTROL) {
+            mask
+        } else {
+            u32::from(psw.system_mask) << 24 & OWN_BITS | mask & !OWN_BITS
+        }
+    }
+
     fn translates(psw: &Psw) -> bool {
         psw.has_state(Psw::EXTENDED_CONTROL) && psw.system_mask & Psw::DAT != 0
     }
@@ -354,6 +382,8 @@ impl Arch for Esa390 {
     const SUPERVISOR_CALL: PswSlots = S370::SUPERVISOR_CALL;
     const PROGRAM: PswSlots = S370::PROGRAM;
     const EXTERNAL: PswSlots = S370::EXTERNAL;
+    const INPUT_OUTPUT: PswSlots = S370::INPUT_OUTPUT;
+    const CHANNELS: ChannelMode = ChannelMode::Esa390;
     const MONITOR_CODE: u64 = S370::MONITOR_CODE;
     const TRANSLATION_ADDRESS: u64 = 0x90;
     const TABLE_ORIGIN: u64 = 0x7FFF_F000;
@@ -420,6 +450,8 @@ impl Arch for ZArch {
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x140, new: 0x1C0 };
     const PROGRAM: PswSlots = PswSlots { old: 0x150, new: 0x1D0 };
     const EXTERNAL: PswSlots = PswSlots { old: 0x130, new: 0x1B0 };
+    const INPUT_OUTPUT: PswSlots = PswSlots { old: 0x170, new: 0x1F0 };
+    const CHANNELS: ChannelMode = ChannelMode::ZArchitecture;
     const MONITOR_CODE: u64 = 0xB0;
     const EVENT_CONTROLS: u32 = Esa390::EVENT_CONTROLS
         | Cr9::KEY

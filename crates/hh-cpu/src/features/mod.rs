@@ -12,6 +12,7 @@ pub mod address_space_control;
 pub mod address_translation;
 pub mod bimodal_addressing;
 pub mod binary_float;
+pub mod channels;
 pub mod checksum;
 pub mod clock;
 pub mod clock_steering;
@@ -54,6 +55,7 @@ pub mod relative_immediate;
 pub mod signal_processor;
 pub mod storage_key;
 pub mod string_instruction;
+pub mod subchannel;
 pub mod system_information;
 pub mod tracing;
 pub mod transactional_execution;
@@ -74,6 +76,7 @@ pub use address_translation::{
 };
 pub use bimodal_addressing::BimodalAddressing;
 pub use binary_float::{BinaryFloat, BinaryFloatIntegers, FloatExtension};
+pub use channels::{ChannelSetSwitching, Channels};
 pub use checksum::Checksum;
 pub use clock::{ExtendedClock, ExtractCpuTime, StoreClockFast, Timing};
 pub use clock_steering::ClockSteering;
@@ -132,6 +135,7 @@ pub use storage_key::{
     StorageKeyExtended,
 };
 pub use string_instruction::StringInstruction;
+pub use subchannel::{CancelSubchannel, SubchannelControl};
 pub use system_information::{ConfigurationTopology, StoreSystemInformation};
 pub use tracing::{Tracing, TracingLong};
 pub use transactional_execution::{ConstrainedTransactionalExecution, TransactionalExecution};
@@ -164,6 +168,8 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&SignalProcessor, true),
         (&MvsAssist, true),
         (&MvsAssist370, true),
+        (&Channels, true),
+        (&ChannelSetSwitching, true),
         (&StorageKeyExtended, false),
         (&RelativeImmediate, false),
         (&BimodalAddressing, false),
@@ -205,6 +211,8 @@ fn modern<A: StackFormat + PageEntry + AssistState>(wide: bool) -> Vec<DefaultFe
         (&PageLock, true),
         (&MvsAssist, true),
         (&SignalProcessor, true),
+        (&SubchannelControl, true),
+        (&CancelSubchannel, true),
         (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),
         (&AddressSpaceControlFast, true),

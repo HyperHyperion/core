@@ -91,7 +91,7 @@ fn a_program_must_test_the_subchannel_before_it_starts_the_next_program() {
     bench.start(RequestFlags(0));
     let interruption = bench.interruption();
     assert_eq!(bench.start(RequestFlags(0)), Outcome::StatusPending);
-    assert!(bench.channels.accept_interruption(u32::MAX).is_none());
+    assert!(bench.channels.accept_interruption(u32::MAX, None).is_none());
     assert_eq!(interruption.subchannel.test().0, Outcome::Accepted);
     assert_eq!(interruption.subchannel.test().0, Outcome::StatusPending);
     assert_eq!(bench.start(RequestFlags(0)), Outcome::Accepted);
@@ -172,8 +172,8 @@ fn the_subclass_mask_selects_the_interruption() {
     bench.modify(PathFlags(0x0080 | 3 << 11), 0);
     bench.line.present(UnitStatus::ATTENTION);
     assert_eq!(bench.channels.pending_classes(), 0x1000_0000);
-    assert!(bench.channels.accept_interruption(!0x1000_0000).is_none());
-    let interruption = bench.channels.accept_interruption(0x1000_0000).unwrap();
+    assert!(bench.channels.accept_interruption(!0x1000_0000, None).is_none());
+    let interruption = bench.channels.accept_interruption(0x1000_0000, None).unwrap();
     assert_eq!(interruption.class, 3);
     assert_eq!(bench.channels.pending_classes(), 0);
 }
@@ -194,7 +194,7 @@ fn many_devices_operate_at_the_same_time() {
         for subchannel in &subchannels {
             let request = Request {
                 parameter: round,
-                flags: RequestFlags::FORMAT_1,
+                flags: RequestFlags::FORMAT_1 | RequestFlags::PATHS,
                 program: PROGRAM,
                 ..Request::default()
             };
@@ -234,4 +234,20 @@ impl ControlUnit for Quick {
         data.ignore_rest();
         UnitStatus::COMPLETE
     }
+}
+
+#[test]
+fn a_program_can_use_only_the_paths_of_the_device() {
+    let bench = Bench::new(ChannelMode::ZArchitecture);
+    bench.program(&[(code::CONTROL, 0, 1, 0)]);
+    let request = |paths| Request {
+        flags: RequestFlags::FORMAT_1 | RequestFlags(paths),
+        program: PROGRAM,
+        ..Request::default()
+    };
+    assert_eq!(bench.subchannel.start(&request(0x4000)), Outcome::NotOperational);
+    assert_eq!(bench.subchannel.start(&request(0xC000)), Outcome::Accepted);
+    bench.status();
+    let (path, _) = bench.subchannel.store();
+    assert_eq!((path.logical_paths, path.last_path), (0xC0, 0x80));
 }

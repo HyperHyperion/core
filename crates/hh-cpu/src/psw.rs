@@ -81,6 +81,8 @@ pub struct Psw {
 pub struct InvalidPsw;
 
 impl Psw {
+    /// The system-mask bit that permits input/output interruptions.
+    pub const INPUT_OUTPUT: u8 = 0x02;
     /// The DAT bit in the system mask.
     pub const DAT: u8 = 0x04;
     /// The value of [`Psw::space`] for the primary-space mode.
