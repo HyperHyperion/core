@@ -22,7 +22,7 @@ use hh_storage::{ExpandedStorage, MainStorage};
 
 use crate::architecture::Architecture;
 use crate::model::Model;
-use crate::run::run;
+use crate::run::{Halt, Interrupter, Run};
 
 /// The size of main storage in a new machine, in bytes.
 const DEFAULT_STORAGE_SIZE: u64 = 2 << 20;
@@ -73,6 +73,10 @@ pub struct Machine {
     /// The data that the CPUs share.
     system: Arc<System>,
     observer: Arc<Mutex<dyn Observer>>,
+    /// Ends [`Machine::serve`].
+    interrupter: Interrupter,
+    /// For each CPU, the last halt that the observer received.
+    halts: Vec<Option<Halt>>,
 }
 
 impl Machine {
@@ -89,8 +93,18 @@ impl Machine {
         let storage = new_storage(DEFAULT_STORAGE_SIZE)?;
         let clock = Arc::new(Clock::default());
         let system = Arc::new(System::new(Arc::clone(&storage), architecture.channel_mode()));
-        let cpus = Vec::new();
-        let mut machine = Self { architecture, models, storage, clock, cpus, system, observer };
+        let interrupter = Interrupter::new(Arc::clone(&system.signals));
+        let mut machine = Self {
+            architecture,
+            models,
+            storage,
+            clock,
+            cpus: Vec::new(),
+            system,
+            observer,
+            interrupter,
+            halts: Vec::new(),
+        };
         machine.set_cpu_count(1)?;
         Ok(machine)
     }
@@ -120,16 +134,48 @@ impl Machine {
         &self.cpus
     }
 
+    /// Returns all CPUs, to operate them.
+    pub fn cpus_mut(&mut self) -> &mut [Box<dyn Processor>] {
+        &mut self.cpus
+    }
+
+    /// Returns the clock that all CPUs use.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    /// Returns the object that ends [`Machine::serve`] from a different host thread.
+    pub fn interrupter(&self) -> Interrupter {
+        self.interrupter.clone()
+    }
+
     /// Lets the CPUs execute instructions, each in its own host thread. It returns when no
-    /// CPU can continue and no channel program runs, or after the time limit. The result tells for each CPU why it
-    /// ended. [`Exit::Budget`] means that the CPU can continue.
+    /// CPU can continue and no channel program runs, or after the time limit. The result tells
+    /// for each CPU why it ended. [`Exit::Budget`] means that the CPU can continue.
     ///
     /// - `limit`: the time limit.
     pub fn run(&mut self, limit: Duration) -> Vec<Exit> {
+        self.execute(Some(limit))
+    }
+
+    /// Lets the CPUs execute instructions until a call of [`Interrupter::interrupt`]. The
+    /// function does not return when no CPU can continue, because the operator, a terminal or
+    /// a timer can start a CPU again. An interrupt from before the call also ends the
+    /// function. See [`Machine::run`] about the result.
+    pub fn serve(&mut self) -> Vec<Exit> {
+        let exits = self.execute(None);
+        self.interrupter.accept();
+        exits
+    }
+
+    /// Runs the CPUs, and changes the architecture when a program requests it.
+    ///
+    /// - `limit`: the time limit, or `None` to continue until an interrupt.
+    fn execute(&mut self, limit: Option<Duration>) -> Vec<Exit> {
         let begin = Instant::now();
         loop {
-            let remaining = limit.saturating_sub(begin.elapsed());
-            let mut exits = run(&mut self.cpus, &self.system, remaining);
+            let run = Run::new(&self.system, &self.observer, &self.interrupter, begin, limit);
+            let mut exits = run.drive_all(&mut self.cpus, &mut self.halts);
             let request = exits.iter().enumerate().find_map(|(index, exit)| match exit {
                 Exit::ChangeMode(change) => Some((index, *change)),
                 _ => None,
@@ -139,7 +185,7 @@ impl Machine {
                 exits[sender] = Exit::Unsupported("the CPU features of the new architecture");
                 return exits;
             }
-            if begin.elapsed() >= limit {
+            if limit.is_some_and(|limit| begin.elapsed() >= limit) {
                 exits[sender] = Exit::Budget;
                 return exits;
             }
@@ -188,6 +234,12 @@ impl Machine {
 
     /// Returns the data that all CPUs share.
     pub fn system(&self) -> &System {
+        &self.system
+    }
+
+    /// Returns the same data as [`Machine::system`], for a host thread that uses it while the
+    /// machine runs. The object does not change during the life of the machine.
+    pub fn shared_system(&self) -> &Arc<System> {
         &self.system
     }
 
@@ -268,6 +320,7 @@ impl Machine {
     pub fn reset(&mut self) -> Result<(), MachineError> {
         self.system.topology.polarize(false);
         self.system.topology.take_change();
+        self.system.take_interrupt_key();
         if self.architecture == Architecture::ZArch {
             return self.set_architecture(Architecture::Esa390);
         }

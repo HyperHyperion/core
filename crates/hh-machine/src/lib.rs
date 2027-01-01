@@ -11,10 +11,13 @@
 //! it makes a CPU for one architecture, and hides the type of that CPU.
 
 mod architecture;
+mod load;
 mod machine;
 mod model;
 mod run;
 
 pub use architecture::{Architecture, UnknownArchitecture};
+pub use load::{LoadError, LoadOptions};
 pub use machine::{Machine, MachineError};
 pub use model::Model;
+pub use run::Interrupter;

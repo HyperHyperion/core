@@ -241,6 +241,8 @@ impl Cr0 {
     pub const CPU_TIMER: u64 = 0x0400;
     /// The mask for the interval-timer interruption.
     pub const INTERVAL_TIMER: u64 = 0x0080;
+    /// The mask for the interruption of the interrupt key.
+    pub const INTERRUPT_KEY: u64 = 0x0040;
     /// Low-address protection.
     pub const LOW_ADDRESS: u64 = 0x1000_0000;
     /// Fetch-protection override.

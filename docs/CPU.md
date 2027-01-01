@@ -646,6 +646,27 @@ The results are different from Hyperion in these cases:
 - Hyperion gives condition code 2 if two CPUs execute `SIGP` at the same time. Here, this is not necessary.
 - An initial CPU reset cannot add a CPU to the machine.
 
+### Functions of the operator
+
+`Machine::serve` runs the CPUs as `Machine::run` does, but it has no time limit, and it continues when no CPU can continue. The operator, a terminal or a timer can thus start a CPU again. A different host thread ends the function with `Interrupter::interrupt`, and can then use the full machine.
+
+These functions do not need the full machine. They are possible while the CPUs run:
+
+| Function | How to do it |
+| --- | --- |
+| Start, stop or restart of a CPU | `SignalGroup::order` |
+| Interrupt key | `System::press_interrupt_key` |
+
+`Machine::load` does an initial program load:
+
+1. It does a system reset, or a clear reset. A z/Architecture machine changes to ESA/390.
+2. It stores a command at address 0. The command reads 24 bytes to address 0, and the channel continues with the command at address 8.
+3. It waits for the end of the channel program. An error gives the status of the device, the status of the channel and the sense data.
+4. It stores the identification of the device at address X'B8'. In S/370 BC mode, the PSW gets the device address.
+5. It loads the PSW from address 0 and starts the CPU.
+
+`Observer::halted` tells the operator that a CPU cannot continue.
+
 ### Change of the architecture
 
 A program can change the architecture of the machine between ESA/390 and z/Architecture with an order of `SIGP`. In ESA/390, the feature `z-architecture-mode` (facility bit 1) permits this. All other CPUs must be stopped.

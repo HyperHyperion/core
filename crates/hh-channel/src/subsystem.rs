@@ -268,6 +268,29 @@ impl ChannelSubsystem {
         Some(subchannel)
     }
 
+    /// Exchanges the control unit of a device, but keeps the state of the subchannel. Thus the
+    /// operator can put a different medium into a device that the program uses. The result is
+    /// `None` if there is no device with this number, or if the device is busy.
+    ///
+    /// - `set`: the subchannel set.
+    /// - `device`: the device number.
+    /// - `line`: the line that the new control unit uses. It must be new.
+    /// - `exchange`: removes the old control unit and puts a new one in its place. If it puts
+    ///   none, the caller must detach the device.
+    pub fn exchange<T>(
+        &self,
+        set: u8,
+        device: u16,
+        line: &DeviceLine,
+        exchange: impl FnOnce(&mut Option<Box<dyn ControlUnit>>) -> T,
+    ) -> Option<T> {
+        let subchannel = self.find_device(set, device)?;
+        let result = subchannel.exchange_unit(exchange)?;
+        let is_new = line.connect(&subchannel);
+        debug_assert!(is_new, "the line belongs to a different subchannel");
+        Some(result)
+    }
+
     /// Returns the subchannel for a device number, and makes it if necessary. It returns `None`
     /// if the subchannel set is full.
     ///
