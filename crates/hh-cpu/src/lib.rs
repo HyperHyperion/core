@@ -28,6 +28,7 @@ pub mod features;
 pub mod format;
 mod instruction_set;
 mod interruption;
+pub mod linkage_stack;
 pub mod long_operand;
 pub mod operand;
 pub mod operation;

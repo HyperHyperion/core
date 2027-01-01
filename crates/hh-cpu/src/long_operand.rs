@@ -41,6 +41,21 @@ pub enum LengthSize {
     AddressMode,
 }
 
+/// Reads the length of an operand from a register.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `register`: the register.
+/// - `size`: the part of the register that contains the length.
+#[inline(always)]
+pub fn length_register<A: Arch>(cpu: &Cpu<A>, register: Register, size: LengthSize) -> u64 {
+    let length: u64 = cpu.register(register);
+    match size {
+        LengthSize::Bits24 => length & 0x00FF_FFFF,
+        LengthSize::AddressMode if cpu.psw.mode().is_64_bit() => length,
+        LengthSize::AddressMode => length & 0xFFFF_FFFF,
+    }
+}
+
 /// A storage operand that has its address and length in a pair of registers.
 #[derive(Clone, Copy, Debug)]
 pub struct LongOperand {
@@ -61,12 +76,7 @@ impl LongOperand {
     /// - `size`: the size of the length.
     pub fn read<A: Arch>(cpu: &Cpu<A>, register: Register, size: LengthSize) -> Result<Self, Trap> {
         cpu.require_even(register)?;
-        let length: u64 = cpu.register(register.next());
-        let length = match size {
-            LengthSize::Bits24 => length & 0x00FF_FFFF,
-            LengthSize::AddressMode if cpu.psw.mode().is_64_bit() => length,
-            LengthSize::AddressMode => length & 0xFFFF_FFFF,
-        };
+        let length = length_register(cpu, register.next(), size);
         Ok(Self { register, size, address: cpu.address_register(register), length })
     }
 

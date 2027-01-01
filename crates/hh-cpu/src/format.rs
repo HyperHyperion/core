@@ -318,6 +318,18 @@ formats! {
         r3: Register = |i| i.high(1),
     }
 
+    /// Two storage operands, and two registers with a length and an access key.
+    SsD {
+        /// The register with the length.
+        r1: Register = |i| i.high(1),
+        /// The register with the access key.
+        r3: Register = |i| i.low(1),
+        /// The address of the first operand.
+        a1: Address = |i| i.base::<false>(),
+        /// The address of the second operand.
+        a2: Address = |i| Instruction(i.0 << 16).base::<false>(),
+    }
+
     /// Two registers and two storage operands.
     SsE {
         /// The first operand.

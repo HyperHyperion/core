@@ -18,6 +18,7 @@ pub mod compare_swap_store;
 pub mod compare_until_substring_equal;
 pub mod compression;
 pub mod control;
+pub mod cross_memory;
 pub mod execute_extensions;
 pub mod extended_immediate;
 pub mod extended_translation;
@@ -41,7 +42,8 @@ pub mod string_instruction;
 pub mod translation_enhancement;
 pub mod z_architecture;
 
-use crate::arch::{Arch, DefaultFeature, Esa390, S370, ZArch};
+use crate::arch::{DefaultFeature, Esa390, S370, ZArch};
+use crate::linkage_stack::StackFormat;
 
 pub use access_registers::AccessRegisters;
 pub use address_space_control::{AddressSpaceControl, AddressSpaceControlFast};
@@ -57,6 +59,10 @@ pub use compare_swap_store::{CompareSwapStore, CompareSwapStore2};
 pub use compare_until_substring_equal::CompareUntilSubstringEqual;
 pub use compression::{Compression, CompressionEnhancement};
 pub use control::{Control, RealAddressAccess};
+pub use cross_memory::{
+    BranchAndSetAuthority, DualAddressSpace, LinkageStack, MovePage, MoveWithKey,
+    MoveWithOptionalSpecifications, SpaceNumberReuse, SubspaceGroup,
+};
 pub use execute_extensions::ExecuteExtensions;
 pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
@@ -94,6 +100,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&Control, true),
         (&AddressTranslation, true),
         (&AddressSpaceControl, true),
+        (&DualAddressSpace, true),
         (&Timing, true),
         (&StorageKey2K, true),
         (&StorageKeyExtended, false),
@@ -113,7 +120,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
 ///
 /// - `wide`: true for z/Architecture. The real ESA/390 machines did not have the
 ///   features that depend on it, but the operator can turn them on.
-fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
+fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
     vec![
         (&General, true),
         (&Control, true),
@@ -128,6 +135,12 @@ fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&RelativeImmediate, true),
         (&BimodalAddressing, true),
         (&AccessRegisters, true),
+        (&DualAddressSpace, true),
+        (&LinkageStack, true),
+        (&SubspaceGroup, true),
+        (&BranchAndSetAuthority, true),
+        (&MoveWithKey, true),
+        (&MovePage, true),
         (&StringInstruction, true),
         (&CompareUntilSubstringEqual, true),
         (&CompareMoveExtended, true),
@@ -164,6 +177,8 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&TranslationEnhancement2 as _, true),
         (&EnhancedTranslation1 as _, true),
         (&ConditionalStorageKey as _, true),
+        (&SpaceNumberReuse as _, true),
+        (&MoveWithOptionalSpecifications as _, true),
         (&IPTE_RANGE as _, true),
         (&LOCAL_PURGING as _, true),
         (&ACCESS_INDICATION as _, true),

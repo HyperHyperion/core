@@ -15,7 +15,8 @@ use hh_storage::KeyBlock;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
 use crate::features;
-use crate::program::ProgramCode;
+use crate::linkage_stack::NewEntry;
+use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
 use crate::translation::{self, Fault, Page};
 
@@ -103,10 +104,11 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     /// - `address`: a virtual address in the page.
     fn invalid_page_bit(control: u64, table: u64, address: u64) -> Result<(u64, u8), ProgramCode>;
 
-    /// Returns true if programs can use the access-register mode.
+    /// Returns true if programs can use access lists and the linkage stack. The entries
+    /// of some tables are then longer.
     ///
     /// - `control`: control register 0.
-    fn has_access_register_mode(_control: u64) -> bool {
+    fn has_address_space_function(_control: u64) -> bool {
         Self::HAS_HOME_SPACE
     }
 
@@ -116,6 +118,22 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     /// - `words`: the entry.
     fn designation_of(words: &[u32; 16]) -> u64 {
         words[2].into()
+    }
+
+    /// Puts the state of the program on the linkage stack. Only an architecture with
+    /// [`Arch::has_address_space_function`] has a stack.
+    ///
+    /// - `cpu`: the CPU.
+    /// - `entry`: the data that the CPU registers do not contain.
+    fn push_entry(_cpu: &mut Cpu<Self>, _entry: &NewEntry) -> Result<(), Trap> {
+        Err(ProgramCode::SPECIAL_OPERATION.into())
+    }
+
+    /// Returns the designation of the linkage table in an entry of the ASN second table.
+    ///
+    /// - `words`: the entry.
+    fn linkage_table_of(words: &[u32; 16]) -> u32 {
+        words[3]
     }
 
     /// Returns true if bits are one in an entry of the ASN second table that must be
@@ -204,6 +222,8 @@ impl Cr0 {
     pub const TRANSLATION_FORMAT: u64 = 0x00F8_0000;
     /// Enhanced address translation (z/Architecture only).
     pub const ENHANCED_TRANSLATION: u64 = 0x0080_0000;
+    /// The number of an address space also has an instance number (z/Architecture only).
+    pub const SPACE_NUMBER_REUSE: u64 = 0x0008_0000;
     /// Access lists and the linkage stack. In z/Architecture they are always on.
     pub const ADDRESS_SPACE_FUNCTION: u64 = 0x0001_0000;
 }
@@ -244,6 +264,10 @@ impl Arch for S370 {
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::s370()
+    }
+
+    fn has_reserved_bits(words: &[u32; 16], _control: u64) -> bool {
+        words[0] & 3 != 0 || words[1] & 0x0F != 0
     }
 
     fn walk(cpu: &Cpu<Self>, designation: u64, block: u64) -> Result<Page, Fault> {
@@ -319,7 +343,7 @@ impl Arch for Esa390 {
         translation::invalid_page_bit_esa390(control, table, address)
     }
 
-    fn has_access_register_mode(control: u64) -> bool {
+    fn has_address_space_function(control: u64) -> bool {
         control & Cr0::ADDRESS_SPACE_FUNCTION != 0
     }
 
@@ -336,6 +360,10 @@ impl Arch for Esa390 {
 
     fn encode_psw(psw: &Psw, _length: u8, bytes: &mut [u8; 16]) {
         bytes[..8].copy_from_slice(&psw.to_8_bytes());
+    }
+
+    fn push_entry(cpu: &mut Cpu<Self>, entry: &NewEntry) -> Result<(), Trap> {
+        cpu.push_on_stack(entry)
     }
 }
 
@@ -380,6 +408,10 @@ impl Arch for ZArch {
         u64::from(words[2]) << 32 | u64::from(words[3])
     }
 
+    fn linkage_table_of(words: &[u32; 16]) -> u32 {
+        words[6]
+    }
+
     fn decode_psw(bytes: &[u8; 16]) -> (Psw, Result<(), InvalidPsw>) {
         Psw::from_16_bytes(bytes)
     }
@@ -390,5 +422,9 @@ impl Arch for ZArch {
 
     fn encode_psw(psw: &Psw, _length: u8, bytes: &mut [u8; 16]) {
         *bytes = psw.to_16_bytes();
+    }
+
+    fn push_entry(cpu: &mut Cpu<Self>, entry: &NewEntry) -> Result<(), Trap> {
+        cpu.push_on_stack(entry)
     }
 }

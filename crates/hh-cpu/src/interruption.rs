@@ -31,6 +31,8 @@ const SUPERVISOR_CALL_CODE: u64 = 0x88;
 const PROGRAM_CODE: u64 = 0x8C;
 /// The place of the access identification for an exception.
 const ACCESS_IDENTIFICATION: u64 = 0xA0;
+/// The place of the register numbers of `MVPG` in the prefix area.
+const OPERAND_IDENTIFICATION: u64 = 0xA2;
 
 impl<A: Arch> Cpu<A> {
     /// Stores a number in the prefix area. Protection does not apply.
@@ -107,6 +109,13 @@ impl<A: Arch> Cpu<A> {
         self.accept_psw(psw)
     }
 
+    /// Replaces the PSW after a branch.
+    ///
+    /// - `psw`: the PSW, and whether it is valid.
+    pub(crate) fn replace_psw(&mut self, psw: (Psw, Result<(), InvalidPsw>)) -> Result<(), Trap> {
+        self.accept_psw(psw)
+    }
+
     /// Stores the current PSW as the old PSW and loads the new PSW.
     ///
     /// - `slots`: the places of the two PSWs.
@@ -164,6 +173,8 @@ impl<A: Arch> Cpu<A> {
         let is_protection = code == ProgramCode::PROTECTION && A::HAS_SUPPRESSION_ON_PROTECTION;
         if is_protection || code.has_access_identification() {
             self.store_in_prefix(ACCESS_IDENTIFICATION, self.access_identification);
+            self.store_in_prefix(OPERAND_IDENTIFICATION, self.operand_identification);
+            self.operand_identification = 0;
         }
         let address = self.translation_address;
         let is_long = A::PSW_SIZE == 16;

@@ -11,7 +11,7 @@
 //! Access-register translation: an access register contains a token that selects an
 //! entry in an access list. The entry selects an address space.
 
-use super::{Designation, Fault, Place, SpaceName};
+use super::{Authority, Designation, Fault, Place, SpaceName};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Register;
@@ -20,8 +20,6 @@ use crate::program::ProgramCode;
 /// The token selects the access list of the primary address space. Otherwise, it
 /// selects the access list of the program.
 pub(crate) const PRIMARY_LIST: u32 = 0x0100_0000;
-/// The bit in the authority table that permits the use as the secondary address space.
-const SECONDARY_AUTHORITY: u8 = 0x40;
 
 /// An entry of the ASN second table. It describes one address space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,6 +28,23 @@ pub struct SecondTableEntry {
     pub address: u64,
     /// The contents.
     pub words: [u32; 16],
+}
+
+impl SecondTableEntry {
+    /// Returns true if the entry is not valid.
+    pub fn is_invalid(&self) -> bool {
+        self.words[0] & 0x8000_0000 != 0
+    }
+
+    /// Returns the authorization index that programs in the address space have.
+    pub fn authorization_index(&self) -> u16 {
+        (self.words[1] >> 16) as u16
+    }
+
+    /// Returns the instance number.
+    pub fn instance(&self) -> u32 {
+        self.words[11]
+    }
 }
 
 /// The saved result for one access register.
@@ -119,7 +134,7 @@ impl<A: Arch> Cpu<A> {
 
         let address = u64::from(entry[2] & 0x7FFF_FFC0);
         let space = SecondTableEntry { address, words: self.table_words(self.absolute(address))? };
-        if space.words[0] & 0x8000_0000 != 0 {
+        if space.is_invalid() {
             return Err(fault(ProgramCode::ASTE_VALIDITY));
         }
         if space.words[5] != entry[3] {
@@ -132,7 +147,7 @@ impl<A: Arch> Cpu<A> {
             if A::has_reserved_bits(&space.words, self.control[0]) {
                 return Err(ProgramCode::ASN_TRANSLATION_SPECIFICATION.into());
             }
-            if !self.is_authorized(index, &space, SECONDARY_AUTHORITY)? {
+            if !self.is_authorized(index, &space, Authority::Secondary)? {
                 return Err(fault(ProgramCode::EXTENDED_AUTHORITY));
             }
         }
@@ -143,12 +158,12 @@ impl<A: Arch> Cpu<A> {
     ///
     /// - `index`: the authorization index of the program.
     /// - `space`: the address space.
-    /// - `authority`: the bit for the type of use, in the high two bits.
+    /// - `authority`: the type of use.
     pub fn is_authorized(
         &self,
         index: u16,
         space: &SecondTableEntry,
-        authority: u8,
+        authority: Authority,
     ) -> Result<bool, Fault> {
         // The table has two bits for each index. The length has units of four bytes.
         if u32::from(index & 0xFFF0) > space.words[1] & 0xFFF0 {
@@ -156,14 +171,17 @@ impl<A: Arch> Cpu<A> {
         }
         let address = (space.words[0] & 0x7FFF_FFFC).wrapping_add(u32::from(index >> 2));
         let byte: u8 = self.table_entry(self.absolute(u64::from(address & 0x7FFF_FFFF)))?;
-        Ok(byte << (2 * (index & 3)) & authority != 0)
+        Ok(byte << (2 * (index & 3)) & authority as u8 != 0)
     }
 
     /// Reads consecutive words of a table.
     ///
     /// - `COUNT`: the number of words.
     /// - `absolute`: the absolute address of the first word.
-    fn table_words<const COUNT: usize>(&self, absolute: u64) -> Result<[u32; COUNT], Fault> {
+    pub(crate) fn table_words<const COUNT: usize>(
+        &self,
+        absolute: u64,
+    ) -> Result<[u32; COUNT], Fault> {
         let mut words = [0; COUNT];
         for (word, address) in words.iter_mut().zip((absolute..).step_by(4)) {
             *word = self.table_entry(address)?;

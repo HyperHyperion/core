@@ -15,6 +15,8 @@
 //! A guest can load a PSW that is not valid. The CPU then stores that PSW again
 //! as the program old PSW. Thus [`Psw`] also keeps the bits that must be zero.
 
+use crate::arch::Arch;
+
 /// The size of guest addresses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressMode {
@@ -137,6 +139,23 @@ impl Psw {
         self.address_mask = mode.mask();
     }
 
+    /// Changes the address mode, and the address of the next instruction.
+    ///
+    /// - `address`: the address. See [`Cpu::branch_and_set_mode`](crate::Cpu).
+    pub(crate) fn set_target<A: Arch>(&mut self, address: u64) {
+        let mode = if A::PSW_SIZE == 16 && address & 1 != 0 {
+            AddressMode::Bits64
+        } else if A::HAS_31_BIT_MODE && address & 0x8000_0000 != 0 {
+            AddressMode::Bits31
+        } else {
+            AddressMode::Bits24
+        };
+        self.set_mode(mode);
+        // The mode bit is not part of the address.
+        let address = if mode == AddressMode::Bits64 { address ^ 1 } else { address };
+        self.address = address & self.address_mask;
+    }
+
     /// Returns true if the PSW has all bits of `bits` in its state.
     ///
     /// - `bits`: a constant such as [`Psw::WAIT`].
@@ -173,7 +192,7 @@ impl Psw {
     }
 
     /// Returns true if the address has no more bits than the address mode.
-    fn address_fits(&self) -> bool {
+    pub(crate) fn address_fits(&self) -> bool {
         self.address & !self.address_mask == 0
     }
 

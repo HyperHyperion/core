@@ -76,6 +76,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | --- | --- |
 | `n3-instructions` (also in ESA/390) | 0 |
 | `dat-enhancement-1` | 3 |
+| `asn-and-lx-reuse` | 6 |
 | `enhanced-dat-1` | 8 |
 | `conditional-storage-key` | 10 |
 | `ipte-range` | 13 |
@@ -84,6 +85,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `extended-translation-3` | 22 |
 | `extended-translation-2-enhancement` | 24 |
 | `parsing-enhancement` | 26 |
+| `move-with-optional-specifications` | 27 |
 | `extended-translation-3-enhancement` | 30 |
 | `compare-and-swap-and-store`, `compare-and-swap-and-store-2` | 32 and 33 |
 | `general-instructions-extension` | 34 |
@@ -159,12 +161,38 @@ The module `translation` contains the translation:
 | `s370.rs`, `esa390.rs`, `z.rs` | The translation tables of each architecture. |
 | `lookaside.rs` | The translation-lookaside buffer. It contains 1024 blocks for each CPU. |
 | `access_list.rs` | Access-register translation. |
+| `address_space.rs` | The numbers of address spaces, and the primary and secondary address space in the control registers. |
+| `dispatchable_unit.rs` | The control table of a program, for `BSG` and `BSA`. |
 
 Obey these rules:
 
 - To find if two operands overlap, use `Overlap::new` with their spans. It compares absolute addresses. Two different virtual addresses can be the same byte.
 - To find if two operands are in the same address space, use `Cpu::is_same_space`.
 - An instruction that changes translation tables, and that must have an effect on all CPUs, calls `Cpu::purge_all_cpus` after the change.
+
+### Calls and moves between address spaces
+
+The module `features/cross_memory` contains the instructions that use more than one address space:
+
+| Feature | Instructions |
+| --- | --- |
+| `dual-address-space` | `PC`, `PT`, `SSAR`, `EPAR`, `ESAR`, `LASP`, `MVCK`, `MVCP`, `MVCS` |
+| `asn-and-lx-reuse` | `PTI`, `SSAIR`, `EPAIR`, `ESAIR` |
+| `linkage-stack` | `BAKR`, `PR`, `EREG`, `EREGG`, `ESTA`, `MSTA` |
+| `subspace-group` | `BSG` |
+| `branch-and-set-authority` | `BSA` |
+| `move-with-source-or-destination-key` | `MVCSK`, `MVCDK` |
+| `move-page` | `MVPG` |
+| `move-with-optional-specifications` | `MVCOS` |
+
+S/370 has only the first of these features.
+
+The module `linkage_stack` reads and writes the linkage stack. The trait `StackFormat` contains the differences between the formats of ESA/390 and z/Architecture. S/370 does not implement this trait, because it has no linkage stack.
+
+Obey these rules:
+
+- To access an operand with a different key or address mode, use `Cpu::with_psw`. It changes the PSW only for the access.
+- An instruction that changes more than one register or storage area must find each exception before its first change. For example, `PR` first examines all address spaces and then loads the registers.
 
 ### Purges in all CPUs
 
@@ -229,7 +257,8 @@ When the CPU is in a wait state that an interruption can end, `Processor::run` r
 ## Current limits
 
 - The clock comparator, the CPU timer and the interval timer cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
-- The CPU does not contain the cross-memory instructions, such as `PC` and `MVCP`, or the linkage stack.
+- The CPU does not contain expanded storage. Thus `MVPG` can move a page only if the page is in main storage.
+- The CPU does not contain the trace table. The trace bits in control register 12 have no effect.
 - The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed

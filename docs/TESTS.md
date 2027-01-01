@@ -46,7 +46,7 @@ The files do not contain these conditions.
 
 ### Address translation
 
-Random programs with address translation were also compared with Hyperion: approximately 8,000 instructions with random translation tables, access lists and control registers. They are not in this repository, because each comparison needs a full image of main storage. `translation.rs` contains tests of the same functions.
+Random programs with address translation were also compared with Hyperion: approximately 17,000 instructions with random translation tables, access lists, address-space tables, linkage stacks and control registers. They are not in this repository, because each comparison needs a full image of main storage. `translation.rs` and `cross_memory.rs` contain tests of the same functions.
 
 The results are different from Hyperion for these conditions:
 
@@ -58,6 +58,12 @@ The results are different from Hyperion for these conditions:
 | A store through an access-list entry that permits only fetches. | Permits it in some conditions. | Always causes a protection exception. |
 | `IDTE` for a region-first table. | Uses an incorrect mask for the index. | Uses all bits of the index. |
 | An access exception outside the access-register mode. | Can store an access-register number that an earlier exception left. | Stores zero. |
+| `MVCOS`: an access-register number in the interruption data. | Also sets a bit that is not part of the number. | Stores the number. |
+| `MVCOS`: the second page of an operand is not available. | Moves the bytes in the first page before the exception. | Moves no bytes. |
+| `BSG` in the 64-bit address mode. | Sets an incorrect address mode in the PSW. | Does not change the address mode. |
+| `PT` from the 24-bit to the 31-bit address mode. | Uses only 24 bits of the address. | Uses 31 bits of the address. |
+| S/370: the bit that requests an interruption for a change of the address space. | Examines the bit that ESA/390 uses. | Examines bit 31 of the designation. |
+| A new entry in the linkage stack: fields that the architecture does not use. | Does not change them. | Stores zeros. |
 
 ## Hyperion test scripts
 
