@@ -53,6 +53,8 @@ impl ProgramCode {
     pub const TRANSLATION_SPECIFICATION: Self = Self(0x0012);
     /// The control registers do not permit the instruction.
     pub const SPECIAL_OPERATION: Self = Self(0x0013);
+    /// A vector instruction found an exception that the program did not mask.
+    pub const VECTOR_PROCESSING: Self = Self(0x001B);
     /// An entry of the ASN tables is not correct.
     pub const ASN_TRANSLATION_SPECIFICATION: Self = Self(0x0017);
     /// The operand of a hexadecimal square root is less than zero.
@@ -130,6 +132,12 @@ impl ProgramCode {
         )
     }
 
+    /// Returns true if the exception also puts a code into the floating-point-control
+    /// register and the prefix area.
+    pub const fn has_data_code(self) -> bool {
+        matches!(self, Self::DATA | Self::VECTOR_PROCESSING)
+    }
+
     /// Returns true if the program interruption stores the virtual address that the CPU
     /// could not translate.
     pub const fn has_translation_address(self) -> bool {
@@ -155,7 +163,7 @@ impl ProgramCode {
 pub struct Trap {
     /// The program interruption code.
     pub code: ProgramCode,
-    /// The data-exception code, for [`ProgramCode::DATA`].
+    /// The code for which [`ProgramCode::has_data_code`] returns true.
     pub data: u8,
 }
 
@@ -169,6 +177,8 @@ impl Trap {
     /// The data exception of a decimal floating-point instruction that the control program
     /// does not permit.
     pub const DECIMAL_FLOAT: Self = Self::data(3);
+    /// The data exception of a vector instruction that the control program does not permit.
+    pub const VECTOR: Self = Self::data(0xFE);
     /// The data exception of an instruction that compares and then traps.
     pub const COMPARE_AND_TRAP: Self = Self::data(0xFF);
 

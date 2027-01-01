@@ -35,6 +35,9 @@ impl fmt::Display for Failure {
     }
 }
 
+/// The text in the message of a program that does not do its tests.
+const SKIPPED: &str = "Skipping tests";
+
 /// The results of all test cases in one script.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Verdict {
@@ -191,6 +194,18 @@ impl Judge {
             _ => return Err(Unsupported(format!("the order {name}"))),
         }
         Ok(())
+    }
+
+    /// Receives the commands that the guest program used. The next failure shows them. It is
+    /// a failure if the program did not do its tests because a facility is missing.
+    ///
+    /// - `commands`: the commands.
+    pub fn commands(&mut self, commands: Vec<String>) {
+        let has_skipped = commands.iter().any(|command| command.contains(SKIPPED));
+        self.test.explanations.extend(commands);
+        if has_skipped {
+            self.check(false, || "the program did not do its tests".to_owned());
+        }
     }
 
     /// Returns true if orders apply at this time.

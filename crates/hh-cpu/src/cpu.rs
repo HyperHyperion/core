@@ -29,6 +29,7 @@ use crate::psw::{AddressMode, Psw};
 use crate::space::{Location, Space};
 use crate::timer::Timers;
 use crate::translation::{AccessListBuffer, LookasideBuffer};
+use crate::vector::Vector;
 
 /// The number of instructions after which the CPU examines its timers.
 const POLL_INTERVAL: u64 = 1024;
@@ -45,8 +46,9 @@ pub struct Cpu<A: Arch> {
     pub(crate) control: [u64; 16],
     /// The access registers.
     access: [u32; 16],
-    /// The floating-point registers.
-    pub(crate) float: [u64; 16],
+    /// The vector registers. The left half of each of the first 16 registers is also a
+    /// floating-point register.
+    pub(crate) vector: [Vector; 32],
     /// The floating-point-control register.
     pub float_control: FloatControl,
     /// The program status word. A handler can change the condition code and the
@@ -103,7 +105,7 @@ impl<A: Arch> Cpu<A> {
             general: [0; 16],
             control: [0; 16],
             access: [0; 16],
-            float: [0; 16],
+            vector: [Vector::default(); 32],
             float_control: FloatControl::default(),
             psw: Psw::zero(),
             length: 0,

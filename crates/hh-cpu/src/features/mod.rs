@@ -22,6 +22,7 @@ pub mod control;
 pub mod cross_memory;
 pub mod decimal;
 pub mod decimal_float;
+pub mod diagnose;
 pub mod execute_extensions;
 pub mod extended_immediate;
 pub mod extended_translation;
@@ -46,6 +47,7 @@ pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
 pub mod translation_enhancement;
+pub mod vector;
 pub mod z_architecture;
 
 use crate::arch::{DefaultFeature, Esa390, S370, ZArch};
@@ -75,6 +77,7 @@ pub use decimal_float::{
     DecimalFloat, DecimalFloatIntegers, DecimalFloatPacked, DecimalFloatZoned,
     FloatSupportEnhancement,
 };
+pub use diagnose::Diagnose;
 pub use execute_extensions::ExecuteExtensions;
 pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
@@ -108,6 +111,7 @@ pub use string_instruction::StringInstruction;
 pub use translation_enhancement::{
     EnhancedTranslation1, TranslationEnhancement1, TranslationEnhancement2,
 };
+pub use vector::{VectorEnhancements1, VectorEnhancements2, VectorEnhancements3, VectorFacility};
 pub use z_architecture::ZArchitecture;
 
 /// Returns the features for S/370. The real machines did not have the features
@@ -118,6 +122,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&Decimal, true),
         (&HexadecimalFloat, true),
         (&Control, true),
+        (&Diagnose, true),
         (&AddressTranslation, true),
         (&AddressSpaceControl, true),
         (&DualAddressSpace, true),
@@ -158,6 +163,7 @@ fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&BinaryFloat, true),
         (&FloatFormatConversion, true),
         (&Control, true),
+        (&Diagnose, true),
         (&AddressTranslation, true),
         (&BroadcastPurging, true),
         (&AddressSpaceControl, true),
@@ -242,6 +248,10 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&MiscellaneousExtensions2 as _, true),
         (&MiscellaneousExtensions3 as _, true),
         (&MiscellaneousExtensions4 as _, true),
+        (&VectorFacility as _, true),
+        (&VectorEnhancements1 as _, true),
+        (&VectorEnhancements2 as _, true),
+        (&VectorEnhancements3 as _, true),
     ]);
     features
 }

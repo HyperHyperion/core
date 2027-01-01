@@ -41,6 +41,7 @@ mod space;
 mod timer;
 pub mod translation;
 pub mod unicode;
+pub mod vector;
 
 pub use arch::{Arch, Cr0, Esa390, PswSlots, S370, ZArch};
 pub use cpu::Cpu;

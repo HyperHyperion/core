@@ -16,6 +16,8 @@ use crate::cpu::Cpu;
 use crate::operand::Operand;
 use crate::program::Trap;
 
+pub use vector::*;
+
 /// The bytes of one instruction. The first byte is in the high bits. The bits
 /// after the end of the instruction are zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -155,6 +157,8 @@ macro_rules! formats {
         }
     )*};
 }
+
+mod vector;
 
 formats! {
     /// One immediate byte.
@@ -312,6 +316,16 @@ formats! {
         r2: Register = |i| i.low(3),
         /// The third operand.
         r3: Register = |i| i.high(3),
+    }
+
+    /// A register, a storage operand with an index, and a mask.
+    RxeM {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The address of the second operand.
+        a2: Address = |i| Address { index: i.low(1), ..i.base::<false>() },
+        /// The mask.
+        m3: Register = |i| i.high(4),
     }
 
     /// Two registers and a storage operand with an index.

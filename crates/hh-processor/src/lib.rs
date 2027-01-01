@@ -10,6 +10,7 @@
 //! call occurs once for many instructions, and not once for each instruction.
 
 mod clock;
+pub mod code_page;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -54,6 +55,15 @@ pub trait Observer: Send {
     ///
     /// - `event`: what occurred.
     fn event(&mut self, event: Event);
+
+    /// Does a command of the operator that the guest requests, and returns the response.
+    /// It returns `None` if the guest is not permitted to use commands. This is the usual
+    /// behavior.
+    ///
+    /// - `_command`: the command.
+    fn command(&mut self, _command: &str) -> Option<String> {
+        None
+    }
 }
 
 /// An [`Observer`] that ignores all events.
@@ -74,6 +84,13 @@ impl<O: Observer + ?Sized> Observer for Arc<Mutex<O>> {
     /// - `event`: what occurred.
     fn event(&mut self, event: Event) {
         self.lock().unwrap_or_else(PoisonError::into_inner).event(event);
+    }
+
+    /// Gives the command to the shared observer.
+    ///
+    /// - `command`: the command.
+    fn command(&mut self, command: &str) -> Option<String> {
+        self.lock().unwrap_or_else(PoisonError::into_inner).command(command)
     }
 }
 

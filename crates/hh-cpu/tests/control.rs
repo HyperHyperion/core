@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_cpu::{Arch, Esa390, S370, ZArch};
-use hh_processor::{Clock, CpuIdentity, Exit, Processor};
+use hh_processor::{Clock, CpuIdentity, Event, Exit, Observer, Processor, code_page};
 use hh_storage::{KeyBlock, StorageKey};
 use support::{DONE, Machine, hex, wait_psw};
 
@@ -318,4 +318,46 @@ fn a_program_does_not_see_a_timer_that_expired() {
     assert_eq!(machine.take_codes(), []);
     assert_eq!(machine.read(0x86, 2), hex("1005"));
     assert_eq!(machine.read(0x808, 8), [0; 8]);
+}
+
+/// Does the command `ECHO`, which returns its operand.
+struct Operator;
+
+impl Observer for Operator {
+    fn event(&mut self, _event: Event) {}
+
+    fn command(&mut self, command: &str) -> Option<String> {
+        command.strip_prefix("ECHO ").map(str::to_owned)
+    }
+}
+
+#[test]
+fn a_program_can_use_operator_commands() {
+    /// Runs `DIAG 2,4,8`. Returns the registers 4 and 5, the condition code and the
+    /// response area.
+    fn examine<A: Arch>(length: u32, room: u32) -> (u32, u32, u8, Vec<u8>) {
+        let mut machine = Machine::<A>::new();
+        machine.cpu.observe(Box::new(Operator));
+        machine.write(0x800, &code_page::to_guest("ECHO HELLO"));
+        for (register, value) in [(2, 0x800), (3, 0x900), (4, length), (5, room)] {
+            machine.cpu.set_general_register(register, value.into());
+        }
+        machine.run("8324 0008 B222 0060");
+        let condition = (machine.gr(6) >> 28) as u8;
+        (machine.gr(4), machine.gr(5), condition, machine.read(0x900, 6))
+    }
+    assert_eq!(examine::<S370>(0x4000_000A, 6), (0, 5, 0, hex("C8C5D3D3D600")));
+    assert_eq!(examine::<Esa390>(0x4000_000A, 5), (0, 5, 0, hex("C8C5D3D3D600")));
+    assert_eq!(examine::<ZArch>(0x4000_000A, 2), (0, 3, 1, hex("C8C500000000")));
+    assert_eq!(examine::<ZArch>(0x0000_000A, 2), (0, 2, 0, vec![0; 6]));
+
+    // A command that the machine does not permit, a function that does not exist, and a
+    // reserved flag.
+    for (program, length) in [("8324 0008", 4), ("8324 0FFF", 10), ("8324 0008", 0x0100_000A)] {
+        let mut machine = Machine::<ZArch>::new();
+        machine.cpu.set_general_register(2, 0x800);
+        machine.cpu.set_general_register(4, length);
+        machine.run(program);
+        assert_eq!(machine.take_codes(), [6], "{program}");
+    }
 }

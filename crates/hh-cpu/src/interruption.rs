@@ -86,7 +86,7 @@ impl<A: Arch> Cpu<A> {
     /// Stops the CPU, because it cannot continue.
     ///
     /// - `reason`: the reason.
-    fn stop(&mut self, reason: Exit) {
+    pub(crate) fn stop(&mut self, reason: Exit) {
         self.halt = Some(reason);
         self.attention = true;
     }
@@ -193,7 +193,7 @@ impl<A: Arch> Cpu<A> {
     pub(crate) fn program_interruption(&mut self, trap: Trap) {
         let code = trap.code;
         self.execute_target = None;
-        if code == ProgramCode::DATA && self.has_all_float_registers() {
+        if code.has_data_code() && self.has_all_float_registers() {
             self.float_control.set_data_exception(trap.data);
         }
         let length = self.length;
@@ -207,7 +207,7 @@ impl<A: Arch> Cpu<A> {
         self.record_code(PROGRAM_CODE, code.0);
         if A::stores_interruption_code(&self.psw) {
             self.store_translation_data(code);
-            if code == ProgramCode::DATA {
+            if code.has_data_code() {
                 self.store_in_prefix(DATA_EXCEPTION_CODE, u32::from(trap.data));
             }
             if let Some(offset) = A::BREAKING_EVENT {

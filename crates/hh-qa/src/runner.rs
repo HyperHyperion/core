@@ -90,12 +90,16 @@ struct Interruption {
     address: u64,
 }
 
-/// Keeps the last program interruption. The command `ostailor`
-/// selects the codes.
+/// Keeps the last program interruption, and the commands that the program uses. The command
+/// `ostailor` selects the codes, and the command `diag8cmd` permits commands.
 struct ProgramRecorder {
     /// The bit `1 << (code - 1)` is one for each code that the recorder keeps.
     mask: u64,
     last: Option<Interruption>,
+    /// The program is permitted to use commands.
+    permits_commands: bool,
+    /// The commands that the program used. Usually they are error messages.
+    commands: Vec<String>,
 }
 
 impl ProgramRecorder {
@@ -112,6 +116,16 @@ impl Observer for ProgramRecorder {
             self.last = Some(Interruption { code, length, address });
         }
     }
+
+    /// Keeps the command. The response has no characters.
+    ///
+    /// - `command`: the command.
+    fn command(&mut self, command: &str) -> Option<String> {
+        self.permits_commands.then(|| {
+            self.commands.push(command.trim_end().to_owned());
+            String::new()
+        })
+    }
 }
 
 /// Does the lines of one script.
@@ -126,7 +140,12 @@ struct Runner {
 impl Runner {
     /// Makes a runner with a new machine.
     fn new() -> Result<Self, Unsupported> {
-        let recorder = ProgramRecorder { mask: ProgramRecorder::DEFAULT, last: None };
+        let recorder = ProgramRecorder {
+            mask: ProgramRecorder::DEFAULT,
+            last: None,
+            permits_commands: false,
+            commands: Vec::new(),
+        };
         let programs = Arc::new(Mutex::new(recorder));
         let machine = Machine::new(programs.clone()).map_err(unsupported)?;
         Ok(Self { machine, programs, symbols: HashMap::new(), judge: Judge::default(), line: 0 })
@@ -225,8 +244,12 @@ impl Runner {
                 };
                 Ok(())
             }
+            ("diag8cmd", options) => {
+                self.programs().permits_commands = options.contains(&"enable");
+                Ok(())
+            }
             // The machine has one CPU. Messages do not change a result.
-            ("numcpu", ["1"]) | ("diag8cmd" | "msglvl" | "msglevel", _) => Ok(()),
+            ("numcpu", ["1"]) | ("msglvl" | "msglevel", _) => Ok(()),
             _ => Err(Unsupported(format!("the command {name} {}", without_comment(rest)))),
         }
     }
@@ -317,7 +340,11 @@ impl Runner {
             }
         };
 
-        let program = self.programs().last.take();
+        let (program, commands) = {
+            let mut programs = self.programs();
+            (programs.last.take(), std::mem::take(&mut programs.commands))
+        };
+        self.judge.commands(commands);
         if let Some(interruption) = program {
             let instruction = self.instruction(interruption);
             self.judge.program_interruption(interruption.code, instruction);
