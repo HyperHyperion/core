@@ -15,6 +15,19 @@ Use this command to run the Rust tests:
 cargo test
 ```
 
+## Results from Hyperion
+
+The file `crates/hh-cpu/tests/data/integer.txt` contains approximately 970 instructions with random operands, and the results that Hyperion gave for them. It includes each integer instruction that Hyperion and HyperHyperion both have, except those that need a special test program. The test `hyperion.rs` executes each instruction and compares the registers, the condition code, the storage and the exceptions.
+
+The results are different from Hyperion for these conditions. In each of them, Hyperion does not do what the Principles of Operation tells it to do:
+
+| Instruction | Condition | Hyperion |
+| --- | --- | --- |
+| `SLA`, `SLAK` | The shift count is more than 31. | Shifts by the count minus 32. |
+| `RISBHG`, `RISBLG` | The first bit number is more than the last bit number. | Also changes the other half of the register. |
+
+The file does not contain these conditions.
+
 ## Hyperion test scripts
 
 Hyperion has a large set of test scripts. The `hh-qa` command runs them on HyperHyperion. The scripts are not in this repository. Thus you must get them first.

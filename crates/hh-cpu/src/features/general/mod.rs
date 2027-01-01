@@ -23,10 +23,11 @@ mod long;
 mod numbers;
 
 use super::handlers::{
-    branch_on_count, branch_on_index, change_byte, compare_and_swap, compare_characters_under_mask,
-    compare_double_and_swap, compare_immediate, count_down, insert_byte,
-    insert_characters_under_mask, is_selected, load_address, load_multiple, move_immediate,
-    save_return_address, store, store_characters_under_mask, store_multiple, test_under_mask,
+    branch_address, branch_on_count, branch_on_count_register, branch_on_index, change_byte,
+    compare_and_swap, compare_characters_under_mask, compare_double_and_swap, compare_immediate,
+    insert_byte, insert_characters_under_mask, is_selected, load_address, load_multiple,
+    move_immediate, save_return_address, store, store_characters_under_mask, store_multiple,
+    test_under_mask,
 };
 use crate::arch::Arch;
 use crate::cpu::Cpu;
@@ -35,9 +36,9 @@ use crate::format::{I, Register, Rr, Rre, Rs, Rx, S, Si};
 use crate::instruction_set::Opcode::{One, Two};
 use crate::instruction_set::{Handler, Installer};
 use crate::operation::{
-    add, add_logical, and, calculate, compare, compare_logical, load, load_and_test,
-    load_complement, load_negative, load_positive, or, replace, sign_condition, subtract,
-    subtract_logical, test, xor,
+    self, add, add_logical, and, calculate, compare, compare_logical, load, load_and_test,
+    load_complement, load_negative, load_positive, or, replace, subtract, subtract_logical, test,
+    xor,
 };
 use crate::program::{ProgramCode, Trap};
 use crate::psw::AddressMode;
@@ -132,7 +133,7 @@ impl<A: Arch> Feature<A> for General {
         set.add(One(0x45), "BAL", branch_storage::<A>(save_link_information));
         set.add(One(0x0D), "BASR", branch_register::<A>(save_return_address));
         set.add(One(0x4D), "BAS", branch_storage::<A>(save_return_address));
-        set.add(One(0x06), "BCTR", branch_on_count_register);
+        set.add(One(0x06), "BCTR", branch_on_count_register::<A, u32, false>);
         set.add(One(0x46), "BCT", branch_on_count::<A, u32, false>);
         set.add(One(0x86), "BXH", branch_on_index::<A, u32, false, true>);
         set.add(One(0x87), "BXLE", branch_on_index::<A, u32, false, false>);
@@ -195,10 +196,9 @@ fn shift_double_logical<A: Arch>(
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn shift_right<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
-    let value = cpu.register::<i32>(op.r1) >> shift_count(cpu, op).min(31);
-    cpu.set_register(op.r1, value as u32);
-    cpu.psw.condition = sign_condition(value as u32);
-    Ok(())
+    let outcome = operation::shift_right(cpu.register::<u32>(op.r1), shift_count(cpu, op));
+    cpu.set_register(op.r1, outcome.value);
+    cpu.complete(outcome)
 }
 
 /// `SLA`: shifts a signed number to the left. The sign does not change.
@@ -206,7 +206,7 @@ fn shift_right<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn shift_left<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
-    let outcome = numbers::shift_left_signed(cpu.register::<u32>(op.r1), shift_count(cpu, op));
+    let outcome = operation::shift_left(cpu.register::<u32>(op.r1), shift_count(cpu, op));
     cpu.set_register(op.r1, outcome.value);
     cpu.complete(outcome)
 }
@@ -219,15 +219,6 @@ fn shift_left<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
 fn test_and_set<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     cpu.psw.condition = cpu.update(cpu.address(op.a2), |_| 0xFF)? >> 7;
     Ok(())
-}
-
-/// Returns the branch address in a register, or `None` for register 0.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `register`: the register.
-#[inline(always)]
-fn branch_address<A: Arch>(cpu: &Cpu<A>, register: Register) -> Option<u64> {
-    (register.index() != 0).then(|| cpu.register(register))
 }
 
 /// `BCR`: branches if the mask selects the condition code.
@@ -300,19 +291,6 @@ fn branch_storage<A: Arch>(
         cpu.branch(target);
         Ok(())
     }
-}
-
-/// `BCTR`: subtracts one from a register, and branches if the result is not
-/// zero. If the second operand is register 0, it does not branch.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands.
-fn branch_on_count_register<A: Arch>(cpu: &mut Cpu<A>, op: Registers) -> Result<(), Trap> {
-    let target = branch_address(cpu, op.r2);
-    if let (true, Some(target)) = (count_down::<A, u32>(cpu, op.r1), target) {
-        cpu.branch(target);
-    }
-    Ok(())
 }
 
 /// `EX`: executes the instruction at the operand address.

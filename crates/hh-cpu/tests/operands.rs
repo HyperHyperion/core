@@ -294,3 +294,12 @@ fn translate_can_change_its_own_table() {
         assert_eq!(machine.read(0x800, 0x200), expected, "{operand:X} {table:X}");
     }
 }
+
+#[test]
+fn n3_instructions_operate_in_esa_390() {
+    // LARL 1,*+6; LRV 2,0x800; RLL 3,2,8; EPSW 4,5
+    let machine = run("C010 0000 0003 E320 0800 001E EB32 0008 001D B98D 0045", "0123 4567");
+    assert_eq!(machine.gr(1), 0x206);
+    assert_eq!((machine.gr(2), machine.gr(3)), (0x6745_2301, 0x4523_0167));
+    assert_eq!((machine.gr(4), machine.gr(5)), (0x0008_0000, 0x8000_0216));
+}

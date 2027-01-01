@@ -17,13 +17,12 @@ use hh_storage::{Addressing, MainStorage};
 use crate::access::{Access, Span};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
-use crate::features::handlers::{convert_to_binary, convert_to_decimal};
-use crate::format::{Rr, Rs, Rx, SecondOperand, Ss2};
+use crate::features::handlers::{convert_to_binary, convert_to_decimal, divide, multiply};
+use crate::format::{Rr, Rs, Rx, Ss2};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::One;
-use crate::operand::Word;
-use crate::operation::{Outcome, sign_condition, signed};
-use crate::program::{ProgramCode, Trap};
+use crate::operation::{shift_left, sign_condition};
+use crate::program::Trap;
 
 /// Adds the instructions of this module.
 ///
@@ -40,36 +39,6 @@ pub(super) fn install<A: Arch>(set: &mut Installer<A>) {
     set.add(One(0xF1), "MVO", move_with_offset);
     set.add(One(0xF2), "PACK", pack);
     set.add(One(0xF3), "UNPK", unpack);
-}
-
-/// `M`, `MR`: multiplies signed numbers. The product has 64 bits.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands. The odd register of the pair contains the first number.
-fn multiply<A: Arch, F: SecondOperand>(cpu: &mut Cpu<A>, op: F) -> Result<(), Trap> {
-    let pair = op.first();
-    cpu.require_even(pair)?;
-    let second: i32 = op.second(cpu)?;
-    let product = i64::from(cpu.register::<i32>(pair.next())) * i64::from(second);
-    cpu.set_pair(pair, product as u64);
-    Ok(())
-}
-
-/// `D`, `DR`: divides a 64-bit number by a 32-bit number. The remainder goes to
-/// the even register, and the quotient to the odd register.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands.
-fn divide<A: Arch, F: SecondOperand>(cpu: &mut Cpu<A>, op: F) -> Result<(), Trap> {
-    let pair = op.first();
-    cpu.require_even(pair)?;
-    let divisor = i64::from(op.second::<A, i32>(cpu)?);
-    let dividend = cpu.pair(pair) as i64;
-    let quotient = dividend.checked_div(divisor).and_then(|exact| i32::try_from(exact).ok());
-    let quotient = quotient.ok_or(ProgramCode::FIXED_POINT_DIVIDE)?;
-    cpu.set_register(pair, (dividend % divisor) as u32);
-    cpu.set_register(pair.next(), quotient as u32);
-    Ok(())
 }
 
 /// `SRDA`: shifts a signed 64-bit number to the right.
@@ -90,21 +59,9 @@ fn shift_right_double<A: Arch>(cpu: &mut Cpu<A>, op: Rs) -> Result<(), Trap> {
 /// - `op`: the operands.
 fn shift_left_double<A: Arch>(cpu: &mut Cpu<A>, op: Rs) -> Result<(), Trap> {
     cpu.require_even(op.r1)?;
-    let outcome = shift_left_signed(cpu.pair(op.r1), super::shift_count(cpu, op));
+    let outcome = shift_left(cpu.pair(op.r1), super::shift_count(cpu, op));
     cpu.set_pair(op.r1, outcome.value);
     cpu.complete(outcome)
-}
-
-/// Shifts a signed number to the left. The sign does not change.
-///
-/// - `value`: the number.
-/// - `count`: the number of bits, less than 64.
-pub(super) fn shift_left_signed<W: Word>(value: W, count: u32) -> Outcome<W> {
-    // The number has 64 bits or less. Thus 128 bits hold the exact result.
-    let exact = i128::from(value.to_signed()) << count;
-    let shifted = W::from_register(exact as u64);
-    let result = shifted.and(W::SIGN.not()).or(value.and(W::SIGN));
-    signed(result, i128::from(result.to_signed()) != exact)
 }
 
 /// Reads an operand from right to left. After the operand, it continues with

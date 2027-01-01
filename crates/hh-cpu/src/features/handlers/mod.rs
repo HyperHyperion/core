@@ -15,14 +15,30 @@
 //! A parameter such as `LONG` selects the size of the displacement. Thus the
 //! same handler executes `TM` and `TMY`.
 
+mod bits;
+mod conditional;
+mod double;
+mod reversed;
+
 use crate::arch::Arch;
 use crate::cpu::Cpu;
-use crate::format::{Register, Rs, Rx, Si};
+use crate::format::{Format, Register, RilB, Rr, Rs, Rsy, Rx, Si, Siy};
 use crate::operand::{Extend, Operand, Word};
-use crate::operation::{compare_logical, sign_condition};
+use crate::operation::{Outcome, compare_logical, sign_condition};
 use crate::packed;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::AddressMode;
+
+pub use bits::{rotate, rotate_then_combine, rotate_then_insert, shift, shift_signed};
+pub use conditional::{
+    compare_and_branch, compare_and_trap, load_and_trap, load_on_condition, select,
+    store_on_condition,
+};
+pub use double::{
+    divide, divide_logical, divide_single, multiply, multiply_logical, multiply_long,
+    multiply_registers,
+};
+pub use reversed::{load_reversed, store_reversed};
 
 /// `LA`, `LAY`: writes the operand address to a register.
 ///
@@ -43,6 +59,27 @@ pub fn store<A: Arch, M: Operand, const LONG: bool>(
     op: Rx<LONG>,
 ) -> Result<(), Trap> {
     cpu.store(cpu.address(op.a2), cpu.register::<M>(op.r1))
+}
+
+/// `STRL`, `STHRL`, `STGRL`: stores the low part of a register at a relative
+/// address.
+///
+/// - `M`: the type that the instruction stores.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn store_relative<A: Arch, M: Operand>(cpu: &mut Cpu<A>, op: RilB) -> Result<(), Trap> {
+    let address = cpu.relative_address(op.i2);
+    cpu.require_alignment(address, M::SIZE)?;
+    cpu.store(address, cpu.register::<M>(op.r1))
+}
+
+/// Does nothing. Some instructions only tell the CPU what the program does next. This
+/// CPU does not use the information.
+///
+/// - `_cpu`: the CPU that executes the instruction.
+/// - `_op`: the operands.
+pub fn no_operation<A: Arch, F: Format>(_cpu: &mut Cpu<A>, _op: F) -> Result<(), Trap> {
+    Ok(())
 }
 
 /// Returns the registers from `first` to `last`. Register 0 comes after
@@ -73,7 +110,7 @@ pub fn fetch_multiple<A: Arch, W: Word, const LONG: bool>(
     cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length])?;
     let mut values: Multiple<W> = [W::default(); 16];
     for (value, part) in values.iter_mut().zip(bytes[..length].chunks_exact(size)) {
-        *value = W::from_register(part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte)));
+        *value = W::from_bits(part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte)));
     }
     Ok(registers(op.r1, op.r3).zip(values))
 }
@@ -255,6 +292,43 @@ pub fn compare_double_and_swap<A: Arch, const LONG: bool>(
     Ok(())
 }
 
+/// Makes a handler that adds an immediate byte to a storage operand as one
+/// interlocked operation: `ASI`, `ALSI` and others.
+///
+/// - `W`: the type of the storage operand.
+/// - `operation`: calculates the new operand from the old operand and the byte.
+pub fn change_storage<A: Arch, W: Word>(
+    operation: impl Fn(W, W) -> Outcome<W> + Copy + 'static,
+) -> impl crate::Handler<A, Siy>
+where
+    i8: Extend<W>,
+{
+    move |cpu: &mut Cpu<A>, op: Siy| {
+        let second = (op.i2 as i8).extend();
+        let old = cpu.change(cpu.address(op.a1), |old| operation(old, second).value)?;
+        cpu.complete(operation(old, second))
+    }
+}
+
+/// Makes a handler that loads a storage operand, and changes it as one interlocked
+/// operation: `LAA`, `LAN` and others.
+///
+/// - `W`: the type of the operands.
+/// - `operation`: calculates the new storage operand from the old storage operand
+///   and the third operand.
+pub fn load_and_change<A: Arch, W: Word>(
+    operation: impl Fn(W, W) -> Outcome<W> + Copy + 'static,
+) -> impl crate::Handler<A, Rsy> {
+    move |cpu: &mut Cpu<A>, op: Rsy| {
+        let address = cpu.address(op.a2);
+        cpu.require_alignment(address, W::SIZE)?;
+        let third: W = cpu.register(op.r3);
+        let old = cpu.change(address, |old| operation(old, third).value)?;
+        cpu.set_register(op.r1, old);
+        cpu.complete(operation(old, third))
+    }
+}
+
 /// `CVB`, `CVBY`, `CVBG`: changes a packed decimal number into a binary number.
 ///
 /// - `W`: the type of the result. The storage operand has two times its size.
@@ -268,7 +342,7 @@ pub fn convert_to_binary<A: Arch, W: Word, const LONG: bool>(
     let bytes = &mut bytes[..2 * W::SIZE as usize];
     cpu.fetch_bytes(cpu.address(op.a2), bytes)?;
     let exact = packed::to_integer(bytes)?;
-    let value = W::from_register(exact as u64);
+    let value = W::from_bits(exact as u64);
     let fits = i128::from(value.to_signed()) == exact;
     // The 32-bit instructions load the low part of a number that does not fit.
     if fits || W::SIZE == 4 {
@@ -384,9 +458,35 @@ pub fn branch_on_count<A: Arch, W: Word, const LONG: bool>(
 /// - `register`: the register.
 #[inline(always)]
 pub fn count_down<A: Arch, W: Word>(cpu: &mut Cpu<A>, register: Register) -> bool {
-    let (value, _) = cpu.register::<W>(register).carrying_add(W::from_register(u64::MAX));
+    let (value, _) = cpu.register::<W>(register).carrying_add(W::from_bits(u64::MAX));
     cpu.set_register(register, value);
     value != W::default()
+}
+
+/// Returns the branch address in a register, or `None` for register 0.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `register`: the register.
+#[inline(always)]
+pub fn branch_address<A: Arch>(cpu: &Cpu<A>, register: Register) -> Option<u64> {
+    (register.index() != 0).then(|| cpu.register(register))
+}
+
+/// `BCTR`, `BCTGR`: subtracts one from a register, and branches if the result is not
+/// zero. If the second operand is register 0, it does not branch.
+///
+/// - `W`: the part of the register that the instruction uses.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn branch_on_count_register<A: Arch, W: Word, const EXTENDED: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rr<EXTENDED>,
+) -> Result<(), Trap> {
+    let target = branch_address(cpu, op.r2);
+    if let (true, Some(target)) = (count_down::<A, W>(cpu, op.r1), target) {
+        cpu.branch(target);
+    }
+    Ok(())
 }
 
 /// Returns true if the mask selects the current condition code.
@@ -395,7 +495,16 @@ pub fn count_down<A: Arch, W: Word>(cpu: &mut Cpu<A>, register: Register) -> boo
 /// - `mask`: four bits. The high bit selects condition code 0.
 #[inline(always)]
 pub fn is_selected<A: Arch>(cpu: &Cpu<A>, mask: Register) -> bool {
-    mask.number() << cpu.psw.condition & 8 != 0
+    selects(mask, cpu.psw.condition)
+}
+
+/// Returns true if a mask selects a condition code.
+///
+/// - `mask`: four bits. The high bit selects condition code 0.
+/// - `condition`: the condition code.
+#[inline(always)]
+pub fn selects(mask: Register, condition: u8) -> bool {
+    mask.number() << condition & 8 != 0
 }
 
 /// Writes the return address of a branch to a register.

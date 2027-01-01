@@ -27,3 +27,6 @@ str-001-srst
 timeout
 wild
 zvector-e7-99-performance
+FAC53
+FAC5861
+ShiftLeft

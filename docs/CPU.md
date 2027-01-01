@@ -70,6 +70,19 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 - Two features contain the same instruction.
 - A feature is on, but a feature that it needs is off.
 
+## Features for z/Architecture facilities
+
+| Feature | Facility bit |
+| --- | --- |
+| `n3-instructions` (also in ESA/390) | 0 |
+| `extended-immediate` | 21 |
+| `general-instructions-extension` | 34 |
+| `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
+| `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
+| `load-store-on-condition-2` | 53 |
+
+Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
+
 ## How to write a handler
 
 A handler is a function with two parameters: the CPU and the decoded operands. The type of the second parameter selects the instruction format.
@@ -85,6 +98,18 @@ Many instructions differ only in the operation, the register size and the operan
 | `AR` | `calculate::<A, Rr, u32, u32>(add)` |
 | `AH` | `calculate::<A, Rx, u32, i16>(add)` |
 | `AGF` | `calculate::<A, Rxy, u64, i32>(add)` |
+
+Use `HighWord` as the register type for an instruction that operates on the high half of a register. For example, `AHHHR` is `calculate::<A, RrfA, HighWord, HighWord>(add)`.
+
+Handlers for other groups of instructions are in `features/handlers`:
+
+| File | Handlers |
+| --- | --- |
+| `mod.rs` | Loads, stores, compare-and-swap, and interlocked changes to storage. |
+| `bits.rs` | Shifts, rotations, and operations on selected bits. |
+| `conditional.rs` | Instructions that compare and then branch or trap, and loads and stores on a condition. |
+| `double.rs` | Multiplication and division with a pair of registers. |
+| `reversed.rs` | Loads and stores with the low byte first. |
 
 Obey these rules:
 

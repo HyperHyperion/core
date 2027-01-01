@@ -115,6 +115,13 @@ impl<A: Arch> InstructionSet<A> {
         &self.facilities
     }
 
+    /// Returns true if the facility list contains a facility.
+    ///
+    /// - `bit`: the number of the facility.
+    pub fn has_facility(&self, bit: u16) -> bool {
+        self.facilities[usize::from(bit / 64)] << (bit % 64) >> 63 != 0
+    }
+
     /// Returns the mnemonic of an instruction and the name of its feature. It
     /// returns `None` if no feature that is on contains the instruction.
     ///
