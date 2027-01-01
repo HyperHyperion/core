@@ -9,6 +9,7 @@ Get the [latest build](https://github.com/HyperHyperion/core/releases/tag/latest
 ## Documentation
 
 - [CPU design](docs/CPU.md): how the CPU operates and how to add a CPU feature
+- [Network](docs/NETWORK.md): how to connect a guest to the network, and the drivers for Windows
 - [Tests](docs/TESTS.md): how to run the tests, and the Hyperion test scripts
 - [Latest builds](docs/BUILDS.md): how the builds from the main branch are made
 

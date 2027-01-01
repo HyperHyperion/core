@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: QPL-1.0
+
+//! Access to the host operating system.
+//!
+//! Only this crate calls the host. Thus the other crates are the same on all
+//! hosts.
+
+pub mod network;
