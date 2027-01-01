@@ -126,6 +126,8 @@ pub struct DeviceInfo {
     pub description: String,
     /// The program enabled the subchannel. In S/370, this is always true.
     pub is_enabled: bool,
+    /// The command prefix of a console in the window of the operator.
+    pub prefix: Option<String>,
 }
 
 /// A device that the machine has.
@@ -390,8 +392,16 @@ impl Devices {
                 device_type: device.device_type.to_ascii_uppercase(),
                 description: device.panel.describe(),
                 is_enabled: device.line.subchannel().is_some_and(|other| other.is_enabled()),
+                prefix: device.prefix.clone(),
             })
             .collect()
+    }
+
+    /// Returns the command prefix of a console in the window of the operator.
+    ///
+    /// - `address`: the console.
+    pub(crate) fn prefix(&self, address: DeviceAddress) -> Option<String> {
+        self.table().get(&address)?.prefix.clone()
     }
 
     /// Starts a printer or a punch after a stop.

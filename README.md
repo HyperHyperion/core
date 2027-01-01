@@ -9,7 +9,7 @@ HyperHyperion is a mainframe emulator for System/370, ESA/390 and z/Architecture
 
 ## Status
 
-The project is in early development. **There is no program to download yet, and HyperHyperion cannot start an operating system.**
+The project is in early development. **HyperHyperion cannot start an operating system yet.** You can use the program to examine your configuration files and to run small programs.
 
 | Part | Status |
 | --- | --- |
@@ -18,8 +18,8 @@ The project is in early development. **There is no program to download yet, and 
 | Card devices, printers, consoles and 3270 terminals | Work |
 | Disks | Work with normal and compressed disk images, and with shadow files |
 | Configuration files | Hyperion, TOML, YAML and JSON files can be read |
-| Operator commands | Most commands work, but there is no program to type them in yet |
-| The emulator program | Planned |
+| Operator commands | Most commands work |
+| The emulator program | Works with a command line. A program with windows is planned |
 | Tapes and network devices | Planned |
 
 The next goal is to start MVS 3.8j and run a batch job.
@@ -29,6 +29,7 @@ The next goal is to start MVS 3.8j and run a batch job.
 For users:
 
 - [Website](https://hyperhyperion.github.io): the user documentation
+- [Running a machine](docs/RUNNING.md): how to start and use the program
 - [Configuration](docs/CONFIGURATION.md): the configuration files, and an example in each format
 - [Operator commands](docs/OPERATOR.md): how to control a running machine
 - [Devices](docs/DEVICES.md): the devices and their options

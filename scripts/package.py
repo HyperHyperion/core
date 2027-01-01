@@ -4,8 +4,8 @@
 
 Usage: package.py TARGET DIRECTORY
 
-The archive contains each program, the license and a notice about the source
-code. The script makes no archive if there are no programs for users.
+The archive contains each program, the license, the licenses of the third-party
+libraries and a notice about the source code. The script makes no archive if there are no programs for users.
 """
 
 import subprocess
@@ -15,6 +15,7 @@ import tempfile
 from pathlib import Path
 
 from changed_crates import run, workspace_packages
+from third_party import notices
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -63,12 +64,12 @@ def build(target, names):
     return [ROOT / "target" / target / "release" / f"{name}{suffix}" for name in names]
 
 
-def write_archive(target, files, notice, directory):
+def write_archive(target, files, texts, directory):
     """Writes the archive and returns its path.
 
     target -- the Rust target triple, which is part of the archive name.
     files -- the paths of the files to include.
-    notice -- the text of the source code notice.
+    texts -- the name and the contents of each text file to make.
     directory -- the directory for the archive.
     """
     # The name has no version, so that the download address stays the same.
@@ -76,9 +77,9 @@ def write_archive(target, files, notice, directory):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{name}.tar.gz"
     with tempfile.TemporaryDirectory() as work, tarfile.open(path, "w:gz") as archive:
-        notice_file = Path(work) / "SOURCE.txt"
-        notice_file.write_text(notice)
-        for file in [*files, ROOT / "LICENSE", notice_file]:
+        for text_name, text in texts.items():
+            (Path(work) / text_name).write_text(text, encoding="utf-8")
+        for file in [*files, ROOT / "LICENSE", *(Path(work) / text_name for text_name in texts)]:
             archive.add(file, f"{name}/{file.name}")
     return path
 
@@ -94,7 +95,9 @@ def main():
     commit = run("git", "rev-parse", "HEAD").strip()
     repository = packages[0]["repository"]
     notice = NOTICE.format(commit=commit, target=target, repository=repository)
-    print(write_archive(target, build(target, names), notice, directory))
+    shipped = [package["name"] for package in packages if programs([package])]
+    texts = {"SOURCE.txt": notice, "THIRD-PARTY.txt": notices(target, shipped)}
+    print(write_archive(target, build(target, names), texts, directory))
 
 
 if __name__ == "__main__":

@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 hh-channel = { path = "../hh-channel" }
 hh-controllers = { path = "../hh-controllers" }
+hh-host = { path = "../hh-host" }
 hh-machine = { path = "../hh-machine" }
 hh-processor = { path = "../hh-processor" }
 hh-storage = { path = "../hh-storage" }

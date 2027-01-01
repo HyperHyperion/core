@@ -30,6 +30,7 @@ impl Symbols {
             ("VERSION", env!("CARGO_PKG_VERSION")),
             ("HOSTOS", std::env::consts::OS),
             ("HOSTARCH", std::env::consts::ARCH),
+            ("HOSTNAME", &hh_host::name()),
         ] {
             symbols.define(name, value);
         }

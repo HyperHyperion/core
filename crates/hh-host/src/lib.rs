@@ -10,3 +10,8 @@ pub mod file;
 pub mod network;
 pub mod program;
 pub mod socket;
+
+/// Returns the name of the host computer.
+pub fn name() -> String {
+    gethostname::gethostname().to_string_lossy().into_owned()
+}
