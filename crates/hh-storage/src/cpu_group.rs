@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: QPL-1.0
 
 //! Requests that one CPU sends to all others: to delete their saved results of address
-//! translation.
+//! translation, or to wait for a short time.
 
+use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::thread;
 
 /// The state of one CPU. Each CPU has its own host cache line.
 #[derive(Debug, Default)]
@@ -16,11 +18,24 @@ struct State {
     completed: AtomicU64,
 }
 
+impl State {
+    /// Returns true if the CPU cannot continue before it sees a request.
+    ///
+    /// - `request`: the number of the request.
+    fn has_seen(&self, request: u64) -> bool {
+        !self.is_active.load(Ordering::SeqCst) || self.completed.load(Ordering::Acquire) >= request
+    }
+}
+
 /// The CPUs that share one main storage.
 #[derive(Debug, Default)]
 pub struct CpuGroup {
-    /// The number of requests.
+    /// The number of requests of all types.
     requests: AtomicU64,
+    /// The number of requests to delete the saved results.
+    purges: AtomicU64,
+    /// One CPU is active, and all others wait.
+    is_paused: AtomicBool,
     /// A CPU that no longer exists leaves an empty element.
     states: Mutex<Vec<Weak<State>>>,
 }
@@ -34,7 +49,12 @@ impl CpuGroup {
         let mut states = group.states.lock().unwrap_or_else(PoisonError::into_inner);
         states.retain(|state| state.strong_count() > 0);
         states.push(Arc::downgrade(&state));
-        Member { group: Arc::clone(group), state }
+        Member {
+            group: Arc::clone(group),
+            state,
+            purges: Cell::new(group.purges.load(Ordering::SeqCst)),
+            pauses_others: Cell::new(false),
+        }
     }
 }
 
@@ -48,6 +68,10 @@ impl CpuGroup {
 pub struct Member {
     group: Arc<CpuGroup>,
     state: Arc<State>,
+    /// The number of requests to delete saved results that the CPU saw.
+    purges: Cell<u64>,
+    /// This CPU is the one for which all others wait.
+    pauses_others: Cell<bool>,
 }
 
 impl Member {
@@ -61,51 +85,112 @@ impl Member {
         self.has_request()
     }
 
-    /// Tells the group that the CPU stops, and does not use saved results.
+    /// Tells the group that the CPU stops, and does not use saved results. The CPU must not
+    /// pause the others at this time.
     pub fn leave(&self) {
+        debug_assert!(!self.pauses_others.get());
         self.state.is_active.store(false, Ordering::Release);
     }
 
-    /// Returns true one time after one or more requests. The caller must then delete
-    /// its saved results before the next access to storage.
+    /// Completes the requests of other CPUs. It waits while a different CPU pauses the
+    /// group. It returns true one time after one or more requests to delete the saved
+    /// results. The caller must then do this before the next access to storage.
     ///
     /// The CPU must not use a saved result in the time of this call. Thus call it only
     /// between two instructions.
+    #[inline]
     pub fn has_request(&self) -> bool {
         let request = self.group.requests.load(Ordering::SeqCst);
-        if self.state.completed.load(Ordering::Relaxed) == request {
-            return false;
+        self.state.completed.load(Ordering::Relaxed) != request && self.complete_requests()
+    }
+
+    /// Does the function of [`Member::has_request`] if there is a request.
+    #[cold]
+    fn complete_requests(&self) -> bool {
+        loop {
+            let request = self.group.requests.load(Ordering::SeqCst);
+            self.state.completed.store(request, Ordering::SeqCst);
+            // A different CPU can pause the group immediately after the first. Thus
+            // complete the new request in each pass.
+            if self.pauses_others.get() || !self.group.is_paused.load(Ordering::SeqCst) {
+                break;
+            }
+            thread::yield_now();
         }
-        self.state.completed.store(request, Ordering::Release);
-        true
+        let purges = self.group.purges.load(Ordering::SeqCst);
+        self.purges.replace(purges) != purges
     }
 
     /// Sends a request, and waits until no other CPU uses a saved result from before
     /// the call. The caller must then delete its own saved results, because a different
     /// CPU can send a request at the same time.
     pub fn purge_others(&self) {
+        // The CPU that sees the request must also see that its type is a purge.
+        self.group.purges.fetch_add(1, Ordering::SeqCst);
+        self.wait_for_others();
+    }
+
+    /// Causes all other CPUs to wait between two instructions, until the caller calls
+    /// [`Member::resume_others`]. Thus the caller can make many changes to storage that the
+    /// others see as one change.
+    ///
+    /// It returns true if the caller must first delete its saved results, as
+    /// [`Member::has_request`] does.
+    #[must_use]
+    pub fn pause_others(&self) -> bool {
+        let mut must_purge = false;
+        let is_paused = &self.group.is_paused;
+        while is_paused.compare_exchange(false, true, Ordering::SeqCst, Ordering::Relaxed).is_err()
+        {
+            must_purge |= self.complete_requests();
+        }
+        self.pauses_others.set(true);
+        self.wait_for_others() | must_purge
+    }
+
+    /// Lets the other CPUs continue. If this CPU did not pause them, the function does
+    /// nothing.
+    pub fn resume_others(&self) {
+        if self.pauses_others.replace(false) {
+            self.group.is_paused.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// Returns true after [`Member::pause_others`], until [`Member::resume_others`].
+    pub fn pauses_others(&self) -> bool {
+        self.pauses_others.get()
+    }
+
+    /// Sends a request, and waits until each other CPU saw it or is not active. It returns
+    /// true if this CPU must delete its saved results.
+    fn wait_for_others(&self) -> bool {
         let request = self.group.requests.fetch_add(1, Ordering::SeqCst) + 1;
         let others: Vec<Arc<State>> = {
             let states = self.group.states.lock().unwrap_or_else(PoisonError::into_inner);
             let states = states.iter().filter_map(Weak::upgrade);
-            states.filter(|state| !Arc::ptr_eq(state, &self.state)).collect()
+            let others = states.filter(|state| !Arc::ptr_eq(state, &self.state));
+            others.filter(|other| !other.has_seen(request)).collect()
         };
+        // Two CPUs can wait for each other. Thus complete the other requests.
+        let mut must_purge = self.has_request();
         for other in others {
-            while other.is_active.load(Ordering::SeqCst)
-                && other.completed.load(Ordering::Acquire) < request
-            {
-                // Two CPUs can wait for each other. Thus complete the other request.
-                self.has_request();
-                std::thread::yield_now();
+            while !other.has_seen(request) {
+                must_purge |= self.has_request();
+                thread::yield_now();
             }
         }
+        must_purge
+    }
+}
+
+impl Drop for Member {
+    fn drop(&mut self) {
+        self.resume_others();
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::thread;
-
     use super::*;
 
     #[test]
@@ -154,5 +239,40 @@ mod tests {
             }
         });
         assert_eq!(oldest.into_inner(), current.into_inner());
+    }
+
+    /// Each CPU changes two numbers one after the other while the others wait. Thus no CPU
+    /// sees one change without the other.
+    #[test]
+    fn a_pause_makes_two_changes_one() {
+        const CPUS: usize = 4;
+        let group = Arc::new(CpuGroup::default());
+        let (first, second) = (AtomicU64::new(0), AtomicU64::new(0));
+        let members: Vec<_> = (0..CPUS).map(|_| CpuGroup::join(&group)).collect();
+        thread::scope(|scope| {
+            for member in members {
+                let (first, second) = (&first, &second);
+                scope.spawn(move || {
+                    member.enter();
+                    for step in 0..2000 {
+                        member.has_request();
+                        let value = first.load(Ordering::Relaxed);
+                        assert_eq!(second.load(Ordering::Relaxed), value);
+                        if step % 20 == 0 {
+                            let _ = member.pause_others();
+                            first.fetch_add(1, Ordering::Relaxed);
+                            thread::yield_now();
+                            second.fetch_add(1, Ordering::Relaxed);
+                            member.resume_others();
+                        }
+                        if step % 50 == 0 {
+                            member.purge_others();
+                        }
+                    }
+                    member.leave();
+                });
+            }
+        });
+        assert_eq!(first.into_inner(), 100 * CPUS as u64);
     }
 }

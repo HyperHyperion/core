@@ -111,6 +111,10 @@ fn change_lock<A: PageEntry>(cpu: &mut Cpu<A>, op: Rre, is_lock: bool) -> Result
     let at = cpu.register_operand(op.r2);
     let designation = cpu.designation(at.space)?;
     let byte = A::lock_byte(cpu, designation.bits, at.address)?;
+    // The address is from a translation table, thus it can be larger than main storage.
+    if byte >= cpu.storage().size() {
+        return Err(ProgramCode::ADDRESSING.into());
+    }
     let read = |cpu: &Cpu<A>| cpu.storage().load::<u8>(byte).map_err(|_| ProgramCode::ADDRESSING);
     if (read(cpu)? & LOCK != 0) == is_lock {
         return Ok(false);

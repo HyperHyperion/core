@@ -36,6 +36,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use portable_atomic::AtomicU128;
 
 use crate::block::{self, Block};
+use crate::private::PrivateAreas;
 use crate::{CpuGroup, ProgramLocks, StorageKeys};
 
 /// The number of bytes in a page frame.
@@ -178,6 +179,9 @@ storage_int!(
 );
 
 /// Guest main storage, with its storage keys.
+///
+/// The methods also accept the addresses of a [`PrivateArea`](crate::PrivateArea). Thus, if a
+/// guest can supply all 64 bits of an address, compare it with [`MainStorage::size`] first.
 pub struct MainStorage {
     base: NonNull<u8>,
     layout: Layout,
@@ -185,6 +189,7 @@ pub struct MainStorage {
     keys: StorageKeys,
     locks: ProgramLocks,
     cpus: Arc<CpuGroup>,
+    private: PrivateAreas,
 }
 
 // SAFETY: `MainStorage` owns its allocation, and changes it only with atomic operations.
@@ -213,6 +218,7 @@ impl MainStorage {
             keys: StorageKeys::new(size),
             locks: ProgramLocks::default(),
             cpus: Arc::default(),
+            private: PrivateAreas::default(),
         })
     }
 
@@ -236,7 +242,22 @@ impl MainStorage {
         &self.cpus
     }
 
-    /// Returns the host address of a guest range, if storage contains all of it.
+    /// Returns the areas in which CPUs prepare their changes.
+    pub(crate) fn private_areas(&self) -> &PrivateAreas {
+        &self.private
+    }
+
+    /// Returns the host address of bytes in a private area.
+    ///
+    /// - `address`: the address of the first byte.
+    /// - `length`: the number of bytes.
+    #[cold]
+    fn private_host(&self, address: u64, length: usize) -> Result<*mut u8, Addressing> {
+        self.private.host(address, length).ok_or(Addressing { address })
+    }
+
+    /// Returns the host address of a guest range, if storage or a private area contains
+    /// all of it.
     ///
     /// - `address`: the absolute address of the first byte.
     /// - `length`: the number of bytes.
@@ -247,7 +268,7 @@ impl MainStorage {
                 // SAFETY: The range is in the allocation, so the offset is too.
                 Ok(unsafe { self.base.as_ptr().add(address as usize) })
             }
-            _ => Err(Addressing { address }),
+            _ => self.private_host(address, length),
         }
     }
 

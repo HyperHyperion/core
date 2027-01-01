@@ -42,6 +42,7 @@ mod space;
 mod state;
 mod timer;
 mod tracing;
+mod transaction;
 pub mod translation;
 pub mod unicode;
 pub mod vector;
