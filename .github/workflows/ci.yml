@@ -98,3 +98,34 @@ jobs:
 
       - name: Build the package
         run: python3 scripts/package.py ${{ matrix.target }} dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package-${{ matrix.target }}
+          path: dist
+          # There is no archive until the workspace has a program for users.
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish the latest build
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: publish-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mkdir -p dist && scripts/publish_latest.sh dist
