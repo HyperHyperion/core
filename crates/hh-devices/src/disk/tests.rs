@@ -10,13 +10,13 @@ use super::model::DiskType;
 use super::*;
 
 /// A directory for one test. The value removes the directory when the test ends.
-struct TestDirectory(PathBuf);
+pub(super) struct TestDirectory(pub(super) PathBuf);
 
 impl TestDirectory {
     /// Makes a directory.
     ///
     /// - `name`: a name that no other test uses.
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let path = std::env::temp_dir().join(format!("hh-disk-{name}-{}", std::process::id()));
         fs::create_dir(&path).unwrap();
         Self(path)
@@ -42,7 +42,7 @@ impl Drop for TestDirectory {
 /// - `path`: the name of the file.
 /// - `access`: what the program can do.
 fn open_disk(path: &Path, access: Access) -> Disk {
-    Disk::new(open(path, access).unwrap(), access)
+    Disk::new(open(path, None, access).unwrap(), access)
 }
 
 #[test]
@@ -165,9 +165,9 @@ fn a_disk_can_have_more_than_one_file() {
         disk.select(cylinder, 5).unwrap();
         assert_eq!(disk.track()[2], cylinder as u8);
     }
-    assert!(open(&directory.0.join("big_2.ckd"), Access::ReadOnly).is_err());
+    assert!(open(&directory.0.join("big_2.ckd"), None, Access::ReadOnly).is_err());
     fs::remove_file(directory.0.join("big_2.ckd")).unwrap();
-    let error = open(&directory.0.join("big_1.ckd"), Access::ReadOnly).err().unwrap();
+    let error = open(&directory.0.join("big_1.ckd"), None, Access::ReadOnly).err().unwrap();
     assert!(error.to_string().contains("big_2.ckd"));
 }
 
@@ -180,7 +180,7 @@ fn a_file_that_is_not_a_disk_is_an_error() {
         let mut bytes = bytes.clone();
         change(&mut bytes);
         fs::write(&path, bytes).unwrap();
-        open(&path, Access::ReadOnly).err().unwrap().to_string()
+        open(&path, None, Access::ReadOnly).err().unwrap().to_string()
     };
     assert!(reason(&|bytes| bytes.truncate(100)).contains("too short"));
     assert!(reason(&|bytes| bytes.truncate(5000)).contains("size"));
@@ -189,7 +189,7 @@ fn a_file_that_is_not_a_disk_is_an_error() {
     assert!(reason(&|bytes| bytes[8] = 0).contains("header"));
     assert!(reason(&|bytes| bytes[17] = 2).contains("sequence"));
     assert!(reason(&|bytes| bytes[18] = 9).contains("last cylinder"));
-    assert!(open(&directory.0.join("none"), Access::ReadOnly).is_err());
+    assert!(open(&directory.0.join("none"), None, Access::ReadOnly).is_err());
 }
 
 #[test]

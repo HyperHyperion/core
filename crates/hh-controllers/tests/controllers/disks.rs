@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use hh_channel::{ChannelStatus, UnitStatus};
 use hh_controllers::ConfigurationError;
+use hh_devices::disk::Compression;
 use hh_devices::disk::create::NewDisk;
 use hh_devices::disk::model::DiskType;
 
@@ -327,6 +328,32 @@ fn the_operator_protects_a_disk() {
     assert_eq!(bench.run(&find((0, 0), 3, vec![read(0x06, 80)])), GOOD);
     assert_eq!(bench.data(3, 4), guest("VOL1"));
     assert!(bench.panel.describe().ends_with(" ro fw [cu 2107] [2 cyls]"));
+}
+
+#[test]
+fn the_changes_of_a_compressed_disk_can_go_to_a_shadow_file() {
+    let directory = std::env::temp_dir().join(format!("hh-shadow-{}", std::process::id()));
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("disk.cckd");
+    let disk_type = DiskType::with_cylinders(0x3390, 2).unwrap();
+    let compression = Some(Compression::Zlib);
+    let disk = NewDisk { cylinders: 2, compression, ..NewDisk::new(disk_type, "TEST01") };
+    disk.create(&path).unwrap();
+    let image = std::fs::read(&path).unwrap();
+
+    let shadow = format!("sf=\"{}\"", directory.join("disk_1.sha").display());
+    let arguments = [path.to_str().unwrap(), "ro", &shadow];
+    let bench = Bench::new("3390", &arguments);
+    write_records(&bench);
+    assert!(bench.panel.describe().ends_with("cckd [cu 2107] [2 cyls] [2 files]"));
+    drop(bench);
+    assert!(std::fs::read(&path).unwrap() == image);
+
+    let bench = Bench::new("3390", &arguments);
+    assert_eq!(bench.run(&find((0, 1), 2, vec![read(0x06, 4)])), GOOD);
+    assert_eq!(bench.data(3, 4), *b"2222");
+    drop(bench);
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]

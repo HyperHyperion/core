@@ -11,11 +11,12 @@ use std::path::{Path, PathBuf};
 
 use hh_text::CodePage;
 
-use super::header::{VolumeHeader, random_serial};
+use super::compressed::{CompressedImage, Compression};
+use super::header::{Kind, VolumeHeader, random_serial};
 use super::model::DiskType;
 use super::plain::{MOST_FILES, segment_character};
 use super::track::{COUNT_LENGTH, HOME_LENGTH, TrackBuilder};
-use super::{Geometry, invalid};
+use super::{Geometry, TrackStore, invalid};
 
 /// The largest number of bytes in a file, if the files must be smaller than 2 GB.
 const SMALL_FILE: u64 = 0x7FFF_FFFF;
@@ -51,9 +52,11 @@ pub struct NewDisk<'a> {
     /// The name of the volume, which has six characters or less. If it is `None`, the disk has
     /// no label and no initial program.
     pub volume: Option<&'a str>,
-    /// Permits a file that is larger than 2 GB. If this is false, a large disk has more than one
-    /// file.
+    /// Permits a file that is larger than 2 GB, or than 4 GB if it is compressed. If this is
+    /// false, a large disk that is not compressed has more than one file.
     pub is_large: bool,
+    /// The compression method. If it is `None`, the image does not have the compressed format.
+    pub compression: Option<Compression>,
     /// The character sets of the host and of the guest.
     pub page: &'static CodePage,
 }
@@ -69,6 +72,7 @@ impl<'a> NewDisk<'a> {
             cylinders: disk_type.model.cylinders.into(),
             volume: Some(volume),
             is_large: false,
+            compression: None,
             page: <&CodePage>::default(),
         }
     }
@@ -95,7 +99,7 @@ impl<'a> NewDisk<'a> {
     pub fn create(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
         let Geometry { cylinders, heads, track_size } = self.geometry();
         let cylinder_size = u64::from(heads) * track_size as u64;
-        let in_file = if self.is_large {
+        let in_file = if self.is_large || self.compression.is_some() {
             cylinders
         } else {
             ((SMALL_FILE + 1 - BLOCK as u64) / cylinder_size) as u32
@@ -114,7 +118,7 @@ impl<'a> NewDisk<'a> {
             let is_last = end == cylinders;
             let is_only = is_last && sequence == 1;
             let header = VolumeHeader {
-                is_compressed: false,
+                kind: if self.compression.is_some() { Kind::Compressed } else { Kind::Plain },
                 is_large: self.is_large,
                 heads,
                 track_size: track_size as u32,
@@ -124,6 +128,13 @@ impl<'a> NewDisk<'a> {
                 serial,
             };
             let name = if is_only { path.to_owned() } else { numbered_path(path, sequence) };
+            if let Some(method) = self.compression {
+                let mut image = CompressedImage::create(&name, &header, cylinders, method)?;
+                // All other tracks are empty.
+                image.write(0, &self.track(0, 0, track_size), 0..track_size)?;
+                image.close()?;
+                return Ok(vec![name]);
+            }
             let file = OpenOptions::new().write(true).create_new(true).open(&name)?;
             let mut file = BufWriter::new(file);
             file.write_all(&header.to_bytes())?;

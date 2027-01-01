@@ -54,7 +54,7 @@ The value of `cctape` or `fcb` can be the name of a form: `legacy`, `fcb2std2`, 
 
 ## Disks: 2305, 2311, 2314, 3330, 3340, 3350, 3375, 3380, 3390 and 9345
 
-The first argument is the file with the disk image. HyperHyperion uses the same images as Hyperion. At this time, it cannot use compressed images.
+The first argument is the file with the disk image. HyperHyperion uses the same images as Hyperion. The start of the file shows if the image is compressed.
 
 | Argument | Function |
 | --- | --- |
@@ -62,12 +62,21 @@ The first argument is the file with the disk image. HyperHyperion uses the same 
 | `fakewrite`, `fakewrt` or `fw` | The program can write, but the file does not change. Put `readonly` before this argument. |
 | `cu=3990-6` | The type of the control unit. |
 | `ser=000000012345` | The serial number, which has 12 digits. |
+| `sf=shadow/disk_1.sha` | The name of the shadow files of a compressed image. |
 
 The control unit can be `2105`, `2107`, `2314`, `2835`, `2841`, `3830`, `3880`, `3880-1`, `3880-3`, `3990`, `3990-2`, `3990-3`, `3990-6`, `9343` or `9343-0`. If the configuration does not have this argument, the disk type selects the control unit.
 
 The arguments `lazywrite`, `nolazywrite`, `fulltrackio`, `nofulltrackio` and their short forms have no effect. A disk always reads a full track, and writes only the bytes that the program changes.
 
 A large disk can have more than one file. The last character before the first dot in the file name is then `1` for the first file, `2` for the second file, and so on. After `9`, the names continue with `A`. Give only the name of the first file.
+
+### Compressed images and shadow files
+
+A compressed image contains only the used part of each track, and no data for an empty track. The compression method is `zlib`, `bzip2` or none. An image with 64-bit positions can be larger than 4 GB. A different thread compresses and writes the tracks. Thus the program does not wait for this. The file is complete when the disk is detached or the emulator stops.
+
+A shadow file contains only the changes of a compressed image. If the emulator cannot write to the image, it makes a shadow file, and the program can write to the disk. This occurs if the configuration has `ro`, or if the host does not permit changes. Use this to keep an image as it is, or to use one image for many systems.
+
+The character before the last dot in the name of the shadow file is the position of the file, from `1` to `8`. The emulator opens all shadow files that exist, and changes only the last one.
 
 ## Console typewriters: 1052-C and 3215-C
 
@@ -133,6 +142,7 @@ The module `disk` of `hh-devices` has these parts:
 - `track` finds the records in a track.
 - `Disk` keeps the tracks that the program used last, and controls if the program can write.
 - `create` makes a new disk image.
+- `compressed` contains the format of compressed images. `layer` reads and writes one file, `space` finds free space in the file, and `method` has the compression methods. `queue` keeps the changed tracks until a thread compresses and writes them.
 
 The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
 
@@ -178,3 +188,11 @@ Random channel programs were compared with Hyperion: approximately 1,500,000 pro
 - A file mask must be correct, also if `PREFIX` tells the control unit not to examine the parameters.
 - Commands that write can use data chaining. Hyperion rejects this.
 - If the image has an incorrect number of heads for the disk type, the configuration is not correct.
+
+The same programs were used with compressed images. Hyperion's tools `cckdcdsk` and `dasdcopy` also read the images and the shadow files that HyperHyperion wrote. These conditions are different:
+
+- If a track has the length of an empty track, Hyperion does not write its data. HyperHyperion examines all bytes. Thus it keeps the data of record zero.
+- HyperHyperion finds the free space from the tables each time that it opens a file to write. Thus an image is correct after a sudden end, and a repair is not necessary.
+- A new version of a track does not replace the old one immediately. Hyperion moves tracks to make a file smaller while the system operates. HyperHyperion does not move tracks. It puts new data in the smallest sufficient free space. A file can thus be larger than with Hyperion.
+- Two programs cannot use the same file at the same time if one of them can write to it.
+- A damaged image is an error. Hyperion can replace a damaged track with an empty one.
