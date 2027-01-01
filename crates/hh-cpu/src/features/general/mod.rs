@@ -21,6 +21,7 @@
 mod characters;
 mod long;
 mod numbers;
+mod sort;
 
 use super::handlers::{
     branch_address, branch_on_count, branch_on_count_register, branch_on_index, change_byte,
@@ -149,6 +150,7 @@ impl<A: Arch> Feature<A> for General {
         characters::install(set);
         long::install(set);
         numbers::install(set);
+        sort::install(set);
     }
 }
 

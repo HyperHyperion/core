@@ -25,7 +25,7 @@ use crate::access::Access;
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{Register, Ri, Rre, Rs, Rsy, Rxy, S, SsE};
+use crate::format::{Ri, Rre, Rs, Rsy, Rxy, S, SsE};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{Nibble, One, Six, Two};
 use crate::operand::HighWord;
@@ -246,25 +246,6 @@ fn load_multiple_disjoint(cpu: &mut Cpu<ZArch>, op: SsE) -> Result<(), Trap> {
     Ok(())
 }
 
-/// Reads two 64-bit registers as one number.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `register`: the even register, which contains the high part.
-fn quadword_register(cpu: &Cpu<ZArch>, register: Register) -> u128 {
-    u128::from(cpu.register::<u64>(register)) << 64
-        | u128::from(cpu.register::<u64>(register.next()))
-}
-
-/// Writes one number to two 64-bit registers.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `register`: the even register, for the high part.
-/// - `value`: the number.
-fn set_quadword_register(cpu: &mut Cpu<ZArch>, register: Register, value: u128) {
-    cpu.set_register(register, (value >> 64) as u64);
-    cpu.set_register(register.next(), value as u64);
-}
-
 /// `CDSG`: does the function of `CSG` with two pairs of 64-bit registers.
 ///
 /// - `cpu`: the CPU that executes the instruction.
@@ -273,12 +254,12 @@ fn compare_double_and_swap_long(cpu: &mut Cpu<ZArch>, op: Rsy) -> Result<(), Tra
     cpu.require_even(op.r1)?;
     cpu.require_even(op.r3)?;
     let absolute = cpu.quadword(cpu.address(op.a2), Access::Store)?;
-    let expected = quadword_register(cpu, op.r1);
-    let new = quadword_register(cpu, op.r3);
+    let expected = cpu.quadword_register(op.r1);
+    let new = cpu.quadword_register(op.r3);
     let old = cpu.storage().compare_and_swap(absolute, expected, new)?;
     cpu.psw.condition = u8::from(old != expected);
     if old != expected {
-        set_quadword_register(cpu, op.r1, old);
+        cpu.set_quadword_register(op.r1, old);
     }
     Ok(())
 }
@@ -291,7 +272,7 @@ fn load_pair_from_quadword(cpu: &mut Cpu<ZArch>, op: Rxy) -> Result<(), Trap> {
     cpu.require_even(op.r1)?;
     let absolute = cpu.quadword(cpu.address(op.a2), Access::Fetch)?;
     let value = cpu.storage().load(absolute)?;
-    set_quadword_register(cpu, op.r1, value);
+    cpu.set_quadword_register(op.r1, value);
     Ok(())
 }
 
@@ -302,5 +283,5 @@ fn load_pair_from_quadword(cpu: &mut Cpu<ZArch>, op: Rxy) -> Result<(), Trap> {
 fn store_pair_to_quadword(cpu: &mut Cpu<ZArch>, op: Rxy) -> Result<(), Trap> {
     cpu.require_even(op.r1)?;
     let absolute = cpu.quadword(cpu.address(op.a2), Access::Store)?;
-    Ok(cpu.storage().store(absolute, quadword_register(cpu, op.r1))?)
+    Ok(cpu.storage().store(absolute, cpu.quadword_register(op.r1))?)
 }

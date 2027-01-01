@@ -81,12 +81,16 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `extended-translation-2-enhancement` | 24 |
 | `parsing-enhancement` | 26 |
 | `extended-translation-3-enhancement` | 30 |
+| `compare-and-swap-and-store`, `compare-and-swap-and-store-2` | 32 and 33 |
 | `general-instructions-extension` | 34 |
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
+| `compression-enhancement` | 47 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
 | `load-store-on-condition-2` | 53 |
 
-The two enhancement features contain no instructions. They only report their facility bits. The instructions of the other extended-translation features examine these bits with `InstructionSet::has_facility`, and use their mask only if the bit is on.
+Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2` and `compression-enhancement`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
+
+The `compression` and `perform-locked-operation` features have no facility bit.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -154,6 +158,20 @@ Instructions with storage operands use the vector instructions of the host where
 - If the operands can overlap, make sure that the result is the same as for one byte at a time.
 
 `hh-storage` contains the vector copy. On x86-64 hosts it uses SSE2, AVX if the host has it, and `REP MOVSB` for long blocks. On other hosts it uses atomic integers of 64 bits. Other CPUs can change storage at the same time, so a plain vector access is not permitted in Rust. See `block.rs`.
+
+## Instructions that access the same blocks many times
+
+`CMPSC` reads thousands of dictionary entries. It is slow to examine storage protection for each of them. Such a handler uses `Blocks`, which remembers the absolute address of each block. It examines access to a block one time only.
+
+Make a new `Blocks` value for each instruction. A different instruction can change the storage keys or the PSW key.
+
+`CMPSC` also collects its result in a buffer, and writes 256 bytes or more at a time. If an exception occurs, it writes the complete symbols first. Then it updates the registers.
+
+## Locked operations
+
+`PLO` holds a lock while it reads and changes its operands. The locks are in `ProgramLocks` in `hh-storage`, because all CPUs share main storage. The program lock token in register 1 selects one of 32 locks. Two CPUs that use different tokens thus usually do not wait for each other.
+
+The compare-and-swap instructions do not use these locks. They use the atomic instructions of the host.
 
 ## Clock, timers and external interruptions
 

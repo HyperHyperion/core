@@ -46,6 +46,35 @@ pub fn first_difference(a: &[u8], b: &[u8]) -> Option<usize> {
     find_pair(a, b, |a, b| a != b)
 }
 
+/// Compares 16 bytes with one byte. Bit 0 of the result is on if the low byte is equal,
+/// bit 1 for the next byte, and so on.
+///
+/// - `bytes`: the 16 bytes.
+/// - `byte`: the byte to find.
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+pub fn equal_bytes(bytes: u128, byte: u8) -> u32 {
+    use std::arch::x86_64::{_mm_cmpeq_epi8, _mm_movemask_epi8, _mm_set_epi64x, _mm_set1_epi8};
+    // SAFETY: All x86-64 hosts have SSE2.
+    unsafe {
+        let bytes = _mm_set_epi64x((bytes >> 64) as i64, bytes as i64);
+        _mm_movemask_epi8(_mm_cmpeq_epi8(bytes, _mm_set1_epi8(byte as i8))) as u32
+    }
+}
+
+/// Compares 16 bytes with one byte. Bit 0 of the result is on if the low byte is equal,
+/// bit 1 for the next byte, and so on.
+///
+/// - `bytes`: the 16 bytes.
+/// - `byte`: the byte to find.
+#[cfg(not(target_arch = "x86_64"))]
+#[inline(always)]
+pub fn equal_bytes(bytes: u128, byte: u8) -> u32 {
+    (0..)
+        .zip(bytes.to_le_bytes())
+        .fold(0, |equal, (number, value)| equal | u32::from(value == byte) << number)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +90,13 @@ mod tests {
                 assert_eq!(first_difference(&bytes, &vec![0; length]), Some(index));
             }
         }
+    }
+
+    #[test]
+    fn equal_bytes_become_bits() {
+        let bytes = u128::from_le_bytes(*b"compression call");
+        assert_eq!(equal_bytes(bytes, b'c'), 1 << 12 | 1);
+        assert_eq!(equal_bytes(bytes, b'l'), 1 << 15 | 1 << 14);
+        assert_eq!(equal_bytes(bytes, b'x'), 0);
     }
 }

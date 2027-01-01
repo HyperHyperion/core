@@ -161,3 +161,13 @@ fn integer_instructions_agree_with_hyperion() {
 fn character_instructions_agree_with_hyperion() {
     check(include_str!("data/characters.txt"));
 }
+
+#[test]
+fn locked_operations_agree_with_hyperion() {
+    check(include_str!("data/locked.txt"));
+}
+
+#[test]
+fn sort_instructions_agree_with_hyperion() {
+    check(include_str!("data/sort.txt"));
+}

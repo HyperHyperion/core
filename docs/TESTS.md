@@ -23,6 +23,8 @@ The directory `crates/hh-cpu/tests/data` contains instructions with random opera
 | --- | --- |
 | `integer.txt` | Approximately 970 integer instructions. |
 | `characters.txt` | Approximately 220 instructions that convert, move, compare and pack characters. |
+| `locked.txt` | 100 `PLO` and `CSST` instructions. |
+| `sort.txt` | 50 `CFC` and `UPT` instructions. |
 
 The files do not include instructions that need a special test program or a large table in storage. The test `hyperion.rs` executes each instruction and compares the registers, the condition code, the storage and the exceptions.
 
@@ -39,6 +41,8 @@ The results are different from Hyperion for these conditions. In each of them, H
 The two programs can also process a different number of bytes before they set condition code 3. The Principles of Operation permits this.
 
 The files do not contain these conditions.
+
+`CMPSC` has its own tests in `compression.rs`, because it needs a large dictionary. If the dictionary is not correct, both programs cause a data exception. But HyperHyperion updates the registers only for the complete symbols, and Hyperion can also include a part of the next symbol.
 
 ## Hyperion test scripts
 

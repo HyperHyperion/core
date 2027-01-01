@@ -12,7 +12,9 @@ pub mod bimodal_addressing;
 pub mod checksum;
 pub mod clock;
 pub mod compare_move_extended;
+pub mod compare_swap_store;
 pub mod compare_until_substring_equal;
+pub mod compression;
 pub mod control;
 pub mod execute_extensions;
 pub mod extended_immediate;
@@ -30,6 +32,7 @@ pub mod long_displacement;
 pub mod miscellaneous_extensions;
 pub mod n3_instructions;
 pub mod parsing_enhancement;
+pub mod perform_locked_operation;
 pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
@@ -42,7 +45,9 @@ pub use bimodal_addressing::BimodalAddressing;
 pub use checksum::Checksum;
 pub use clock::{ExtendedClock, StoreClockFast, Timing};
 pub use compare_move_extended::CompareMoveExtended;
+pub use compare_swap_store::{CompareSwapStore, CompareSwapStore2};
 pub use compare_until_substring_equal::CompareUntilSubstringEqual;
+pub use compression::{Compression, CompressionEnhancement};
 pub use control::{Control, RealAddressAccess};
 pub use execute_extensions::ExecuteExtensions;
 pub use extended_immediate::ExtendedImmediate;
@@ -64,6 +69,7 @@ pub use miscellaneous_extensions::{
 };
 pub use n3_instructions::N3Instructions;
 pub use parsing_enhancement::ParsingEnhancement;
+pub use perform_locked_operation::PerformLockedOperation;
 pub use relative_immediate::RelativeImmediate;
 pub use storage_key::{StorageKey2K, StorageKeyExtended};
 pub use string_instruction::StringInstruction;
@@ -109,6 +115,7 @@ fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&CompareUntilSubstringEqual, true),
         (&CompareMoveExtended, true),
         (&Checksum, true),
+        (&Compression, true),
         (&ExtendedTranslation, true),
         (&FacilityList, true),
         (&ExecuteExtensions, wide),
@@ -119,12 +126,15 @@ fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&ExtendedTranslation3, wide),
         (&ExtendedTranslation3Enhancement, wide),
         (&ParsingEnhancement, wide),
+        (&CompressionEnhancement, wide),
     ]
 }
 
 /// Returns the features for ESA/390.
 pub(crate) fn esa390() -> Vec<DefaultFeature<Esa390>> {
-    modern(false)
+    let mut features = modern(false);
+    features.push((&PerformLockedOperation::<false>, true));
+    features
 }
 
 /// Returns the features for z/Architecture.
@@ -132,6 +142,9 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
     let mut features = modern(true);
     features.extend([
         (&ZArchitecture as _, true),
+        (&PerformLockedOperation::<true> as _, true),
+        (&CompareSwapStore as _, true),
+        (&CompareSwapStore2 as _, true),
         (&LongDisplacement as _, true),
         (&StoreClockFast as _, true),
         (&ExtendedImmediate as _, true),
