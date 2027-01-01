@@ -24,11 +24,11 @@ use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 use super::wide::{self, Wide};
-use super::{FloatControl, FloatException, FloatSize, Rounding};
+use super::{FloatControl, FloatException, FloatSize, Loss, Rounded, Rounding};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Register;
-use crate::program::{ProgramCode, Trap};
+use crate::program::Trap;
 
 /// The high bit of a significand. In a NaN, this bit is one if the NaN is quiet.
 const HIGH_BIT: u128 = 1 << 127;
@@ -60,58 +60,6 @@ pub struct Number {
     /// The significand. The point is after the high bit, and the high bit of a finite number
     /// is one. In a NaN, this is the fraction.
     pub significand: u128,
-}
-
-/// The digits that an operation did not keep.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Loss {
-    /// All of them are zero.
-    Nothing,
-    /// The magnitude of the result is too small.
-    Truncated,
-    /// The magnitude of the result is too large.
-    Incremented,
-}
-
-impl Loss {
-    /// Makes the data-exception code of a result.
-    ///
-    /// - `exception`: the exception that causes the program interruption, or zero.
-    pub const fn exception_code(self, exception: u8) -> u8 {
-        exception
-            | match self {
-                Self::Nothing => 0,
-                Self::Truncated => FloatException::Inexact as u8,
-                Self::Incremented => FloatException::Inexact as u8 | 4,
-            }
-    }
-}
-
-/// A result that [`Number::round`] made.
-#[derive(Clone, Copy, Debug)]
-pub struct Rounded {
-    /// The number.
-    pub number: Number,
-    /// True if the exponent is not correct, because there is an overflow or an underflow
-    /// that causes a program interruption.
-    pub is_scaled: bool,
-    /// The program interruption that occurs after the CPU writes the result.
-    pub trap: Option<Trap>,
-}
-
-impl Rounded {
-    /// Ends the instruction. Use this function after the CPU writes the result.
-    #[inline(always)]
-    pub fn end(self) -> Result<(), Trap> {
-        self.trap.map_or(Ok(()), Err)
-    }
-}
-
-/// Makes a data exception.
-///
-/// - `data`: the data-exception code.
-const fn data_exception(data: u8) -> Trap {
-    Trap { code: ProgramCode::DATA, data }
 }
 
 impl Number {
@@ -358,7 +306,7 @@ impl Number {
         control: &mut FloatControl,
         options: RoundingOptions,
         scale: i32,
-    ) -> Result<Rounded, Trap> {
+    ) -> Result<Rounded<Self>, Trap> {
         let mut number = self;
         match self.kind {
             Kind::Finite => return Ok(number.round_finite::<S>(control, options, scale)),
@@ -383,7 +331,7 @@ impl Number {
         control: &mut FloatControl,
         options: RoundingOptions,
         scale: i32,
-    ) -> Rounded {
+    ) -> Rounded<Self> {
         use FloatException::{Inexact, Overflow, Underflow};
 
         let is_tiny = self.exponent < S::MIN_EXPONENT;
@@ -429,7 +377,7 @@ impl Number {
         if is_inexact && !traps {
             control.set_flag(Inexact);
         }
-        Rounded { number, is_scaled, trap: traps.then(|| data_exception(code)) }
+        Rounded { number, is_scaled, trap: traps.then(|| Trap::data(code)) }
     }
 }
 

@@ -15,12 +15,13 @@
 
 pub mod binary;
 mod control;
+pub mod decimal;
 pub mod hexadecimal;
 mod rounding;
 pub mod wide;
 
 pub use control::{FloatControl, FloatException};
-pub use rounding::Rounding;
+pub use rounding::{Loss, Rounded, Rounding};
 
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
@@ -180,6 +181,12 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub fn require_binary_float(&self) -> Result<(), Trap> {
         if self.has_all_float_registers() { Ok(()) } else { Err(Trap::BINARY_FLOAT) }
+    }
+
+    /// Examines that the program is permitted to use decimal floating-point instructions.
+    #[inline(always)]
+    pub fn require_decimal_float(&self) -> Result<(), Trap> {
+        if self.has_all_float_registers() { Ok(()) } else { Err(Trap::DECIMAL_FLOAT) }
     }
 }
 

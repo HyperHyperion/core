@@ -324,6 +324,18 @@ formats! {
         a2: Address = |i| Address { index: i.low(1), ..i.base::<false>() },
     }
 
+    /// A register, a mask, and a storage operand with its own length.
+    RslB {
+        /// The first operand.
+        r1: Register = |i| i.high(4),
+        /// The mask.
+        m3: Register = |i| i.low(4),
+        /// The address of the second operand.
+        a2: Address = |i| i.base::<false>(),
+        /// The number of bytes, 1 to 256.
+        length: u64 = |i| u64::from(i.byte(1)) + 1,
+    }
+
     /// A register and a storage operand at an address relative to the instruction.
     RilB {
         /// The first operand.

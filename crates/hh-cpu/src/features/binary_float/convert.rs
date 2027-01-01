@@ -12,8 +12,8 @@
 use super::FLOAT_EXTENSION;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
-use crate::float::binary::{BinaryFloat, Loss, Number, RoundingOptions};
-use crate::float::{FloatException, FloatOperands, Rounding, read_checked};
+use crate::float::binary::{BinaryFloat, Number, RoundingOptions};
+use crate::float::{FloatException, FloatOperands, Loss, Rounding, read_checked};
 use crate::format::RrfE;
 use crate::operand::{Operand, Word};
 use crate::program::{ProgramCode, Trap};

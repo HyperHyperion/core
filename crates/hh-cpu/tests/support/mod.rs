@@ -9,6 +9,8 @@ pub mod tables;
 
 use std::sync::{Arc, Mutex};
 
+use hh_cpu::float::FloatControl;
+use hh_cpu::format::Register;
 use hh_cpu::{Arch, Cpu, FeatureSet};
 use hh_processor::{Event, Exit, Observer, Processor};
 use hh_storage::MainStorage;
@@ -111,6 +113,39 @@ impl<A: Arch> Machine<A> {
     pub fn take_codes(&self) -> Vec<u16> {
         std::mem::take(&mut self.recorder.0.lock().unwrap())
     }
+}
+
+/// Runs one floating-point instruction.
+///
+/// - `instruction`: the instruction, as hexadecimal digits.
+/// - `features`: the features that are off.
+/// - `control`: control register 0.
+/// - `float_control`: the floating-point-control register.
+/// - `registers`: the numbers and the contents of the floating-point registers.
+/// - returns: the machine, and the program interruption code or zero.
+pub fn run_float<A: Arch>(
+    instruction: &str,
+    features: &[&str],
+    control: u64,
+    float_control: u32,
+    registers: &[(u8, u64)],
+) -> (Machine<A>, u16) {
+    let mut set = FeatureSet::<A>::default();
+    for name in features {
+        set.set(name, false).unwrap();
+    }
+    let mut machine = Machine::<A>::with_storage(&set, 0x1_0000);
+    machine.write_hex(START, instruction);
+    machine.write(A::RESTART.new, &running_psw::<A>(START));
+    machine.cpu.set_control_register(Register::new(0), control);
+    machine.cpu.float_control = FloatControl(float_control);
+    for &(number, value) in registers {
+        machine.cpu.set_float_register(Register::new(number), value);
+    }
+    machine.cpu.restart();
+    machine.cpu.run(1);
+    let code = machine.take_codes().first().copied().unwrap_or(0);
+    (machine, code)
 }
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.

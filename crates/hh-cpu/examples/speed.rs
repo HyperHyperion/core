@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 34] = [
+const LOOPS: [Loop; 40] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -109,6 +109,18 @@ const LOOPS: [Loop; 34] = [
     Loop { name: "LD and AXBR", code: "68000A50 B34A0000" },
     // CDB 0,A58
     Loop { name: "CDB", code: "ED000A580019" },
+    // LD 2,A60; LD 4,A68; ADTR 0,2,4. The other loops also have the two loads.
+    Loop { name: "LD and ADTR", code: "68200A60 68400A68 B3D24002" },
+    // MDTR 0,2,4
+    Loop { name: "LD and MDTR", code: "68200A60 68400A68 B3D04002" },
+    // DDTR 0,2,4
+    Loop { name: "LD and DDTR", code: "68200A60 68400A68 B3D14002" },
+    // LXDTR 0,2; LXDTR 4,4; DXTR 0,0,4
+    Loop { name: "LXDTR and DXTR", code: "68200A60 68400A68 B3DC0002 B3DC0044 B3D94000" },
+    // CDTR 2,4
+    Loop { name: "LD and CDTR", code: "68200A60 68400A68 B3E40024" },
+    // CDPT 0,A00(8),8; CPDT 0,900(8),8
+    Loop { name: "CDPT and CPDT", code: "ED070A0008AE ED07090008AC" },
 ];
 
 /// The decimal operands, and their address: two numbers of 8 bytes, an edit pattern, and a
@@ -116,9 +128,13 @@ const LOOPS: [Loop; 34] = [
 const DECIMAL_AREA: (u64, &str) =
     (0xA00, "001234567890123C 000000098765432D 4020206B2020206B2020214B20204040 000000123456789C");
 
-/// Two long hexadecimal floating-point numbers and two long binary numbers, and their address.
-const FLOAT_AREA: (u64, &str) =
-    (0xA40, "4212345678901234 4198765432109876 3FF5345678901234 4008765432109877");
+/// Long floating-point numbers, and their address: two hexadecimal, two binary and two decimal
+/// numbers.
+const FLOAT_AREA: (u64, &str) = (
+    0xA40,
+    "4212345678901234 4198765432109876 3FF5345678901234 4008765432109877 26344D2C0D0C4A3B
+     2238000012345ABC",
+);
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.
 ///
