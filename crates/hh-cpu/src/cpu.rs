@@ -16,16 +16,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hh_processor::{Clock, CpuIdentity, Exit, IgnoreEvents, Observer, Processor};
-use hh_storage::MainStorage;
+use hh_storage::{CpuGroup, MainStorage, Member};
 
-use crate::arch::Arch;
+use crate::arch::{Arch, Cr0};
 use crate::format::{Address, Instruction, Register};
 use crate::instruction_set::InstructionSet;
 use crate::operand::{Operand, Word};
 use crate::operation::Outcome;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{AddressMode, Psw};
+use crate::space::{Location, Space};
 use crate::timer::Timers;
+use crate::translation::{AccessListBuffer, LookasideBuffer};
 
 /// The number of instructions after which the CPU examines its timers.
 const POLL_INTERVAL: u64 = 1024;
@@ -55,8 +57,16 @@ pub struct Cpu<A: Arch> {
     pub(crate) breaking_event: u64,
     /// The absolute address of the prefix area.
     pub(crate) prefix: u64,
-    /// The address of the last access that protection did not permit.
-    pub(crate) protected_address: u64,
+    /// The address and the address space of the last access that caused an exception.
+    pub(crate) translation_address: u64,
+    /// The access register of the last access that caused an exception.
+    pub(crate) access_identification: u8,
+    /// The saved results of address translation.
+    pub(crate) lookaside: LookasideBuffer,
+    /// The saved results of access-register translation.
+    pub(crate) access_list: AccessListBuffer,
+    /// Receives the requests of other CPUs.
+    pub(crate) member: Member,
     /// The reason why the CPU cannot execute instructions.
     pub(crate) halt: Option<Exit>,
     /// The run loop must examine the CPU state before the next instruction. Set
@@ -91,7 +101,11 @@ impl<A: Arch> Cpu<A> {
             execute_target: None,
             breaking_event: 1,
             prefix: 0,
-            protected_address: 0,
+            translation_address: 0,
+            access_identification: 0,
+            lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
+            access_list: AccessListBuffer::default(),
+            member: CpuGroup::join(storage.cpus()),
             halt: None,
             attention: true,
             count: 0,
@@ -212,7 +226,11 @@ impl<A: Arch> Cpu<A> {
     /// - `value`: the new value.
     pub fn set_control_register<W: Word>(&mut self, register: Register, value: W) {
         let whole = &mut self.control[register.index()];
-        *whole = value.into_register(*whole);
+        let old = *whole;
+        *whole = value.into_register(old);
+        if register.index() == 0 && (*whole ^ old) & Cr0::TRANSLATION_FORMAT != 0 {
+            self.purge_lookaside();
+        }
         // The register can contain interruption masks.
         self.attention = true;
     }
@@ -290,6 +308,41 @@ impl<A: Arch> Cpu<A> {
             .wrapping_add(part(operand.index))
             .wrapping_add(operand.displacement as u64)
             & self.psw.address_mask
+    }
+
+    /// Calculates the place of a storage operand.
+    ///
+    /// - `operand`: the base, the index and the displacement.
+    #[inline(always)]
+    pub fn operand(&self, operand: Address) -> Location {
+        Space::from(operand.base).at(self.address(operand))
+    }
+
+    /// Returns the place of a storage operand that has its address in a register.
+    ///
+    /// - `register`: the register.
+    #[inline(always)]
+    pub fn register_operand(&self, register: Register) -> Location {
+        Space::from(register).at(self.address_register(register))
+    }
+
+    /// Returns the place of a storage operand that has an address relative to the current
+    /// instruction. It is in the address space of the instructions.
+    ///
+    /// - `halfwords`: the distance from the start of the current instruction.
+    #[inline(always)]
+    pub fn relative_operand(&self, halfwords: i32) -> Location {
+        Space::INSTRUCTION.at(self.relative_address(halfwords))
+    }
+
+    /// Returns the place that is a number of bytes after a different place. Address zero
+    /// comes after the last address.
+    ///
+    /// - `location`: the place.
+    /// - `distance`: the number of bytes. A negative number, as `u64`, goes back.
+    #[inline(always)]
+    pub fn after(&self, location: Location, distance: u64) -> Location {
+        location.space.at(self.wrap(location.address.wrapping_add(distance)))
     }
 
     /// Returns the prefix register.
@@ -438,6 +491,41 @@ impl<A: Arch> Cpu<A> {
         }
     }
 
+    /// Runs instructions until the budget ends or the CPU cannot continue.
+    ///
+    /// - `budget`: the maximum number of instructions.
+    fn run_active(&mut self, budget: u64) -> Exit {
+        let instructions = Arc::clone(&self.instructions);
+        let mut remaining = budget;
+        while remaining > 0 {
+            if self.member.has_request() {
+                self.purge_after_request();
+            }
+            // Examine the state at the start, after an instruction that changed it,
+            // and after each interval.
+            self.attention = false;
+            if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
+                return exit;
+            }
+            if self.take_external() {
+                // The new PSW can also be a wait state, or permit an interruption.
+                remaining -= 1;
+                continue;
+            }
+            if let Some(wait) = self.halt {
+                return wait;
+            }
+            for _ in 0..remaining.min(POLL_INTERVAL) {
+                self.step(&instructions);
+                remaining -= 1;
+                if self.attention {
+                    break;
+                }
+            }
+        }
+        self.halt.unwrap_or(Exit::Budget)
+    }
+
     /// Moves the PSW to the next instruction.
     ///
     /// - `length`: the length of the current instruction, in bytes.
@@ -462,6 +550,7 @@ impl<A: Arch> Processor for Cpu<A> {
         self.halt = None;
         self.control = [0; 16];
         self.access = [0; 16];
+        self.purge_after_request();
         for &(register, value) in A::RESET_CONTROLS {
             self.control[register] = value;
         }
@@ -482,32 +571,12 @@ impl<A: Arch> Processor for Cpu<A> {
     }
 
     fn run(&mut self, budget: u64) -> Exit {
-        let instructions = Arc::clone(&self.instructions);
-        let mut remaining = budget;
-        while remaining > 0 {
-            // Examine the state at the start, after an instruction that changed it,
-            // and after each interval.
-            self.attention = false;
-            if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
-                return exit;
-            }
-            if self.take_external() {
-                // The new PSW can also be a wait state, or permit an interruption.
-                remaining -= 1;
-                continue;
-            }
-            if let Some(wait) = self.halt {
-                return wait;
-            }
-            for _ in 0..remaining.min(POLL_INTERVAL) {
-                self.step(&instructions);
-                remaining -= 1;
-                if self.attention {
-                    break;
-                }
-            }
+        if self.member.enter() {
+            self.purge_after_request();
         }
-        self.halt.unwrap_or(Exit::Budget)
+        let exit = self.run_active(budget);
+        self.member.leave();
+        exit
     }
 
     fn wait_time(&self) -> Option<Duration> {

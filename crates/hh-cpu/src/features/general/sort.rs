@@ -24,6 +24,7 @@ use crate::instruction_set::Opcode::Two;
 use crate::operand::Word;
 use crate::program::Trap;
 use crate::search::first_difference;
+use crate::space::Space;
 
 /// Adds the instructions of this module.
 ///
@@ -55,6 +56,7 @@ fn update<A: Arch, W: Word>(cpu: &mut Cpu<A>) -> Result<(), Trap> {
     let [code, parameter, equal_code, equal_parameter, tree, offset] =
         [0, 1, 2, 3, 4, 5].map(Register::new);
     let node_size = 2 * W::SIZE;
+    let tree_space = Space::from(tree);
     let tree = cpu.register::<W>(tree).to_bits();
     let mut current = cpu.register::<W>(offset).to_bits();
     cpu.require_alignment(tree | current, node_size)?;
@@ -66,13 +68,13 @@ fn update<A: Arch, W: Word>(cpu: &mut Cpu<A>) -> Result<(), Trap> {
             cpu.set_register(offset, W::from_bits(parent));
             break if parent == 0 { 1 } else { 3 };
         }
-        let address = cpu.wrap(tree.wrapping_add(parent));
-        let second = cpu.wrap(address + W::SIZE);
-        let (node_code, node_parameter) = (cpu.fetch::<W>(address)?, cpu.fetch::<W>(second)?);
+        let first = tree_space.at(cpu.wrap(tree.wrapping_add(parent)));
+        let second = cpu.after(first, W::SIZE);
+        let (node_code, node_parameter) = (cpu.fetch::<W>(first)?, cpu.fetch::<W>(second)?);
         if node_code > highest {
             // Exchange the node and the registers. The node is in one block of storage.
             // Thus only the first store can cause an exception.
-            cpu.store(address, highest)?;
+            cpu.store(first, highest)?;
             cpu.store(second, cpu.register::<W>(parameter))?;
             cpu.set_register(code, node_code);
             cpu.set_register(parameter, node_parameter);
@@ -118,6 +120,8 @@ fn form_codeword<A: Arch, W: Word, const UNIT: usize>(cpu: &mut Cpu<A>, op: S) -
     /// The maximum number of bytes in one part: a multiple of both unit sizes.
     const PART: usize = 252;
     let [first, codeword, third] = [1, 2, 3].map(Register::new);
+    // Access register 1 is for both records.
+    let space = Space::from(first);
     let first_address = cpu.register::<W>(first);
     let third_address = cpu.register::<W>(third);
     let mut state = cpu.register::<W>(codeword).to_bits();
@@ -141,8 +145,8 @@ fn form_codeword<A: Arch, W: Word, const UNIT: usize>(cpu: &mut Cpu<A>, op: S) -
             .clamp(1, PART / UNIT)
             .min((last - offset) as usize / UNIT + 1);
         let (a, b) = (&mut a[..units * UNIT], &mut b[..units * UNIT]);
-        cpu.fetch_bytes(a_address, a)?;
-        cpu.fetch_bytes(b_address, b)?;
+        cpu.fetch_bytes(space.at(a_address), a)?;
+        cpu.fetch_bytes(space.at(b_address), b)?;
 
         let Some(index) = first_difference(a, b) else {
             state += a.len() as u64;

@@ -21,6 +21,7 @@ use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Nibble;
 use crate::operand::Word;
 use crate::program::{ProgramCode, Trap};
+use crate::space::Location;
 
 /// The name of [`CompareSwapStore`].
 const NAME: &str = "compare-and-swap-and-store";
@@ -85,19 +86,20 @@ fn compare_and_swap_and_store(cpu: &mut Cpu<ZArch>, op: Ssf) -> Result<(), Trap>
         return Err(ProgramCode::SPECIFICATION.into());
     }
     let (swap_size, store_size) = (4 << function, 1 << characteristic);
-    let (first, second) = (cpu.address(op.a1), cpu.address(op.a2));
-    cpu.require_alignment(first, swap_size)?;
-    cpu.require_alignment(second, store_size)?;
+    let (first, second) = (cpu.operand(op.a1), cpu.operand(op.a2));
+    cpu.require_alignment(first.address, swap_size)?;
+    cpu.require_alignment(second.address, store_size)?;
     if swap_size == 16 {
         cpu.require_even(op.r3)?;
     }
 
     // Find each exception before the change to storage.
-    let list = cpu.address_register(Register::new(1)) & !15;
+    let mut list = cpu.register_operand(Register::new(1));
+    list.address &= !15;
     let second = cpu.span(second, store_size, Access::Store)?;
     let mut value = [0; 16];
     let value = &mut value[..store_size as usize];
-    cpu.fetch_bytes(cpu.wrap(list + 16), value)?;
+    cpu.fetch_bytes(cpu.after(list, 16), value)?;
 
     let is_equal = match swap_size {
         4 => swap::<u32>(cpu, first, op.r3, list)?,
@@ -113,17 +115,17 @@ fn compare_and_swap_and_store(cpu: &mut Cpu<ZArch>, op: Ssf) -> Result<(), Trap>
 ///
 /// - `W`: the type of the integer.
 /// - `cpu`: the CPU that executes the instruction.
-/// - `address`: the address of the integer.
+/// - `at`: the place of the integer.
 /// - `register`: the register.
-/// - `list`: the address of the new value.
+/// - `list`: the place of the new value.
 fn swap<W: Word>(
     cpu: &mut Cpu<ZArch>,
-    address: u64,
+    at: Location,
     register: Register,
-    list: u64,
+    list: Location,
 ) -> Result<bool, Trap> {
     let (expected, new) = (cpu.register::<W>(register), cpu.fetch(list)?);
-    let old = cpu.compare_and_swap(address, expected, new)?;
+    let old = cpu.compare_and_swap(at, expected, new)?;
     if old != expected {
         cpu.set_register(register, old);
     }
@@ -132,17 +134,17 @@ fn swap<W: Word>(
 
 /// Does the function of [`swap`] with 16 bytes in two registers.
 ///
-/// - `cpu`, `address`, `register`, `list`: see [`swap`].
+/// - `cpu`, `at`, `register`, `list`: see [`swap`].
 fn swap_quadword(
     cpu: &mut Cpu<ZArch>,
-    address: u64,
+    at: Location,
     register: Register,
-    list: u64,
+    list: Location,
 ) -> Result<bool, Trap> {
     let expected = cpu.quadword_register(register);
     let new = cpu.quadword(list, Access::Fetch)?;
     let new = cpu.storage().load(new)?;
-    let absolute = cpu.quadword(address, Access::Store)?;
+    let absolute = cpu.quadword(at, Access::Store)?;
     let old = cpu.storage().compare_and_swap(absolute, expected, new)?;
     if old != expected {
         cpu.set_quadword_register(register, old);

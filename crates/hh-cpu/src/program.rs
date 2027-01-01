@@ -33,8 +33,36 @@ impl ProgramCode {
     pub const FIXED_POINT_OVERFLOW: Self = Self(0x0008);
     /// A divisor is zero, or a quotient or a binary number does not fit.
     pub const FIXED_POINT_DIVIDE: Self = Self(0x0009);
+    /// The segment table has no valid entry for the address.
+    pub const SEGMENT_TRANSLATION: Self = Self(0x0010);
+    /// The page table has no valid entry for the address.
+    pub const PAGE_TRANSLATION: Self = Self(0x0011);
+    /// A translation table or its designation is not correct.
+    pub const TRANSLATION_SPECIFICATION: Self = Self(0x0012);
     /// The control registers do not permit the instruction.
     pub const SPECIAL_OPERATION: Self = Self(0x0013);
+    /// An entry of the ASN tables is not correct.
+    pub const ASN_TRANSLATION_SPECIFICATION: Self = Self(0x0017);
+    /// The program changed to an address space for which the control program requested
+    /// an interruption.
+    pub const SPACE_SWITCH: Self = Self(0x001C);
+    /// An access register contains a token that is not correct.
+    pub const ALET_SPECIFICATION: Self = Self(0x0028);
+    /// The access list has no valid entry for the token.
+    pub const ALEN_TRANSLATION: Self = Self(0x0029);
+    /// The sequence number in the token is not the same as in the access list.
+    pub const ALE_SEQUENCE: Self = Self(0x002A);
+    /// The address space of the access-list entry is not valid.
+    pub const ASTE_VALIDITY: Self = Self(0x002B);
+    /// The sequence number of the address space is not the same as in the access list.
+    pub const ASTE_SEQUENCE: Self = Self(0x002C);
+    /// The program is not permitted to use the access-list entry.
+    pub const EXTENDED_AUTHORITY: Self = Self(0x002D);
+    /// The address is too large for the first translation table.
+    pub const ASCE_TYPE: Self = Self(0x0038);
+    /// The region first table has no valid entry for the address. The codes of the region
+    /// second table and the region third table follow.
+    pub const REGION_FIRST_TRANSLATION: Self = Self(0x0039);
     /// A `MONITOR CALL` instruction has a class that the control program selected.
     pub const MONITOR_EVENT: Self = Self(0x0040);
 
@@ -54,6 +82,24 @@ impl ProgramCode {
             // ASCE type and region translation.
             | 0x38..=0x3B
         )
+    }
+
+    /// Returns true if the program interruption stores the virtual address that the CPU
+    /// could not translate.
+    pub const fn has_translation_address(self) -> bool {
+        matches!(self.0, 0x10 | 0x11 | 0x38..=0x3B)
+    }
+
+    /// Returns true if the program interruption stores a number that identifies an
+    /// address space or a program call, in a field of 32 bits.
+    pub const fn has_space_number(self) -> bool {
+        matches!(self.0, 0x1C | 0x20..=0x27 | 0x2E)
+    }
+
+    /// Returns true if the program interruption stores the number of the access register
+    /// that the CPU used.
+    pub const fn has_access_identification(self) -> bool {
+        self.has_translation_address() || matches!(self.0, 0x29..=0x2D | 0x2F)
     }
 }
 

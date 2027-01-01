@@ -45,9 +45,8 @@ fn take_byte<A: Arch>(cpu: &mut Cpu<A>, operand: &mut LongOperand, pad: u8) -> R
     if operand.length == 0 {
         return Ok(pad);
     }
-    let byte = cpu.fetch(operand.address)?;
-    operand.address = cpu.wrap(operand.address.wrapping_add(1));
-    operand.length -= 1;
+    let byte = cpu.fetch(operand.location())?;
+    operand.skip(cpu, 1);
     Ok(byte)
 }
 

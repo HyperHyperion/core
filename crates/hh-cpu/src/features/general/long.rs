@@ -55,6 +55,9 @@ impl Operands {
     ///
     /// - `cpu`: the CPU that executes the instruction.
     fn is_destructive<A: Arch>(&self, cpu: &Cpu<A>) -> bool {
+        if !cpu.is_same_space(self.first.location().space, self.second.location().space) {
+            return false;
+        }
         let common = self.first.length.min(self.second.length);
         let distance = cpu.wrap(self.first.address.wrapping_sub(self.second.address));
         (1..common).contains(&distance)
@@ -74,10 +77,11 @@ fn move_character_long<A: Arch>(cpu: &mut Cpu<A>, op: Rr<false>) -> Result<(), T
         cpu.psw.condition = 3;
         return Ok(());
     }
-    cpu.psw.condition = compare_logical(operands.first.length, operands.second.length);
+    let condition = compare_logical(operands.first.length, operands.second.length);
     if !move_long(cpu, &mut operands.first, &mut operands.second, operands.pad)? {
         cpu.repeat_instruction();
     }
+    cpu.psw.condition = condition;
     Ok(())
 }
 

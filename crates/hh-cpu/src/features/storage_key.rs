@@ -11,15 +11,16 @@
 
 use hh_storage::{KeyBlock, StorageKey};
 
-use super::handlers::insert_byte;
+use super::handlers::{CONDITIONAL_KEY, KEY_MULTIPLE, insert_byte, update_key};
 use crate::arch::{Arch, S370};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{Register, Rr, Rre, S};
+use crate::format::{Register, Rr, Rre, RrfC, S};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{One, Two};
 use crate::program::Trap;
 use crate::psw::Psw;
+use crate::translation::LARGE_SEGMENTS;
 
 /// The instructions for 2K blocks, S/370 only.
 #[derive(Clone, Copy, Debug)]
@@ -57,6 +58,26 @@ impl<A: Arch> Feature<A> for StorageKeyExtended {
             reset_reference_bit(cpu, cpu.address_register(op.r2), KeyBlock::FourK)
         });
     }
+}
+
+/// The conditional-SSKE facility. The functions that set keys examine its facility bit.
+#[derive(Clone, Copy, Debug)]
+pub struct ConditionalStorageKey;
+
+impl<A: Arch> Feature<A> for ConditionalStorageKey {
+    fn name(&self) -> &'static str {
+        "conditional-storage-key"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        &[CONDITIONAL_KEY]
+    }
+
+    fn requires(&self) -> &'static [&'static str] {
+        &["storage-key-extended"]
+    }
+
+    fn install(&self, _set: &mut Installer<A>) {}
 }
 
 /// Returns the absolute address of the block for `SSK` or `ISK`.
@@ -107,17 +128,24 @@ fn insert_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(),
     Ok(())
 }
 
-/// `SSKE`: replaces the key of a 4K block. This version ignores the mask, because
-/// the facilities that use it are not installed.
+/// `SSKE`: replaces the key of a 4K block, or of all blocks from an address to the end of
+/// its segment.
 ///
 /// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands. `r1` contains the key. `r2` contains the real address.
-fn set_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
+/// - `op`: the operands. `r1` contains the key. `r2` contains the address.
+fn set_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: RrfC) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.absolute_in_storage(cpu.address_register(op.r2))?;
-    let key = StorageKey::new(cpu.register(op.r1));
-    cpu.storage().keys().set(address, KeyBlock::FourK, key);
-    Ok(())
+    let mask = op.m3.number();
+    let is_segment = mask & KEY_MULTIPLE != 0 && cpu.instructions().has_facility(LARGE_SEGMENTS);
+    let key: u8 = cpu.register(op.r1);
+    cpu.for_each_frame(op.r2, is_segment, |cpu, absolute| {
+        if let Some((old, is_changed)) = update_key(cpu, absolute, key, mask) {
+            let value: u32 = cpu.register(op.r1);
+            cpu.set_register(op.r1, value & !0xFF00 | u32::from(old) << 8);
+            cpu.psw.condition = if is_segment { 3 } else { is_changed.into() };
+        }
+        Ok(())
+    })
 }
 
 /// Sets the reference bit of a key to zero. The condition code shows the

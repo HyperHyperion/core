@@ -22,6 +22,7 @@ use crate::format::Register;
 use crate::operation::compare_logical;
 use crate::program::Trap;
 use crate::search::first_difference;
+use crate::space::{Location, Space};
 
 /// The number of bytes after which an instruction stops. The architecture calls
 /// this the CPU-determined amount. The program continues the instruction, or the
@@ -104,6 +105,12 @@ impl LongOperand {
         }
     }
 
+    /// Returns the place of the first byte that the instruction did not process.
+    #[inline(always)]
+    pub fn location(&self) -> Location {
+        Space::from(self.register).at(self.address)
+    }
+
     /// Returns the length of the next part.
     pub fn part(&self) -> u64 {
         self.length.min(PART)
@@ -116,9 +123,15 @@ type Buffer = [u8; PART as usize];
 /// Returns the length of the next part of two operands. An operand with no more
 /// bytes does not make the part shorter, because padding bytes follow it.
 ///
+/// A part does not go across the end of a storage block. Thus the instruction completes
+/// the bytes before the end also if the CPU is not permitted to access the next block.
+///
+/// - `cpu`: the CPU that executes the instruction.
 /// - `a`, `b`: the operands.
-fn common_part(a: &LongOperand, b: &LongOperand) -> u64 {
-    match (a.part(), b.part()) {
+#[inline(always)]
+fn common_part<A: Arch>(cpu: &Cpu<A>, a: &LongOperand, b: &LongOperand) -> u64 {
+    let part = |operand: &LongOperand| operand.part().min(cpu.block_remainder(operand.address));
+    match (part(a), part(b)) {
         (0, part) | (part, 0) => part,
         (a, b) => a.min(b),
     }
@@ -140,7 +153,7 @@ fn fetch_or_pad<A: Arch, const SIZE: usize>(
         into.as_chunks_mut().0.fill(pad);
         return Ok(());
     }
-    cpu.fetch_bytes(operand.address, into)
+    cpu.fetch_bytes(operand.location(), into)
 }
 
 /// Moves bytes, and then fills the remaining part of the target with the padding
@@ -159,10 +172,18 @@ pub fn move_long<A: Arch, const SIZE: usize>(
     let mut buffer: Buffer = [0; PART as usize];
     let mut moved = 0;
     while target.length > 0 && moved < AMOUNT {
-        let part = common_part(target, source);
+        let part = common_part(cpu, target, source);
         let bytes = &mut buffer[..part as usize];
-        fetch_or_pad(cpu, source, pad, bytes)?;
-        cpu.store_bytes(target.address, bytes)?;
+        let result = fetch_or_pad(cpu, source, pad, bytes)
+            .and_then(|()| cpu.store_bytes(target.location(), bytes));
+        if let Err(trap) = result {
+            if moved == 0 {
+                return Err(trap);
+            }
+            // The stores can change the source. Thus the instruction must not start from
+            // the beginning again. The exception occurs when it continues.
+            break;
+        }
         target.advance(cpu, part);
         source.advance(cpu, part.min(source.length));
         moved += part;
@@ -191,7 +212,7 @@ pub fn compare_long<A: Arch, const SIZE: usize>(
     let mut buffers: [Buffer; 2] = [[0; PART as usize]; 2];
     let mut compared = 0;
     loop {
-        let part = common_part(first, second);
+        let part = common_part(cpu, first, second);
         if part == 0 {
             return Ok(Some(0));
         }

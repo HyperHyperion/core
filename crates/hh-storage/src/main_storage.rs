@@ -30,12 +30,13 @@ use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
 use std::error::Error;
 use std::fmt;
 use std::ptr::NonNull;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use portable_atomic::AtomicU128;
 
 use crate::block::{self, Block};
-use crate::{ProgramLocks, StorageKeys};
+use crate::{CpuGroup, ProgramLocks, StorageKeys};
 
 /// The number of bytes in a page frame.
 pub const PAGE_SIZE: u64 = 4096;
@@ -183,6 +184,7 @@ pub struct MainStorage {
     size: u64,
     keys: StorageKeys,
     locks: ProgramLocks,
+    cpus: Arc<CpuGroup>,
 }
 
 // SAFETY: `MainStorage` owns its allocation, and changes it only with atomic operations.
@@ -210,6 +212,7 @@ impl MainStorage {
             size,
             keys: StorageKeys::new(size),
             locks: ProgramLocks::default(),
+            cpus: Arc::default(),
         })
     }
 
@@ -226,6 +229,11 @@ impl MainStorage {
     /// Returns the locks of `PERFORM LOCKED OPERATION`.
     pub fn program_locks(&self) -> &ProgramLocks {
         &self.locks
+    }
+
+    /// Returns the CPUs that use this storage.
+    pub fn cpus(&self) -> &Arc<CpuGroup> {
+        &self.cpus
     }
 
     /// Returns the host address of a guest range, if storage contains all of it.

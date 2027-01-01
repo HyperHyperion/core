@@ -44,6 +44,21 @@ The files do not contain these conditions.
 
 `CMPSC` has its own tests in `compression.rs`, because it needs a large dictionary. If the dictionary is not correct, both programs cause a data exception. But HyperHyperion updates the registers only for the complete symbols, and Hyperion can also include a part of the next symbol.
 
+### Address translation
+
+Random programs with address translation were also compared with Hyperion: approximately 8,000 instructions with random translation tables, access lists and control registers. They are not in this repository, because each comparison needs a full image of main storage. `translation.rs` contains tests of the same functions.
+
+The results are different from Hyperion for these conditions:
+
+| Condition | Hyperion | HyperHyperion |
+| --- | --- | --- |
+| The two operands of an instruction, or the two pages of an operand, cause different exceptions. | Can report the other exception. | Examines the operands in the sequence of the instruction. |
+| `CLC` or `MVC` continues in an invalid page, but the result does not depend on it. | Can complete the instruction. | Causes an exception. |
+| S/370 with pages of 2K: an operand goes across the first 2K of a 4K block. | Does not examine the second page. | Examines each page. |
+| A store through an access-list entry that permits only fetches. | Permits it in some conditions. | Always causes a protection exception. |
+| `IDTE` for a region-first table. | Uses an incorrect mask for the index. | Uses all bits of the index. |
+| An access exception outside the access-register mode. | Can store an access-register number that an earlier exception left. | Stores zero. |
+
 ## Hyperion test scripts
 
 Hyperion has a large set of test scripts. The `hh-qa` command runs them on HyperHyperion. The scripts are not in this repository. Thus you must get them first.
@@ -66,6 +81,8 @@ Hyperion has a large set of test scripts. The `hh-qa` command runs them on Hyper
    ```sh
    cargo run --release -p hh-qa -- hyperion/tests mhi agf
    ```
+
+The command shows the first five incorrect results of a script. To show all of them, add `--all`.
 
 The command shows one of these results for each script:
 

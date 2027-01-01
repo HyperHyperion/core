@@ -26,6 +26,7 @@ use crate::instruction_set::Opcode::{One, Two};
 use crate::long_operand::AMOUNT;
 use crate::program::{ProgramCode, Trap};
 use crate::search::find_pair;
+use crate::space::Space;
 use crate::unicode::{Utf8, Utf16, Utf32};
 
 /// The name of [`ExtendedTranslation3`].
@@ -96,7 +97,7 @@ fn search_string_unicode<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap>
         let available = cpu.block_remainder(address) & !1;
         let part = available.clamp(2, 256).min(amount - processed);
         let bytes = &mut buffer[..part as usize];
-        cpu.fetch_bytes(address, bytes)?;
+        cpu.fetch_bytes(Space::from(op.r2).at(address), bytes)?;
         let (characters, _) = bytes.as_chunks::<2>();
         if let Some(index) = find_pair(characters, characters, |a, _| a == special) {
             cpu.set_address_register(op.r1, cpu.wrap(address + 2 * index as u64));

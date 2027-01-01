@@ -153,7 +153,7 @@ fn install_relative_operands(set: &mut Installer<A>) {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn store_immediate<M: Operand>(cpu: &mut Cpu<A>, op: Sil) -> Result<(), Trap> {
-    cpu.store(cpu.address(op.a1), immediate::<M>(op.i2))
+    cpu.store(cpu.operand(op.a1), immediate::<M>(op.i2))
 }
 
 /// Makes a handler that compares a storage operand with an immediate operand:
@@ -166,7 +166,7 @@ fn test_storage<M: Extend<u64>, I: Extend<u64>>(
     comparison: impl Fn(u64, u64) -> u8 + Copy + 'static,
 ) -> impl Handler<A, Sil> {
     move |cpu: &mut Cpu<A>, op: Sil| {
-        let first = cpu.fetch::<M>(cpu.address(op.a1))?.extend();
+        let first = cpu.fetch::<M>(cpu.operand(op.a1))?.extend();
         cpu.psw.condition = comparison(first, immediate::<I>(op.i2).extend());
         Ok(())
     }

@@ -46,7 +46,7 @@ fn checksum<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     while operand.length > 0 && processed < AMOUNT {
         let part = operand.part();
         let mut bytes = [0; 256];
-        cpu.fetch_bytes(operand.address, &mut bytes[..part as usize])?;
+        cpu.fetch_bytes(operand.location(), &mut bytes[..part as usize])?;
 
         // A part has 64 words or less. Thus the sum always fits, and the function
         // can add the carries at the end.

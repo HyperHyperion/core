@@ -148,7 +148,7 @@ fn branch_relative_on_count_high(cpu: &mut Cpu<A>, op: Ril) -> Result<(), Trap> 
 /// - `op`: the operands.
 fn store_high<M: Operand>(cpu: &mut Cpu<A>, op: Rxy) -> Result<(), Trap> {
     let HighWord(high) = cpu.register(op.r1);
-    cpu.store(cpu.address(op.a2), M::from_bits(high.into()))
+    cpu.store(cpu.operand(op.a2), M::from_bits(high.into()))
 }
 
 /// The load/store-on-condition facility 1.
@@ -252,7 +252,7 @@ impl Feature<ZArch> for InterlockedAccess1 {
 /// - `op`: the operands. `r3` is the even register.
 fn load_pair_disjoint<W: Word>(cpu: &mut Cpu<A>, op: Ssf) -> Result<(), Trap> {
     cpu.require_even(op.r3)?;
-    let (first, second) = (cpu.address(op.a1), cpu.address(op.a2));
+    let (first, second) = (cpu.operand(op.a1), cpu.operand(op.a2));
     let values: (W, W) = (cpu.fetch(first)?, cpu.fetch(second)?);
     let again = (cpu.fetch(first)?, cpu.fetch(second)?);
     cpu.set_register(op.r3, values.0);

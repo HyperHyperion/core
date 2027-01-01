@@ -20,6 +20,8 @@ use crate::format::{Register, SsE};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::One;
 use crate::program::{ProgramCode, Trap};
+use crate::psw::Psw;
+use crate::space::{Location, Space};
 
 /// The perform-locked-operation facility.
 ///
@@ -63,7 +65,8 @@ enum Action {
 #[derive(Clone, Copy, Debug)]
 enum Place {
     Register(Register),
-    Storage(u64),
+    /// The location, and the token for its address space if the parameter list has one.
+    Storage(Location, Option<u32>),
 }
 
 /// A function of the instruction, with its operands.
@@ -110,9 +113,10 @@ impl Function {
         match place {
             Place::Register(register) if self.size == 4 => Ok(cpu.register::<u32>(register).into()),
             Place::Register(register) => Ok(cpu.register::<u64>(register).into()),
-            Place::Storage(address) => {
+            Place::Storage(at, token) => {
+                select_space(cpu, at, token);
                 let mut bytes = [0; 16];
-                cpu.fetch_bytes(address, &mut bytes[16 - self.size as usize..])?;
+                cpu.fetch_bytes(at, &mut bytes[16 - self.size as usize..])?;
                 Ok(u128::from_be_bytes(bytes))
             }
         }
@@ -127,8 +131,9 @@ impl Function {
         match place {
             Place::Register(register) if self.size == 4 => cpu.set_register(register, value as u32),
             Place::Register(register) => cpu.set_register(register, value as u64),
-            Place::Storage(address) => {
-                cpu.store_bytes(address, &value.to_be_bytes()[16 - self.size as usize..])?;
+            Place::Storage(at, token) => {
+                select_space(cpu, at, token);
+                cpu.store_bytes(at, &value.to_be_bytes()[16 - self.size as usize..])?;
             }
         }
         Ok(())
@@ -159,16 +164,16 @@ impl Function {
     /// - `cpu`: the CPU that executes the instruction.
     /// - `op`: the operands.
     fn execute<A: Arch, const WIDE: bool>(self, cpu: &mut Cpu<A>, op: SsE) -> Result<u8, Trap> {
-        let list = cpu.address(op.a4);
+        let list = cpu.operand(op.a4);
         // Each number is at the right of a field of 16 bytes in the list.
-        let in_list = |cpu: &Cpu<A>, end| Place::Storage(cpu.wrap(list + end - self.size));
+        let in_list = |cpu: &Cpu<A>, end| Place::Storage(cpu.after(list, end - self.size), None);
         // Selects a register, or the field of the list that ends at an offset.
         let select = |cpu: &Cpu<A>, register, end| {
             if self.uses_registers { Place::Register(register) } else { in_list(cpu, end) }
         };
         let comparand = select(cpu, op.r1, 16);
         let replacement = select(cpu, op.r1.next(), 32);
-        let second = Place::Storage(cpu.address(op.a2));
+        let second = Place::Storage(cpu.operand(op.a2), None);
 
         let current = self.read(cpu, second)?;
         if self.read(cpu, comparand)? != current {
@@ -178,12 +183,10 @@ impl Function {
 
         // The fourth operand, if it is not in the list of stores.
         let fourth = |cpu: &mut Cpu<A>| {
-            let address = if self.uses_registers {
-                list
-            } else {
-                self.address_in_list::<A, WIDE>(cpu, list, 72)?
-            };
-            Ok::<_, Trap>(Place::Storage(address))
+            if self.uses_registers {
+                return Ok::<_, Trap>(Place::Storage(list, None));
+            }
+            self.place_in_list::<A, WIDE>(cpu, list, op.r3, 64)
         };
         // The values and their places, in the sequence of the stores. The CPU changes
         // the second operand last.
@@ -221,8 +224,7 @@ impl Function {
             Action::SwapAndStoreList(count) => {
                 for end in (64..).step_by(32).take(count) {
                     let value = self.read(cpu, in_list(cpu, end))?;
-                    let address = self.address_in_list::<A, WIDE>(cpu, list, end + 8)?;
-                    add(Place::Storage(address), value);
+                    add(self.place_in_list::<A, WIDE>(cpu, list, op.r3, end)?, value);
                 }
             }
         }
@@ -230,8 +232,9 @@ impl Function {
 
         // Find each exception before the first change to storage.
         for &(place, _) in &stores[..count] {
-            if let Place::Storage(address) = place {
-                cpu.span(address, self.size, Access::Store)?;
+            if let Place::Storage(at, token) = place {
+                select_space(cpu, at, token);
+                cpu.span(at, self.size, Access::Store)?;
             }
         }
         for &(place, value) in &stores[..count] {
@@ -240,28 +243,48 @@ impl Function {
         Ok(0)
     }
 
-    /// Reads the address of an operand from the parameter list.
+    /// Reads the place of an operand from the parameter list: a token for its address
+    /// space, and its address. The CPU uses the token only in the access-register mode.
     ///
     /// - `WIDE`: true if the address has 64 bits. Otherwise, it has 32 bits and is at
     ///   the right of its field.
     /// - `cpu`: the CPU that executes the instruction.
-    /// - `list`: the address of the parameter list.
-    /// - `offset`: the offset of the field.
-    fn address_in_list<A: Arch, const WIDE: bool>(
+    /// - `list`: the place of the parameter list.
+    /// - `register`: the access register that receives the token.
+    /// - `offset`: the offset of the fields in the list.
+    fn place_in_list<A: Arch, const WIDE: bool>(
         self,
         cpu: &mut Cpu<A>,
-        list: u64,
+        list: Location,
+        register: Register,
         offset: u64,
-    ) -> Result<u64, Trap> {
-        let field = list + offset;
+    ) -> Result<Place, Trap> {
+        let mut token = None;
+        if A::translates(&cpu.psw) && cpu.psw.space == Psw::ACCESS_REGISTER_MODE {
+            if register.index() == 0 {
+                return Err(ProgramCode::SPECIFICATION.into());
+            }
+            token = Some(cpu.fetch(cpu.after(list, offset + 4))?);
+        }
         let address = if WIDE {
-            cpu.fetch::<u64>(cpu.wrap(field))?
+            cpu.fetch::<u64>(cpu.after(list, offset + 8))?
         } else {
-            cpu.fetch::<u32>(cpu.wrap(field + 4))?.into()
+            cpu.fetch::<u32>(cpu.after(list, offset + 12))?.into()
         };
         let address = cpu.wrap(address);
         cpu.require_alignment(address, self.size)?;
-        Ok(address)
+        Ok(Place::Storage(Space::from(register).at(address), token))
+    }
+}
+
+/// Loads the access register for an operand that has a token in the parameter list.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `at`: the place of the operand.
+/// - `token`: the token.
+fn select_space<A: Arch>(cpu: &mut Cpu<A>, at: Location, token: Option<u32>) {
+    if let (Some(token), Some((register, _))) = (token, at.space.register()) {
+        cpu.set_access_register(register, token);
     }
 }
 

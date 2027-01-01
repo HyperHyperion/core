@@ -54,7 +54,7 @@ fn translate_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         return Ok(());
     }
     let mut table = [0; 256];
-    cpu.fetch_bytes(cpu.address_register(op.r2), &mut table)?;
+    cpu.fetch_bytes(cpu.register_operand(op.r2), &mut table)?;
 
     let mut buffer = [0; 256];
     let mut processed = 0;
@@ -64,13 +64,13 @@ fn translate_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
             break;
         }
         let bytes = &mut buffer[..operand.part() as usize];
-        cpu.fetch_bytes(operand.address, bytes)?;
+        cpu.fetch_bytes(operand.location(), bytes)?;
         let count = find(bytes, |byte| byte == stop).unwrap_or(bytes.len());
         for byte in &mut bytes[..count] {
             *byte = table[usize::from(*byte)];
         }
         if count > 0 {
-            cpu.store_bytes(operand.address, &bytes[..count])?;
+            cpu.store_bytes(operand.location(), &bytes[..count])?;
         }
         operand.advance(cpu, count as u64);
         if count < bytes.len() {

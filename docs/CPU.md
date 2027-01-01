@@ -75,6 +75,10 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | Feature | Facility bit |
 | --- | --- |
 | `n3-instructions` (also in ESA/390) | 0 |
+| `dat-enhancement-1` | 3 |
+| `enhanced-dat-1` | 8 |
+| `conditional-storage-key` | 10 |
+| `ipte-range` | 13 |
 | `extended-translation-2` (also in ESA/390) | 16 |
 | `extended-immediate` | 21 |
 | `extended-translation-3` | 22 |
@@ -86,11 +90,13 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
 | `compression-enhancement` | 47 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
+| `local-purging` | 51 |
 | `load-store-on-condition-2` | 53 |
+| `access-indication` | 75 |
 
-Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2` and `compression-enhancement`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
+Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `compression` and `perform-locked-operation` features have no facility bit.
+The `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -121,7 +127,9 @@ Handlers for other groups of instructions are in `features/handlers`:
 | `conditional.rs` | Instructions that compare and then branch or trap, and loads and stores on a condition. |
 | `double.rs` | Multiplication and division with a pair of registers. |
 | `long.rs` | Moves and comparisons of long operands with condition code 3. |
+| `real_address.rs` | Instructions that load a real address, or that change a table entry and then purge. |
 | `reversed.rs` | Loads and stores with the low byte first. |
+| `storage_key.rs` | Changes to the storage keys of one or more blocks. |
 | `translation.rs` | Instructions that change or find characters with a table, and the Unicode conversions. |
 
 Obey these rules:
@@ -129,6 +137,38 @@ Obey these rules:
 - Examine all exceptions before you change registers or storage. The exceptions that complete an instruction, such as fixed-point overflow, are different.
 - Do not change the PSW address, except to branch.
 - Do not store data in a closure. The table contains only functions, and the compiler rejects a handler that contains data.
+
+## Address translation
+
+An operand is a `Location`: an address, and the `Space` that contains it. The `Space` tells how the instruction selects the address space:
+
+| `Space` | Use |
+| --- | --- |
+| `Space::from(register)` | Usual operands. In the access-register mode, the access register with the same number selects the address space. |
+| `Space::INSTRUCTION` | Instructions, and operands with a relative address. |
+| `Space::REAL` | Real addresses. The CPU does not translate them. |
+| `Space::PRIMARY`, `SECONDARY`, `HOME` | Instructions that use one address space in all modes. |
+
+Use `Cpu::operand` or `Cpu::register_operand` to get a `Location`, and `Cpu::after` to get a location after it. Then give it to `fetch`, `store` or `span`. Thus a handler does not contain code for address translation.
+
+The module `translation` contains the translation:
+
+| File | Contents |
+| --- | --- |
+| `mod.rs` | `Cpu::map`, which finds the address space, translates an address and saves the result. |
+| `s370.rs`, `esa390.rs`, `z.rs` | The translation tables of each architecture. |
+| `lookaside.rs` | The translation-lookaside buffer. It contains 1024 blocks for each CPU. |
+| `access_list.rs` | Access-register translation. |
+
+Obey these rules:
+
+- To find if two operands overlap, use `Overlap::new` with their spans. It compares absolute addresses. Two different virtual addresses can be the same byte.
+- To find if two operands are in the same address space, use `Cpu::is_same_space`.
+- An instruction that changes translation tables, and that must have an effect on all CPUs, calls `Cpu::purge_all_cpus` after the change.
+
+### Purges in all CPUs
+
+`CpuGroup` in `hh-storage` sends purge requests. The CPU that sends a request waits until each CPU that executes instructions completes its instruction and deletes its saved results. It does not wait for a CPU that is stopped. The run loop examines one number between two instructions to find a request.
 
 ## Long operands
 
@@ -188,10 +228,8 @@ When the CPU is in a wait state that an interruption can end, `Processor::run` r
 
 ## Current limits
 
-- The CPU does not contain dynamic address translation. If a program turns it on, the CPU stops with the result `Exit::Unsupported`.
 - The clock comparator, the CPU timer and the interval timer cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
-- `SSKE` ignores its mask, because the facilities that use it are not installed.
-- The CPU does not use access registers to select an address space, because it does not translate addresses.
+- The CPU does not contain the cross-memory instructions, such as `PC` and `MVCP`, or the linkage stack.
 - The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed
@@ -201,3 +239,5 @@ Use this command to measure the interpreter with small loops. Each loop exercise
 ```sh
 cargo run --release -p hh-cpu --example speed
 ```
+
+The first time of each loop is with address translation off. The second time is with address translation on.

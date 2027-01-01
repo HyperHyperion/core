@@ -20,6 +20,7 @@ use crate::format::S;
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::program::Trap;
+use crate::space::Location;
 
 /// The low bits of the clock comparator that the CPU ignores.
 const IGNORED_BITS: u64 = 0xFF;
@@ -73,23 +74,23 @@ impl Feature<ZArch> for StoreClockFast {
     fn install(&self, set: &mut Installer<ZArch>) {
         set.add(Two(0xB27C), "STCKF", |cpu: &mut Cpu<ZArch>, op: S| {
             // Two values can be equal. Thus the CPUs do not exchange data.
-            cpu.store(cpu.address(op.a2), cpu.clock().now())?;
+            cpu.store(cpu.operand(op.a2), cpu.clock().now())?;
             cpu.psw.condition = 0;
             Ok(())
         });
     }
 }
 
-/// Returns the operand address of a privileged clock instruction. The address must
+/// Returns the operand of a privileged clock instruction. Its address must
 /// be a multiple of eight.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
-fn privileged_address<A: Arch>(cpu: &Cpu<A>, op: S) -> Result<u64, Trap> {
+fn privileged_operand<A: Arch>(cpu: &Cpu<A>, op: S) -> Result<Location, Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.address(op.a2);
-    cpu.require_alignment(address, 8)?;
-    Ok(address)
+    let at = cpu.operand(op.a2);
+    cpu.require_alignment(at.address, 8)?;
+    Ok(at)
 }
 
 /// `SCK`: changes the time-of-day clock.
@@ -97,7 +98,7 @@ fn privileged_address<A: Arch>(cpu: &Cpu<A>, op: S) -> Result<u64, Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn set_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    let value = cpu.fetch(privileged_address(cpu, op)?)?;
+    let value = cpu.fetch(privileged_operand(cpu, op)?)?;
     cpu.clock().set(value);
     cpu.examine_timers();
     cpu.psw.condition = 0;
@@ -109,7 +110,7 @@ fn set_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn store_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    cpu.store(cpu.address(op.a2), cpu.clock().unique())?;
+    cpu.store(cpu.operand(op.a2), cpu.clock().unique())?;
     cpu.psw.condition = 0;
     Ok(())
 }
@@ -123,7 +124,7 @@ fn store_clock_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     // Keep the exact value of `unique`, because its low bits make it different
     // from all other values.
     let clock = u128::from(cpu.clock().unique()) << 56;
-    cpu.store_bytes(cpu.address(op.a2), &clock.to_be_bytes())?;
+    cpu.store_bytes(cpu.operand(op.a2), &clock.to_be_bytes())?;
     cpu.psw.condition = 0;
     Ok(())
 }
@@ -133,7 +134,7 @@ fn store_clock_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn set_clock_comparator<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    let value: u64 = cpu.fetch(privileged_address(cpu, op)?)?;
+    let value: u64 = cpu.fetch(privileged_operand(cpu, op)?)?;
     cpu.set_clock_comparator(value & !IGNORED_BITS);
     Ok(())
 }
@@ -149,11 +150,11 @@ fn store_timer<A: Arch>(
     op: S,
     read: impl Fn(&Cpu<A>) -> u64,
 ) -> Result<(), Trap> {
-    let address = privileged_address(cpu, op)?;
+    let at = privileged_operand(cpu, op)?;
     if cpu.yield_to_timer() {
         return Ok(());
     }
-    cpu.store(address, read(cpu))
+    cpu.store(at, read(cpu))
 }
 
 /// `STCKC`: stores the clock comparator.
@@ -169,7 +170,7 @@ fn store_clock_comparator<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> 
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn set_cpu_timer<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    let value = cpu.fetch(privileged_address(cpu, op)?)?;
+    let value = cpu.fetch(privileged_operand(cpu, op)?)?;
     cpu.set_cpu_timer(value);
     Ok(())
 }

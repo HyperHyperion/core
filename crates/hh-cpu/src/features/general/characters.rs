@@ -12,7 +12,7 @@
 
 //! Instructions for character operands of 256 bytes or less.
 
-use crate::access::Access;
+use crate::access::{Access, Overlap};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::features::handlers::translate_and_test;
@@ -42,31 +42,26 @@ pub(super) fn install<A: Arch>(set: &mut Installer<A>) {
 /// The maximum number of bytes in an operand of this module.
 const MAXIMUM: usize = 256;
 
-/// Returns the distance from the start of the source to the start of the target, if
-/// the target starts in the source. A store then changes source bytes that the
-/// instruction did not read, because it operates on one byte at a time.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands.
-#[inline(always)]
-fn destructive_distance<A: Arch>(cpu: &Cpu<A>, op: Ss) -> Option<u64> {
-    let distance = cpu.wrap(cpu.address(op.a1).wrapping_sub(cpu.address(op.a2)));
-    (1..op.length).contains(&distance).then_some(distance)
-}
-
 /// `MVC`: copies bytes, one at a time from left to right. Thus an operand that
 /// overlaps can copy its first byte to all others.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn move_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
-    let from = cpu.span(cpu.address(op.a2), op.length, Access::Fetch)?;
-    let to = cpu.span(cpu.address(op.a1), op.length, Access::Store)?;
+    let from = cpu.span(cpu.operand(op.a2), op.length, Access::Fetch)?;
+    let to = cpu.span(cpu.operand(op.a1), op.length, Access::Store)?;
     let mut buffer = [0; MAXIMUM];
     let bytes = &mut buffer[..op.length as usize];
-    match destructive_distance(cpu, op) {
-        None => cpu.read_span(from, bytes)?,
-        Some(distance) => {
+    match Overlap::new(&to, &from, op.length) {
+        Overlap::None => cpu.read_span(from, bytes)?,
+        Overlap::Irregular => {
+            let storage = cpu.storage();
+            for offset in 0..op.length {
+                storage.store::<u8>(to.at(offset), storage.load(from.at(offset))?)?;
+            }
+            return Ok(());
+        }
+        Overlap::Distance(distance) => {
             // The result contains the bytes before the target again and again.
             let mut filled = distance as usize;
             cpu.read_span(from, &mut bytes[..filled])?;
@@ -88,10 +83,10 @@ fn move_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
 /// - `change`: calculates a byte of the first operand from the two bytes.
 #[inline(always)]
 fn combine<A: Arch>(cpu: &mut Cpu<A>, op: Ss, change: impl Fn(u8, u8) -> u8) -> Result<u8, Trap> {
-    let second = cpu.span(cpu.address(op.a2), op.length, Access::Fetch)?;
-    let first = cpu.span(cpu.address(op.a1), op.length, Access::Store)?;
+    let second = cpu.span(cpu.operand(op.a2), op.length, Access::Fetch)?;
+    let first = cpu.span(cpu.operand(op.a1), op.length, Access::Store)?;
     let mut all = 0;
-    if destructive_distance(cpu, op).is_some() {
+    if Overlap::new(&first, &second, op.length) != Overlap::None {
         let storage = cpu.storage();
         for offset in 0..op.length {
             let byte = change(storage.load(first.at(offset))?, storage.load(second.at(offset))?);
@@ -139,12 +134,12 @@ fn move_bits<A: Arch, const MASK: u8>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Tr
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands. `a2` is the address of the last byte of the source.
 fn move_inverse<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
-    let start = cpu.wrap(cpu.address(op.a2).wrapping_sub(op.length - 1));
+    let start = cpu.after(cpu.operand(op.a2), (op.length - 1).wrapping_neg());
     let mut buffer = [0; MAXIMUM];
     let bytes = &mut buffer[..op.length as usize];
     cpu.fetch_bytes(start, bytes)?;
     bytes.reverse();
-    cpu.store_bytes(cpu.address(op.a1), bytes)
+    cpu.store_bytes(cpu.operand(op.a1), bytes)
 }
 
 /// `TR`: replaces each byte by the table byte that it selects.
@@ -154,19 +149,17 @@ fn move_inverse<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
 fn translate<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
     let mut buffer = [0; MAXIMUM];
     let bytes = &mut buffer[..op.length as usize];
-    cpu.fetch_bytes(cpu.address(op.a1), bytes)?;
-    let target = cpu.span(cpu.address(op.a1), op.length, Access::Store)?;
+    let target = cpu.span(cpu.operand(op.a1), op.length, Access::Store)?;
+    cpu.read_span(target, bytes)?;
 
     // The program can have a table that contains only the necessary bytes. Thus
     // examine access only from the lowest to the highest of them.
     let (low, high) =
         bytes.iter().fold((u8::MAX, 0), |(low, high), &byte| (byte.min(low), byte.max(high)));
-    let start = cpu.wrap(cpu.address(op.a2).wrapping_add(low.into()));
+    let start = cpu.after(cpu.operand(op.a2), low.into());
     let table_length = u64::from(high - low) + 1;
     let table = cpu.span(start, table_length, Access::Fetch)?;
-    let distance = |from: u64, to: u64| cpu.wrap(to.wrapping_sub(from));
-    let operand = cpu.address(op.a1);
-    if distance(operand, start) < op.length || distance(start, operand) < table_length {
+    if target.intersects(op.length, &table, table_length) {
         // The operand and the table overlap. Thus load each table byte after the
         // store of the byte before.
         for (offset, &byte) in (0..).zip(&*bytes) {
@@ -188,8 +181,8 @@ fn translate<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn compare_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
-    let first = cpu.span(cpu.address(op.a1), op.length, Access::Fetch)?;
-    let second = cpu.span(cpu.address(op.a2), op.length, Access::Fetch)?;
+    let first = cpu.span(cpu.operand(op.a1), op.length, Access::Fetch)?;
+    let second = cpu.span(cpu.operand(op.a2), op.length, Access::Fetch)?;
     let mut buffers = [[0; MAXIMUM]; 2];
     let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..op.length as usize]);
     cpu.read_span(first, a)?;

@@ -62,7 +62,7 @@ pub fn load_and_trap<A: Arch, W: Word, M: Extend<W>>(
     convert: impl Fn(W) -> W + Copy + 'static,
 ) -> impl Handler<A, Rxy> {
     move |cpu: &mut Cpu<A>, op: Rxy| {
-        let value = convert(cpu.fetch::<M>(cpu.address(op.a2))?.extend());
+        let value = convert(cpu.fetch::<M>(cpu.operand(op.a2))?.extend());
         cpu.set_register(op.r1, value);
         if value == W::default() { Err(Trap::COMPARE_AND_TRAP) } else { Ok(()) }
     }
@@ -95,7 +95,7 @@ pub fn load_on_condition<A: Arch, F: Masked, W: Word, M: Extend<W>>(
 /// - `op`: the operands. `r3` is the mask.
 pub fn store_on_condition<A: Arch, W: Word>(cpu: &mut Cpu<A>, op: Rsy) -> Result<(), Trap> {
     if is_selected(cpu, op.r3) {
-        cpu.store(cpu.address(op.a2), cpu.register::<W>(op.r1))?;
+        cpu.store(cpu.operand(op.a2), cpu.register::<W>(op.r1))?;
     }
     Ok(())
 }

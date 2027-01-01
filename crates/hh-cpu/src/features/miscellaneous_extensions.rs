@@ -14,7 +14,7 @@ use super::handlers::{
     compare_and_trap, is_selected, load_and_trap, multiply_long, multiply_registers,
     multiply_single, no_operation, rotate_then_insert, select,
 };
-use crate::access::Access;
+use crate::access::{Access, Overlap};
 use crate::arch::ZArch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
@@ -108,7 +108,7 @@ impl Feature<ZArch> for MiscellaneousExtensions2 {
 /// - `op`: the operands. `r1` is the mask.
 fn branch_indirect_on_condition(cpu: &mut Cpu<A>, op: Rxy) -> Result<(), Trap> {
     if is_selected(cpu, op.r1) {
-        let target = cpu.fetch(cpu.address(op.a2))?;
+        let target = cpu.fetch(cpu.operand(op.a2))?;
         cpu.branch(target);
     }
     Ok(())
@@ -169,11 +169,10 @@ impl Feature<ZArch> for MiscellaneousExtensions3 {
 /// - `op`: the operands.
 fn move_right_to_left(cpu: &mut Cpu<A>, op: Sse) -> Result<(), Trap> {
     let length = u64::from(cpu.register::<u8>(Register::new(0))) + 1;
-    let (target, source) = (cpu.address(op.a1), cpu.address(op.a2));
-    let from = cpu.span(source, length, Access::Fetch)?;
-    let to = cpu.span(target, length, Access::Store)?;
-    let distance = cpu.wrap(source.wrapping_sub(target));
-    if (1..length).contains(&distance) {
+    let from = cpu.span(cpu.operand(op.a2), length, Access::Fetch)?;
+    let to = cpu.span(cpu.operand(op.a1), length, Access::Store)?;
+    // The sequence is from right to left. Thus exchange the operands.
+    if Overlap::new(&from, &to, length) != Overlap::None {
         // A store changes source bytes that the instruction did not read.
         let storage = cpu.storage();
         for offset in (0..length).rev() {

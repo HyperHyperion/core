@@ -62,7 +62,7 @@ impl Call {
                 // The bits before the first symbol do not change.
                 let first: u8 = match self.position.bit {
                     0 => 0,
-                    bit => cpu.fetch::<u8>(self.position.target.address)? & !(0xFF >> bit),
+                    bit => cpu.fetch::<u8>(self.position.target.location())? & !(0xFF >> bit),
                 };
                 output[0] = first;
             }
@@ -85,7 +85,7 @@ impl Call {
     /// - `symbol`: the symbol.
     fn translate<A: Arch>(&self, cpu: &mut Cpu<A>, symbol: usize) -> Result<u32, Trap> {
         let Some(table) = self.translation else { return Ok(symbol as u32) };
-        let translated: u16 = cpu.fetch(cpu.wrap(table + 2 * symbol as u64))?;
+        let translated: u16 = cpu.fetch(cpu.after(table, 2 * symbol as u64))?;
         Ok(translated.into())
     }
 }
