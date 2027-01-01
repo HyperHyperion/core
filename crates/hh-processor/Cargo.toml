@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 hh-crypto = { path = "../hh-crypto" }
+hh-storage = { path = "../hh-storage" }

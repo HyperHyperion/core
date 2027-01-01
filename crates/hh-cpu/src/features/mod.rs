@@ -25,6 +25,7 @@ pub mod decimal;
 pub mod decimal_float;
 pub mod diagnose;
 pub mod execute_extensions;
+pub mod expanded_storage;
 pub mod extended_immediate;
 pub mod extended_translation;
 pub mod extended_translation_2;
@@ -63,6 +64,7 @@ pub mod z_architecture;
 
 use crate::arch::{DefaultFeature, Esa390, S370, ZArch};
 use crate::linkage_stack::StackFormat;
+use crate::translation::PageEntry;
 
 pub use access_registers::AccessRegisters;
 pub use address_space_control::{AddressSpaceControl, AddressSpaceControlFast};
@@ -91,6 +93,7 @@ pub use decimal_float::{
 };
 pub use diagnose::Diagnose;
 pub use execute_extensions::ExecuteExtensions;
+pub use expanded_storage::Expanded;
 pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
 pub use extended_translation_2::{ExtendedTranslation2, ExtendedTranslation2Enhancement};
@@ -118,7 +121,7 @@ pub use miscellaneous_extensions::{
 };
 pub use mvs_assist::{AssistState, MvsAssist, MvsAssist370};
 pub use n3_instructions::N3Instructions;
-pub use page_lock::{PageEntry, PageLock};
+pub use page_lock::PageLock;
 pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
 pub use program_status::{BreakingEventAddress, ProgramParameter};
@@ -221,6 +224,7 @@ fn modern<A: StackFormat + PageEntry + AssistState>(wide: bool) -> Vec<DefaultFe
         (&Tracing, true),
         (&MoveWithKey, true),
         (&MovePage, true),
+        (&Expanded, true),
         (&StringInstruction, true),
         (&CompareUntilSubstringEqual, true),
         (&CompareMoveExtended, true),

@@ -9,14 +9,13 @@
 
 //! The `LKPG` instruction. A control program uses it to keep a page in main storage.
 
-use crate::arch::{Arch, Esa390, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
 use crate::format::{Register, Rre};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::program::{ProgramCode, Trap};
-use crate::translation::{self, Fault, Place, Segment};
+use crate::translation::{Fault, PageEntry, Place};
 
 /// The lock of a page. All CPUs use the same bit in the page-table entry.
 #[derive(Clone, Copy, Debug)]
@@ -33,38 +32,6 @@ impl<A: PageEntry> Feature<A> for PageLock {
 
     fn install(&self, set: &mut Installer<A>) {
         set.add(Two(0xB262), "LKPG", lock_page);
-    }
-}
-
-/// An architecture in which a page-table entry contains a lock bit.
-pub trait PageEntry: Arch {
-    /// Returns the absolute address of the last byte of the page-table entry. This byte
-    /// contains the lock bit. The entry itself can be invalid.
-    ///
-    /// - `cpu`: the CPU.
-    /// - `designation`: the designation of the address space.
-    /// - `address`: a virtual address in the page.
-    fn lock_byte(cpu: &Cpu<Self>, designation: u64, address: u64) -> Result<u64, Fault>;
-}
-
-impl PageEntry for Esa390 {
-    fn lock_byte(cpu: &Cpu<Self>, designation: u64, address: u64) -> Result<u64, Fault> {
-        let (entry, _) = translation::page_entry_esa390(cpu, designation, address)?;
-        Ok(cpu.absolute(entry) + 3)
-    }
-}
-
-impl PageEntry for ZArch {
-    fn lock_byte(cpu: &Cpu<Self>, designation: u64, address: u64) -> Result<u64, Fault> {
-        // A real space and a large segment have no page table.
-        let no_entry = |place| Fault { code: ProgramCode::PAGE_TRANSLATION, place };
-        if translation::is_real_space(designation) {
-            return Err(no_entry(Place::Space));
-        }
-        match translation::segment(cpu, designation, address)? {
-            Segment::Table { entry, .. } => Ok(entry + 7),
-            Segment::Large { entry, .. } => Err(no_entry(Place::Segment(entry))),
-        }
     }
 }
 
@@ -110,7 +77,9 @@ fn lock_page<A: PageEntry>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
 fn change_lock<A: PageEntry>(cpu: &mut Cpu<A>, op: Rre, is_lock: bool) -> Result<bool, Fault> {
     let at = cpu.register_operand(op.r2);
     let designation = cpu.designation(at.space)?;
-    let byte = A::lock_byte(cpu, designation.bits, at.address)?;
+    // The last byte of the entry contains the lock bit.
+    let entry = A::page_entry(cpu, designation.bits, at.address)?.address;
+    let byte = entry + A::ENTRY_SIZE - 1;
     // The address is from a translation table, thus it can be larger than main storage.
     if byte >= cpu.storage().size() {
         return Err(ProgramCode::ADDRESSING.into());

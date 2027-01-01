@@ -16,7 +16,7 @@
 
 use std::ops::Range;
 
-use hh_storage::{Addressing, KeyBlock};
+use hh_storage::{Addressing, KeyBlock, StorageKey};
 
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
@@ -277,17 +277,24 @@ impl<A: Arch> Cpu<A> {
         if psw_key == 0 {
             return true;
         }
-        let key = self.storage.keys().get(absolute, A::KEY_BLOCK);
-        if key.access_control() == psw_key
+        self.is_key_permitted(self.storage.keys().get(absolute, A::KEY_BLOCK), psw_key, access)
+            || access == Access::Fetch
+                && address < 0x800
+                && self.protection_control(Cr0::FETCH_OVERRIDE)
+                && !mapping.is_private
+    }
+
+    /// Compares an access key with a storage key. It returns true if the access is permitted.
+    ///
+    /// - `key`: the storage key.
+    /// - `psw_key`: the access key, in the high four bits.
+    /// - `access`: the type of access.
+    #[inline(always)]
+    pub(crate) fn is_key_permitted(&self, key: StorageKey, psw_key: u8, access: Access) -> bool {
+        psw_key == 0
+            || key.access_control() == psw_key
             || key.access_control() == 0x90 && self.protection_control(Cr0::STORAGE_OVERRIDE)
-        {
-            return true;
-        }
-        access == Access::Fetch
-            && (!key.is_fetch_protected()
-                || address < 0x800
-                    && self.protection_control(Cr0::FETCH_OVERRIDE)
-                    && !mapping.is_private)
+            || access == Access::Fetch && !key.is_fetch_protected()
     }
 
     /// Changes a logical address into an absolute address. It examines
