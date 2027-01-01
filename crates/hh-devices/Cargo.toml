@@ -1,0 +1,15 @@
+[package]
+name = "hh-devices"
+description = "The devices, such as card readers and printers, without their control units"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-host = { path = "../hh-host" }
+hh-text = { path = "../hh-text" }

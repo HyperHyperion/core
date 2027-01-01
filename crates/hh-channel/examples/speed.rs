@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use hh_channel::{
-    ChannelMode, ChannelSubsystem, Command, ControlUnit, PathFlags, Request, RequestFlags, Sense,
-    Subchannel, Transfer, UnitStatus,
+    ChannelMode, ChannelSubsystem, Command, ControlUnit, DeviceLine, PathFlags, Request,
+    RequestFlags, Sense, Subchannel, Transfer, UnitStatus,
 };
 use hh_storage::{MainStorage, PAGE_SIZE};
 
@@ -75,7 +75,7 @@ fn main() {
     let channels = ChannelSubsystem::new(Arc::clone(&storage), ChannelMode::ZArchitecture);
     let record = vec![5; LENGTH as usize];
     let subchannel = channels
-        .attach(0, 0x190, |_| Box::new(Unit { sense: Sense::new(1), record }))
+        .attach(0, 0x190, &DeviceLine::default(), Box::new(Unit { sense: Sense::new(1), record }))
         .expect("the subchannel set has space");
     let (mut path, _) = subchannel.store();
     path.flags |= PathFlags::ENABLED;

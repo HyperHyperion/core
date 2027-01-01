@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: QPL-1.0
+
+//! Tests of the control units. Each test runs channel programs on a real channel subsystem.
+
+mod cards;
+mod paper;
+mod support;
+mod typewriter;

@@ -1,0 +1,27 @@
+[package]
+name = "hh-controllers"
+description = "The control units, which connect the devices to the channels"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["card-punch", "card-reader", "printer", "typewriter"]
+card-punch = []
+card-reader = []
+printer = []
+typewriter = []
+
+[dependencies]
+hh-channel = { path = "../hh-channel" }
+hh-devices = { path = "../hh-devices" }
+hh-host = { path = "../hh-host" }
+hh-text = { path = "../hh-text" }
+
+[dev-dependencies]
+hh-storage = { path = "../hh-storage" }

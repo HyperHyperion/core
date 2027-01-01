@@ -250,6 +250,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "hh-controllers"
+version = "0.1.0"
+dependencies = [
+ "hh-channel",
+ "hh-devices",
+ "hh-host",
+ "hh-storage",
+ "hh-text",
+]
+
+[[package]]
 name = "hh-cpu"
 version = "0.1.0"
 dependencies = [
@@ -269,6 +280,14 @@ dependencies = [
  "ghash",
  "sha1",
  "sha2",
+]
+
+[[package]]
+name = "hh-devices"
+version = "0.1.0"
+dependencies = [
+ "hh-host",
+ "hh-text",
 ]
 
 [[package]]
@@ -313,6 +332,10 @@ version = "0.1.0"
 dependencies = [
  "portable-atomic",
 ]
+
+[[package]]
+name = "hh-text"
+version = "0.1.0"
 
 [[package]]
 name = "hybrid-array"

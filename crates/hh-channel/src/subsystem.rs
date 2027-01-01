@@ -251,15 +251,19 @@ impl ChannelSubsystem {
     ///
     /// - `set`: the subchannel set, 0 to 3.
     /// - `device`: the device number.
-    /// - `make`: makes the control unit. The device can use the line to ask for attention.
+    /// - `line`: the line that the device uses to ask for attention. A new device must have a
+    ///   new line.
+    /// - `unit`: the control unit with the device.
     pub fn attach(
         &self,
         set: u8,
         device: u16,
-        make: impl FnOnce(DeviceLine) -> Box<dyn ControlUnit>,
+        line: &DeviceLine,
+        unit: Box<dyn ControlUnit>,
     ) -> Option<Arc<Subchannel>> {
         let subchannel = self.subchannel_for(set, device)?;
-        let unit = make(DeviceLine::new(&subchannel));
+        let is_new = line.connect(&subchannel);
+        debug_assert!(is_new, "the line belongs to a different subchannel");
         subchannel.set_unit(Some((device, unit)));
         Some(subchannel)
     }

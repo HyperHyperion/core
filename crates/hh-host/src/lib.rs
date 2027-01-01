@@ -6,3 +6,5 @@
 //! hosts.
 
 pub mod network;
+pub mod program;
+pub mod socket;

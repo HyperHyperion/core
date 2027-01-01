@@ -63,14 +63,10 @@ impl<A: Arch> Machine<A> {
     /// - `set`: the subchannel set.
     /// - `number`: the device number.
     pub fn attach(&self, set: u8, number: u16) -> Device {
-        let written = Arc::default();
-        let mut device = None;
-        let make = |line| {
-            device = Some(Device { line, written: Arc::clone(&written) });
-            Box::new(Unit { sense: Sense::new(1), written }) as Box<dyn ControlUnit>
-        };
-        self.cpu.system().channels.attach(set, number, make).unwrap();
-        device.unwrap()
+        let device = Device { line: DeviceLine::default(), written: Arc::default() };
+        let unit = Unit { sense: Sense::new(1), written: Arc::clone(&device.written) };
+        self.cpu.system().channels.attach(set, number, &device.line, Box::new(unit)).unwrap();
+        device
     }
 
     /// Runs a program as [`Machine::run_with`] does, but continues after a wait state in which
