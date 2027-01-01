@@ -27,10 +27,10 @@ use hh_machine::{Architecture, Machine};
 use hh_processor::system::{Identity, Partition};
 use hh_processor::{Event, Exit, Observer};
 use hh_storage::MainStorage;
+use hh_text::operand::{StorageOperand, address, without_comment};
 
 use crate::judge::{Judge, Verdict};
-use crate::operand::{StorageOperand, address, storage_size};
-use crate::{Unsupported, without_comment};
+use crate::{Unsupported, storage_size};
 
 /// The time limit if `runtest` does not give one, in seconds.
 const DEFAULT_SECONDS: f64 = 30.0;

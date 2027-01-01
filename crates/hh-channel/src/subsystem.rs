@@ -422,8 +422,12 @@ impl ChannelSubsystem {
 }
 
 impl Drop for ChannelSubsystem {
-    /// Ends all channel programs, so that no host thread waits for a device.
+    /// Ends all channel programs and removes the control units. Thus no host thread waits for a
+    /// device, and all files of the devices are closed when this function returns.
     fn drop(&mut self) {
         self.reset();
+        for subchannel in self.subchannels() {
+            subchannel.set_unit(None);
+        }
     }
 }

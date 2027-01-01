@@ -12,8 +12,6 @@
 
 //! The operands of operator commands.
 
-use crate::{hex_bytes, without_comment};
-
 /// The number of bytes that a display shows if the operand has no length.
 const DEFAULT_LENGTH: u64 = 0x40;
 /// The largest number of bytes that one command can change.
@@ -71,26 +69,22 @@ pub fn address(text: &str) -> Option<u64> {
     u64::from_str_radix(digits, 16).ok()
 }
 
-/// Reads a storage size, such as `2`, `64k` or `3G`. Without a letter, the unit
-/// is one megabyte. The result is a multiple of 4096 bytes.
+/// Returns the part of a line before the comment character.
 ///
-/// - `text`: the size.
-pub fn storage_size(text: &str) -> Option<u64> {
-    let (number, unit) = match text.char_indices().last()? {
-        (_, '0'..='9') => (text, 'M'),
-        (position, letter) => (&text[..position], letter.to_ascii_uppercase()),
-    };
-    let shift = match unit {
-        'B' => 0,
-        'K' => 10,
-        'M' => 20,
-        'G' => 30,
-        'T' => 40,
-        'P' => 50,
-        'E' => 60,
-        _ => return None,
-    };
-    number.parse::<u64>().ok()?.checked_mul(1 << shift)?.checked_next_multiple_of(4096)
+/// - `text`: the line.
+pub fn without_comment(text: &str) -> &str {
+    text.split('#').next().unwrap_or_default().trim()
+}
+
+/// Changes hexadecimal digits into bytes. Returns `None` if the text contains
+/// other characters, or an odd number of digits. It ignores spaces.
+///
+/// - `text`: the digits.
+pub fn hex_bytes(text: &str) -> Option<Vec<u8>> {
+    let digits: Option<Vec<u32>> =
+        text.chars().filter(|c| !c.is_whitespace()).map(|c| c.to_digit(16)).collect();
+    let (pairs, rest) = digits.as_ref()?.as_chunks::<2>();
+    rest.is_empty().then(|| pairs.iter().map(|[high, low]| (high << 4 | low) as u8).collect())
 }
 
 #[cfg(test)]
@@ -107,21 +101,6 @@ mod tests {
         assert_eq!(StorageOperand::parse("1a0=0A bc"), Some(change));
         for wrong in ["", "x", "10=1", "10=", "10.0", "20-10", "10=xy"] {
             assert_eq!(StorageOperand::parse(wrong), None, "{wrong}");
-        }
-    }
-
-    #[test]
-    fn reads_storage_sizes() {
-        for (text, expected) in [
-            ("2", Some(2 << 20)),
-            ("64k", Some(64 << 10)),
-            ("3g", Some(3 << 30)),
-            ("1B", Some(4096)),
-            ("16E", None),
-            ("-1", None),
-            ("k", None),
-        ] {
-            assert_eq!(storage_size(text), expected, "{text}");
         }
     }
 }
