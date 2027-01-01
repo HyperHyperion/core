@@ -20,8 +20,8 @@ use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::program::Trap;
 
-/// The number of bits in the fraction of a long hexadecimal number.
-const FRACTION_BITS: u32 = 56;
+/// A long hexadecimal number.
+type Hexadecimal = hexadecimal::Number<u64>;
 
 /// The instructions that change the format of a number.
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +44,13 @@ impl<A: Arch> Feature<A> for FloatFormatConversion {
     }
 }
 
+/// Returns a zero with a sign.
+///
+/// - `negative`: true if the sign is minus.
+fn signed_zero(negative: bool) -> Hexadecimal {
+    Hexadecimal { negative, ..Hexadecimal::default() }
+}
+
 /// `THDER`, `THDR`: converts a binary number to a long hexadecimal number.
 ///
 /// The condition code is 3 if the number is too large, or if it is not a number. Then the
@@ -56,26 +63,16 @@ impl<A: Arch> Feature<A> for FloatFormatConversion {
 fn into_hexadecimal<A: Arch, S: BinaryFloat>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     u64::require(cpu, op.r1)?;
     let number = read_checked::<A, S>(cpu, op.r2)?.unpack();
-    // A hexadecimal fraction is less than one, and its exponent is a multiple of four. Thus
-    // the exponent increases by one to four, and the fraction moves to the right.
-    let exponent = (number.exponent >> 2) + 1;
-    let zeros = (4 * exponent - 1 - number.exponent) as u32;
-    let largest = (1 << FRACTION_BITS) - 1;
-    let (exponent, fraction, condition) = match number.kind {
-        Kind::Zero => (-hexadecimal::EXCESS, 0, 0),
-        Kind::Finite if exponent < -hexadecimal::EXCESS => {
-            (-hexadecimal::EXCESS, 0, number.condition())
-        }
-        Kind::Finite if exponent < hexadecimal::EXCESS => {
-            let fraction = (number.significand >> (128 - FRACTION_BITS + zeros)) as u64;
-            (exponent, fraction, number.condition())
-        }
-        _ => (hexadecimal::EXCESS - 1, largest, 3),
-    };
-    let result = hexadecimal::Number {
-        negative: number.negative && !number.is_nan(),
-        characteristic: exponent + hexadecimal::EXCESS,
-        fraction,
+    let (result, condition) = match number.kind {
+        Kind::Zero => (signed_zero(number.negative), 0),
+        Kind::Finite => match hexadecimal::Number::from_binary(number, Rounding::TowardZero).0 {
+            result if result.characteristic < 0 => {
+                (signed_zero(number.negative), number.condition())
+            }
+            result if result.characteristic > 127 => (Hexadecimal::largest(number.negative), 3),
+            result => (result, number.condition()),
+        },
+        _ => (Hexadecimal::largest(number.negative && !number.is_nan()), 3),
     };
     <u64 as HexFloat>::pack(result).write(cpu, op.r1);
     cpu.psw.condition = condition;
@@ -92,11 +89,7 @@ fn into_binary<A: Arch, S: BinaryFloat>(cpu: &mut Cpu<A>, op: RrfC) -> Result<()
     S::require(cpu, op.r1)?;
     let source = HexFloat::unpack(read_checked::<A, u64>(cpu, op.r2)?);
     let rounding = Rounding::of_hexadecimal(op.m3.number())?;
-    let number = Number::finite(
-        source.negative,
-        4 * (source.characteristic - hexadecimal::EXCESS) - 1,
-        u128::from(source.fraction) << (128 - FRACTION_BITS),
-    );
+    let number = Number::from(source);
     let mut flags = FloatControl::default();
     let result = number.round::<S>(&mut flags, rounding.into(), 0)?;
     S::pack(result.number).write(cpu, op.r1);

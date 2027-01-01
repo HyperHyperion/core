@@ -102,6 +102,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `program-parameter` | 40 |
 | `float-support-enhancement` | 41 |
 | `decimal-float` | 42 and 43 |
+| `float-operation` | 44 |
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
 | `compression-enhancement` | 47 |
 | `decimal-float-zoned` | 48 |
@@ -228,6 +229,25 @@ The type `float::decimal::Number` contains a decimal floating-point number of an
 
 The trait `DigitFormat` has one implementation for packed digits and one for zoned digits. Thus each conversion between a number and storage has one handler.
 
+### Conversions between bases
+
+The feature `float-operation` is the `PFPO` instruction. It converts a hexadecimal, binary or decimal number to a format with a different base. The function code in register 0 selects the two formats, the rounding method and the exceptions.
+
+A hexadecimal number is always equal to a binary number. Thus the module `float::radix` contains only two conversions: from `binary::Number` to `decimal::Number`, and from `decimal::Number` to `binary::Number`. The steps are:
+
+1. Multiply by a power of five, or divide by it. Then move the bits, which is a multiplication by a power of two. The result is an integer with 2 or more digits that the largest format does not need.
+2. If the result is not exact, set the last digit to one.
+3. Use the `round` function of the result type. It rounds correctly, because it knows if there are more digits.
+
+Step 1 is always exact. If the exponent of ten is between -55 and 55, it uses integers of 256 bits. If not, it uses the type `Long`, which has a maximum of 16384 bits.
+
+| Conversion | Time |
+| --- | --- |
+| Long numbers with a small exponent | 90 to 140 ns for the full loop, with two other instructions |
+| Extended numbers with an exponent of approximately 4000 | 6 µs |
+
+The file `tests/data/float_operation.txt` contains random operands with random controls. An exact calculation with fractions, which uses no code of this project, made the results. One million of these cases gave no difference.
+
 ### Floating-point control
 
 The type `FloatControl` is the floating-point-control register. It contains the masks, the flags, the data-exception code and the rounding methods.
@@ -271,6 +291,10 @@ These instructions follow the architecture, and thus the results are different f
 | `TDCET`, `TDCDT`, `TDCXT` | Report a normal number with many digits as a number below the smallest normal number. |
 | `CPDT`, `CZDT` and others | Do not cause the decimal-overflow interruption. |
 | `CPDT`, `CZDT` and others | Do not change the sign if only the digits that are in the result are zero. Thus the script `dfp-080-to-packed` does not pass. |
+| `PFPO` | Never sets the condition code to 1, and sets it to 2 after some exceptions that are not an overflow or an underflow. |
+| `PFPO` | Loses the minus sign of most decimal results, and the sign of the second register of an extended hexadecimal result. |
+| `PFPO` | Gives incorrect results for many numbers with a very large or very small exponent, and never ends for some of them. |
+| `PFPO` | Always gives the return code zero. After an overflow or an underflow, the return code must be the exponent that the CPU removed. |
 
 ## Vector registers
 

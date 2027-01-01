@@ -32,6 +32,7 @@ pub mod extended_translation_3;
 pub mod facility_45;
 pub mod facility_list;
 pub mod float_format_conversion;
+pub mod float_operation;
 pub mod float_support;
 pub mod general;
 pub mod general_instructions_extension;
@@ -98,6 +99,7 @@ pub use facility_45::{
 };
 pub use facility_list::FacilityList;
 pub use float_format_conversion::FloatFormatConversion;
+pub use float_operation::FloatOperation;
 pub use float_support::{FloatRegisterTransfer, FloatSignHandling, FloatSupport};
 pub use general::General;
 pub use general_instructions_extension::GeneralInstructionsExtension;
@@ -273,6 +275,7 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&DecimalFloatZoned as _, true),
         (&DecimalFloatPacked as _, true),
         (&FloatSupportEnhancement as _, true),
+        (&FloatOperation as _, true),
         (&StoreClockFast as _, true),
         (&SenseRunningStatus as _, true),
         (&ConfigurationTopology as _, true),

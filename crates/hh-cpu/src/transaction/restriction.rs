@@ -48,6 +48,7 @@ impl Restriction {
         match instruction.byte(0) {
             0x01 => match instruction.byte(1) {
                 0x02 | 0x0B => Self::NotConstrained,
+                0x0A => Self::Float,
                 // SAM24, SAM31 and SAM64
                 0x0C..=0x0E => Self::Traced(MODE_TRACE),
                 _ => Self::Never,
@@ -271,12 +272,13 @@ mod tests {
             0xB2FC_0000_0000,
         ];
         all_have(Restriction::NotConstrained, &not_constrained);
-        // LD; ADBR; AD; VL; CDFTR; LFPC
+        // LD; ADBR; AD; VL; PFPO; CDFTR; LFPC
         let float = [
             0x6800_0000_0000,
             0xB31A_0002_0000,
             0x6A00_0000_0000,
             0xE700_0000_0006,
+            0x010A_0000_0000,
             0xB951_0000_0000,
             0xB29D_0000_0000,
         ];

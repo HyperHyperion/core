@@ -17,7 +17,7 @@
 use std::ops::{Add, AddAssign, Neg, Shl, Shr, Sub};
 
 use super::wide::{self, Wide};
-use super::{FloatSize, Rounding};
+use super::{FloatSize, Loss, Rounding, binary};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Register;
@@ -34,6 +34,7 @@ pub trait HexFloat:
     + Ord
     + Default
     + From<u8>
+    + Into<u128>
     + Add<Output = Self>
     + AddAssign
     + Sub<Output = Self>
@@ -481,6 +482,52 @@ impl Number<u128> {
 
     /// The number of digits, as a signed integer.
     const DIGITS: i32 = <u128 as HexFloat>::DIGITS as i32;
+}
+
+/// A binary number can contain each hexadecimal number.
+impl<F: HexFloat> From<Number<F>> for binary::Number {
+    /// Converts a hexadecimal number.
+    ///
+    /// - `source`: the number. It can have zeros at the left.
+    fn from(source: Number<F>) -> Self {
+        Self::finite(
+            source.negative,
+            4 * (source.characteristic - EXCESS) - 1,
+            source.fraction.into() << (128 - 4 * F::DIGITS),
+        )
+    }
+}
+
+impl<F: HexFloat> Number<F>
+where
+    u128: Shorten<F>,
+{
+    /// Returns the largest number.
+    ///
+    /// - `negative`: true if the number has a minus sign.
+    pub fn largest(negative: bool) -> Self {
+        Self { negative, characteristic: 127, fraction: (u128::MAX >> (128 - 4 * F::DIGITS)).low() }
+    }
+
+    /// Converts a binary number, and rounds it. The characteristic of the result can be too
+    /// small or too large for the format.
+    ///
+    /// - `source`: the number. It must be finite and not zero.
+    /// - `rounding`: the rounding method.
+    pub fn from_binary(source: binary::Number, rounding: Rounding) -> (Self, Loss) {
+        /// Returns the exponent of sixteen, and the number of zeros at the left of the first
+        /// digit. A hexadecimal fraction is less than one.
+        fn first_digit(number: binary::Number) -> (i32, u32) {
+            let exponent = (number.exponent >> 2) + 1;
+            (exponent, (4 * exponent - 1 - number.exponent) as u32)
+        }
+        let bits = 4 * F::DIGITS;
+        let (rounded, loss) = source.keep((bits - first_digit(source).1) as i32, rounding);
+        // A carry can add one digit.
+        let (exponent, zeros) = first_digit(rounded);
+        let fraction = (rounded.significand >> (128 - bits + zeros)).low();
+        (Self { negative: source.negative, characteristic: exponent + EXCESS, fraction }, loss)
+    }
 }
 
 impl<F: HexFloat> Number<F> {

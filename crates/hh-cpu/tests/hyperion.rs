@@ -230,6 +230,11 @@ fn decimal_float_instructions_agree_with_exact_calculations() {
 }
 
 #[test]
+fn conversions_between_bases_agree_with_exact_calculations() {
+    check(include_str!("data/float_operation.txt"), Cr0::ALL_FLOAT_REGISTERS);
+}
+
+#[test]
 fn vector_instructions_agree_with_hyperion() {
     check(include_str!("data/vector.txt"), Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR);
 }
