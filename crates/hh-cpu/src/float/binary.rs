@@ -127,6 +127,23 @@ impl Number {
         }
     }
 
+    /// Returns one bit that shows the class and the sign. From left to right in a field of 12
+    /// bits, the classes are zero, normal, subnormal, infinity, quiet NaN and signaling NaN.
+    /// Each class has one bit for the plus sign, and then one bit for the minus sign.
+    ///
+    /// - `S`: the size of the number.
+    pub fn class_bit<S: BinaryFloat>(self) -> u16 {
+        let class = match self.kind {
+            Kind::Zero => 0,
+            Kind::Finite if self.exponent >= S::MIN_EXPONENT => 1,
+            Kind::Finite => 2,
+            Kind::Nan if self.is_signaling() => 5,
+            Kind::Nan => 4,
+            _ => 3,
+        };
+        0x800 >> (2 * class + u16::from(self.negative))
+    }
+
     /// Returns the NaN that is the result, if an operand is a NaN. A signaling NaN has
     /// priority, and then the operand that is first.
     ///
@@ -290,6 +307,68 @@ impl Number {
         }
     }
 
+    /// Converts the number to an integer.
+    ///
+    /// If the integer does not fit, the result is the nearest integer that fits. If this is not
+    /// a number, the result is the smallest integer. In these conditions, there is an invalid
+    /// exception, and the condition code is 3.
+    ///
+    /// - `control`: the floating-point-control register.
+    /// - `options`: the rounding method.
+    /// - `bits`: the number of bits in the integer, 1 to 64.
+    /// - `is_signed`: true if the integer has a sign.
+    pub fn to_integer(
+        self,
+        control: &mut FloatControl,
+        options: RoundingOptions,
+        bits: u32,
+        is_signed: bool,
+    ) -> Result<Converted, Trap> {
+        let (integer, mut loss) = self.integer_part(options.method);
+        let is_negative = self.negative || self.is_nan();
+        let sign = 1_u128 << (bits - 1);
+        let limit = match (is_signed, is_negative) {
+            (true, true) => sign,
+            (true, false) => sign - 1,
+            (false, true) => 0,
+            (false, false) => 2 * sign - 1,
+        };
+        let mut condition = self.condition();
+        let mut magnitude = integer.magnitude();
+        if magnitude > limit {
+            control.signal(FloatException::Invalid)?;
+            (magnitude, condition, loss) = (limit, 3, Loss::Truncated);
+        }
+        let bits = magnitude as u64;
+        Ok(Converted {
+            bits: if is_negative { bits.wrapping_neg() } else { bits },
+            condition,
+            end: options.signal_loss(control, loss),
+        })
+    }
+
+    /// Makes the bits of a number that fits without rounding. A signaling NaN causes an
+    /// exception.
+    ///
+    /// - `S`: the size of the result.
+    /// - `control`: the floating-point-control register.
+    #[inline(always)]
+    pub fn pack_exact<S: BinaryFloat>(self, control: &mut FloatControl) -> Result<S, Trap> {
+        Ok(S::pack(self.without_signal(control)?))
+    }
+
+    /// Changes a signaling NaN to a quiet NaN, and signals the exception.
+    ///
+    /// - `control`: the floating-point-control register.
+    #[inline(always)]
+    fn without_signal(mut self, control: &mut FloatControl) -> Result<Self, Trap> {
+        if self.is_signaling() {
+            control.signal(FloatException::Invalid)?;
+            self.significand |= HIGH_BIT;
+        }
+        Ok(self)
+    }
+
     /// Makes the number short, so that it fits in a register. Finds the IEEE exceptions, and
     /// sets their flags.
     ///
@@ -310,12 +389,7 @@ impl Number {
         let mut number = self;
         match self.kind {
             Kind::Finite => return Ok(number.round_finite::<S>(control, options, scale)),
-            Kind::Nan => {
-                if self.is_signaling() {
-                    control.signal(FloatException::Invalid)?;
-                }
-                number.significand |= HIGH_BIT;
-            }
+            Kind::Nan => number = self.without_signal(control)?,
             Kind::ZeroDivide => {
                 control.signal(FloatException::ZeroDivide)?;
                 number.kind = Kind::Infinity;
@@ -414,6 +488,32 @@ pub struct RoundingOptions {
     pub reports_inexact: bool,
 }
 
+impl RoundingOptions {
+    /// Signals the inexact exception, if a result lost digits.
+    ///
+    /// - `control`: the floating-point-control register.
+    /// - `loss`: the digits that the result does not contain.
+    pub fn signal_loss(self, control: &mut FloatControl, loss: Loss) -> Result<(), Trap> {
+        if loss == Loss::Nothing || !self.reports_inexact {
+            return Ok(());
+        }
+        control
+            .signal(FloatException::Inexact)
+            .map_err(|trap| Trap { data: loss.exception_code(0), ..trap })
+    }
+}
+
+/// An integer that the CPU made from a number.
+#[derive(Clone, Copy, Debug)]
+pub struct Converted {
+    /// The low bits of the integer. The instruction ignores the bits that do not fit.
+    pub bits: u64,
+    /// The condition code.
+    pub condition: u8,
+    /// The program interruption that occurs after the CPU writes the result.
+    pub end: Result<(), Trap>,
+}
+
 impl From<Rounding> for RoundingOptions {
     /// Makes the options for an instruction that reports an inexact result.
     ///
@@ -446,14 +546,25 @@ pub trait BinaryFloat: FloatSize + Into<u128> {
     /// - `bits`: the integer.
     fn truncate(bits: u128) -> Self;
 
-    /// Calculates on the host CPU. Returns `None` if the result is possibly not correct.
+    /// True if the host CPU can calculate with numbers of this size.
+    const HAS_HOST: bool;
+
+    /// Calculates on the host CPU. Returns the result, and true if it is correct.
     ///
     /// The result is correct if it is a normal number. A result with the smallest exponent
     /// is possibly the result of an underflow.
     ///
     /// - `C`: the calculation.
     /// - `operands`: the bits of the operands.
-    fn on_host<C: Calculation<N>, const N: usize>(operands: [Self; N]) -> Option<Self>;
+    fn on_host<C: Calculation<N>, const N: usize>(operands: [Self; N]) -> (Self, bool);
+
+    /// Compares with another number. Returns `None` if one of them is a NaN.
+    ///
+    /// - `other`: the bits of the other number.
+    #[inline(always)]
+    fn order(self, other: Self) -> Option<Ordering> {
+        compare(self.unpack(), other.unpack())
+    }
 
     /// Returns the largest finite number.
     ///
@@ -514,6 +625,7 @@ macro_rules! binary_float {
         impl BinaryFloat for $size {
             const BITS: u32 = <$size>::BITS;
             const PRECISION: u32 = $precision;
+            const HAS_HOST: bool = true;
 
             #[inline(always)]
             fn truncate(bits: u128) -> Self {
@@ -521,14 +633,19 @@ macro_rules! binary_float {
             }
 
             #[inline(always)]
-            fn on_host<C: Calculation<N>, const N: usize>(operands: [Self; N]) -> Option<Self> {
+            fn on_host<C: Calculation<N>, const N: usize>(operands: [Self; N]) -> (Self, bool) {
                 // The smallest number with the exponent field 2, and the infinity. The left
                 // shift removes the sign.
                 const SMALLEST: $size = 2 << $precision;
                 const INFINITY: $size = <$size>::MAX << $precision;
                 let result = C::host(operands.map(<$host>::from_bits)).to_bits();
                 let magnitude = result << 1;
-                (magnitude.wrapping_sub(SMALLEST) < INFINITY - SMALLEST).then_some(result)
+                (result, magnitude.wrapping_sub(SMALLEST) < INFINITY - SMALLEST)
+            }
+
+            #[inline(always)]
+            fn order(self, other: Self) -> Option<Ordering> {
+                <$host>::from_bits(self).partial_cmp(&<$host>::from_bits(other))
             }
         }
     )*};
@@ -542,6 +659,7 @@ binary_float! {
 impl BinaryFloat for u128 {
     const BITS: u32 = 128;
     const PRECISION: u32 = 113;
+    const HAS_HOST: bool = false;
 
     #[inline(always)]
     fn truncate(bits: u128) -> Self {
@@ -550,8 +668,8 @@ impl BinaryFloat for u128 {
 
     /// The host CPU cannot calculate with extended numbers.
     #[inline(always)]
-    fn on_host<C: Calculation<N>, const N: usize>(_operands: [Self; N]) -> Option<Self> {
-        None
+    fn on_host<C: Calculation<N>, const N: usize>(_operands: [Self; N]) -> (Self, bool) {
+        (0, false)
     }
 }
 
@@ -681,6 +799,41 @@ pub fn compare(first: Number, second: Number) -> Option<Ordering> {
     })
 }
 
+/// Compares two numbers. A signaling NaN causes an exception. Returns `None` if a number is a
+/// NaN.
+///
+/// - `S`: the size of the numbers.
+/// - `control`: the floating-point-control register.
+/// - `numbers`: the bits of the numbers.
+/// - `signals_quiet`: true if a quiet NaN also causes an exception.
+#[inline]
+pub fn compare_and_signal<S: BinaryFloat>(
+    control: &mut FloatControl,
+    numbers: [S; 2],
+    signals_quiet: bool,
+) -> Result<Option<Ordering>, Trap> {
+    let order = numbers[0].order(numbers[1]);
+    if order.is_none()
+        && (signals_quiet || numbers.iter().any(|number| number.unpack().is_signaling()))
+    {
+        control.signal(FloatException::Invalid)?;
+    }
+    Ok(order)
+}
+
+/// Returns the condition code of a comparison.
+///
+/// - `order`: the result of [`compare`].
+#[inline(always)]
+pub const fn condition_of(order: Option<Ordering>) -> u8 {
+    match order {
+        Some(Ordering::Equal) => 0,
+        Some(Ordering::Less) => 1,
+        Some(Ordering::Greater) => 2,
+        None => 3,
+    }
+}
+
 /// Calculates, and writes the result to a register. Returns the condition code, and the
 /// program interruption that occurs after the CPU wrote the result.
 ///
@@ -695,8 +848,9 @@ pub fn calculate<A: Arch, S: BinaryFloat, C: Calculation<N>, const N: usize>(
     register: Register,
     operands: [S; N],
 ) -> Result<(u8, Result<(), Trap>), Trap> {
-    if cpu.float_control.permits_host_arithmetic()
-        && let Some(result) = S::on_host::<C, N>(operands)
+    if S::HAS_HOST
+        && cpu.float_control.permits_host_arithmetic()
+        && let (result, true) = S::on_host::<C, N>(operands)
     {
         result.write(cpu, register);
         let is_negative = result.into() >> (S::BITS - 1) != 0;

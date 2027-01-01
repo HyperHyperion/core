@@ -103,15 +103,14 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `load-store-on-condition-2` | 53 |
 | `access-indication` | 75 |
 | `decimal-float-packed` | 80 |
-| `vector-enhancements-3` | 198 |
+| `vector` | 129 |
+| `vector-enhancements-1`, `-2` and `-3` | 135, 148 and 198 |
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
 The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
-
-The features `vector`, `vector-enhancements-1` and `vector-enhancements-2` do not report the facility bits 129, 135 and 148 at this time, because they do not contain the floating-point instructions. But a program can use the other instructions.
 
 The `diagnose` feature contains `DIAGNOSE`. Its only function at this time is function 8, which gives an operator command to `Observer::command`. The machine tells if the guest is permitted to use commands.
 
@@ -277,12 +276,24 @@ The line contains the operation code, the mnemonic, the types of the elements an
 | `shift.rs` | Shifts of the full vector, and bit operations. |
 | `storage.rs` | Loads and stores. |
 | `string.rs` | Searches for characters and strings. |
+| `float/arithmetic.rs` | Calculations with floating-point numbers, and changes of their signs. |
+| `float/compare.rs` | Comparisons of floating-point numbers, and tests of their classes. |
+| `float/convert.rs` | Changes of the size, and conversions between integers and floating-point numbers. |
+| `float/select.rs` | The larger and the smaller number, with the rules of each programming language. |
 
 Obey these rules:
 
 - Use `VectorInstaller::add`. It examines the bits in control register 0 that permit vector instructions.
 - Do not keep a vector in an `u128` for a calculation with elements. The compiler then does not make vector instructions. Use `Vector::bits` only for an operation on the full vector.
 - If the compiler does not find the correct instruction of the host, put a function in `vector/host.rs`. It examines the host when the program runs, and has a version for all hosts. `VGFM` uses such a function.
+
+### Floating-point numbers in vectors
+
+An element has the same result as the instruction for one number, and the code of `float::binary` calculates it. Only the exceptions are different: if an IEEE exception in one element causes a program interruption, the instruction changes no element and no flag. The vector-exception code contains the number of the element.
+
+`set_elements` in `features/vector/float/mod.rs` obeys these rules. It gives a copy of the floating-point-control register to the operation of each element, and writes the results only if all elements are correct.
+
+If the host can calculate the results, `all_on_host` in `arithmetic.rs` processes all elements together, and the compiler makes vector instructions of the host. The conditions are the same as for one number. If one result is possibly not correct, the CPU calculates all elements again with the exact method.
 
 ### Differences from Hyperion
 
@@ -297,6 +308,18 @@ These instructions follow the architecture, and thus the results are different f
 | `VPOPCT` with elements larger than a byte, `VLLEZ` with `M3` = 6 | Operate without facility 135. |
 | `VLLEZ` | Sets the register to zero before an access exception. |
 | `VLM`, `VSTM` | Can change some registers or storage before an access exception. |
+| `VFA`, `VFLR` and others | Set flags before a vector-processing exception. |
+| `VFCE`, `VFCH`, `VFCHE` | Change elements of the result before a vector-processing exception. |
+| `VFA`, `VFM`, `VFMA`, `VFLR` and others | Always give infinity after an overflow. The rounding methods toward zero must give the largest number. |
+| `VFMA` and others | Do not cause the underflow exception if the product is zero and the addend is less than the smallest normal number. |
+| `VFMS`, `VFNMA`, `VFNMS` with extended numbers | Do not change the sign of an infinity and of some finite numbers. |
+| `VCGD`, `VCLGD` | Use the mask `M3` and not `M5` as the rounding method. |
+| `VCGD` | Always gives zero for an operand that is not normalized. |
+| `VCLGD` | Gives the largest integer for a large negative number. The correct result is zero. |
+| `WFK` | Does not set the flag for an invalid operation. |
+| `VFMAX`, `VFMIN` with `M6` = 8 | Do not ignore the signs of two finite numbers. |
+| `VFMAX`, `VFMIN` with `M6` = 9 to 12 | Keep the sign of the result. The correct sign is plus. |
+| `VFMAX` with `M6` = 3 | Gives the smaller number for a negative number and minus zero. |
 
 Three Hyperion scripts contain the incorrect results, and thus do not pass: `zvector-e7-01-MinMaxAvg`, `zvector-e7-09-multiply` and `zvector-e7-10-multiplyAdd`.
 

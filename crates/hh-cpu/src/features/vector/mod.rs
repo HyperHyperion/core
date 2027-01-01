@@ -12,6 +12,7 @@
 //! The lists in this file contain the operations for one element. See
 //! [`vector`](crate::vector) for the code that applies them to all elements.
 
+mod float;
 mod integer;
 mod permute;
 mod shift;
@@ -21,7 +22,7 @@ mod string;
 use crate::arch::ZArch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{VrrA, VrrB, VrrC, VrrD, VrsA};
+use crate::format::{VrrA, VrrB, VrrC, VrrD, VrrE, VrsA};
 use crate::instruction_set::Installer;
 use crate::vector::{Element, Narrow, Vector, VectorInstaller, with_element};
 
@@ -61,6 +62,13 @@ impl Sources<2> for VrrC {
 }
 
 impl Sources<3> for VrrD {
+    #[inline(always)]
+    fn sources(&self, cpu: &C) -> [Vector; 3] {
+        [cpu.vector(self.v2), cpu.vector(self.v3), cpu.vector(self.v4)]
+    }
+}
+
+impl Sources<3> for VrrE {
     #[inline(always)]
     fn sources(&self, cpu: &C) -> [Vector; 3] {
         [cpu.vector(self.v2), cpu.vector(self.v3), cpu.vector(self.v4)]
@@ -156,6 +164,10 @@ impl Feature<ZArch> for VectorFacility {
         "vector"
     }
 
+    fn facilities(&self) -> &'static [u16] {
+        &[129]
+    }
+
     fn requires(&self) -> &'static [&'static str] {
         &["z-architecture", "binary-float"]
     }
@@ -167,6 +179,7 @@ impl Feature<ZArch> for VectorFacility {
         shift::install(set);
         integer::install(set);
         string::install(set);
+        float::install(set);
 
         // The element size 198 in these lists is the third vector-enhancements facility.
         elementwise! { set, VrrA.m3, Same:
@@ -266,6 +279,10 @@ impl Feature<ZArch> for VectorEnhancements1 {
         "vector-enhancements-1"
     }
 
+    fn facilities(&self) -> &'static [u16] {
+        &[ENHANCEMENTS_1]
+    }
+
     fn requires(&self) -> &'static [&'static str] {
         &["vector"]
     }
@@ -274,6 +291,7 @@ impl Feature<ZArch> for VectorEnhancements1 {
         let set = &mut VectorInstaller(set);
         integer::install_enhancements_1(set);
         permute::install_enhancements_1(set);
+        float::install_enhancements_1(set);
     }
 }
 
@@ -284,6 +302,10 @@ pub struct VectorEnhancements2;
 impl Feature<ZArch> for VectorEnhancements2 {
     fn name(&self) -> &'static str {
         "vector-enhancements-2"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        &[148]
     }
 
     fn requires(&self) -> &'static [&'static str] {

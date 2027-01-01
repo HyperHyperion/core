@@ -233,3 +233,8 @@ fn decimal_float_instructions_agree_with_exact_calculations() {
 fn vector_instructions_agree_with_hyperion() {
     check(include_str!("data/vector.txt"), Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR);
 }
+
+#[test]
+fn vector_float_instructions_agree_with_hyperion() {
+    check(include_str!("data/vector_float.txt"), Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR);
+}
