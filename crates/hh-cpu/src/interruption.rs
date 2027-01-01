@@ -21,6 +21,8 @@ use crate::operand::Operand;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
 
+/// The place of the CPU address for an external interruption.
+const EXTERNAL_SENDER: u64 = 0x84;
 /// The place of the external interruption code in the prefix area.
 const EXTERNAL_CODE: u64 = 0x86;
 /// The place of the data-exception code in the prefix area.
@@ -156,10 +158,15 @@ impl<A: Arch> Cpu<A> {
     /// Does an external interruption.
     ///
     /// - `code`: the external interruption code.
-    pub(crate) fn external_interruption(&mut self, code: u16) {
+    /// - `sender`: the address of the CPU, if a CPU sent the signal.
+    pub(crate) fn external_interruption(&mut self, code: u16, sender: Option<u16>) {
         self.psw.interruption_code = code;
         if A::stores_interruption_code(&self.psw) {
             self.store_in_prefix(EXTERNAL_CODE, code);
+        }
+        // In BC mode, the field changes only if there is a sender.
+        if sender.is_some() || A::stores_interruption_code(&self.psw) {
+            self.store_in_prefix(EXTERNAL_SENDER, sender.unwrap_or(0));
         }
         if let Err(trap) = self.exchange_psw(A::EXTERNAL) {
             self.program_interruption(trap);

@@ -67,6 +67,8 @@ struct Testcase {
     key: Option<u8>,
     /// The values from the last display of the general registers.
     registers: Option<[u64; 16]>,
+    /// The values from the last display of the control registers.
+    control_registers: Option<[u64; 16]>,
     /// Messages for the next failure.
     explanations: Vec<String>,
 }
@@ -116,6 +118,13 @@ impl Judge {
     /// - `values`: the 16 registers.
     pub fn registers(&mut self, values: [u64; 16]) {
         self.test.registers = Some(values);
+    }
+
+    /// Records the values of the control registers.
+    ///
+    /// - `values`: the 16 registers.
+    pub fn control_registers(&mut self, values: [u64; 16]) {
+        self.test.control_registers = Some(values);
     }
 
     /// Records a program interruption.
@@ -184,7 +193,8 @@ impl Judge {
         match name {
             "*Testcase" => self.test = Testcase { name: value.to_owned(), ..Testcase::default() },
             "*Want" => self.want_storage(rest),
-            "*Gpr" => self.want_register(value),
+            "*Gpr" => self.want_register(value, self.test.registers),
+            "*Cr" => self.want_register(value, self.test.control_registers),
             "*Key" => self.want_key(value),
             "*Program" => self.test.expected_program = u16::from_str_radix(value, 16).ok(),
             "*Timeout" => self.test.expects_timeout = true,
@@ -225,14 +235,15 @@ impl Judge {
         self.compare(description, hex_bytes(without_comment(digits)), self.test.storage.clone());
     }
 
-    /// Compares a general register with `*Gpr number digits`.
+    /// Compares a register with `*Gpr number digits` or `*Cr number digits`.
     ///
     /// - `value`: the operands of the order.
-    fn want_register(&mut self, value: &str) {
+    /// - `registers`: the registers from the last display.
+    fn want_register(&mut self, value: &str, registers: Option<[u64; 16]>) {
         let (number, digits) = value.split_once(' ').unwrap_or((value, ""));
         let wanted = u64::from_str_radix(digits.trim(), 16).ok();
         let register = number.parse::<usize>().ok().filter(|&number| number < 16);
-        let actual = register.and_then(|number| Some(self.test.registers?[number]));
+        let actual = register.and_then(|number| Some(registers?[number]));
         let bytes = |value: u64| value.to_be_bytes().to_vec();
         self.compare(&format!("register {number}"), wanted.map(bytes), actual.map(bytes));
     }

@@ -15,6 +15,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use hh_processor::signals::{Port, SignalGroup};
 use hh_processor::{Clock, CpuIdentity, Exit, IgnoreEvents, Observer, Processor};
 use hh_storage::{CpuGroup, MainStorage, Member};
 
@@ -41,11 +42,11 @@ const POLL_INTERVAL: u64 = 1024;
 pub struct Cpu<A: Arch> {
     /// The general registers. An architecture with 32-bit registers uses the low
     /// half of each element.
-    general: [u64; 16],
+    pub(crate) general: [u64; 16],
     /// The control registers, in the same form.
     pub(crate) control: [u64; 16],
     /// The access registers.
-    access: [u32; 16],
+    pub(crate) access: [u32; 16],
     /// The vector registers. The left half of each of the first 16 registers is also a
     /// floating-point register.
     pub(crate) vector: [Vector; 32],
@@ -78,6 +79,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) access_list: AccessListBuffer,
     /// Receives the requests of other CPUs.
     pub(crate) member: Member,
+    /// Receives the signals of other CPUs, and sends signals.
+    pub(crate) port: Port,
     /// The reason why the CPU cannot execute instructions.
     pub(crate) halt: Option<Exit>,
     /// The run loop must examine the CPU state before the next instruction. Set
@@ -121,6 +124,7 @@ impl<A: Arch> Cpu<A> {
             lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
             access_list: AccessListBuffer::default(),
             member: CpuGroup::join(storage.cpus()),
+            port: SignalGroup::join(&Arc::default(), 0),
             halt: None,
             attention: true,
             count: 0,
@@ -606,6 +610,10 @@ impl<A: Arch> Cpu<A> {
             if self.member.has_request() {
                 self.purge_after_request();
             }
+            if self.port.has_order() {
+                self.perform_order();
+            }
+            self.publish_activity();
             // Examine the state at the start, after an instruction that changed it,
             // and after each interval.
             self.attention = false;
@@ -646,14 +654,21 @@ impl<A: Arch> Processor for Cpu<A> {
         A::NAME
     }
 
+    fn reset(&mut self) {
+        self.execute_target = None;
+        self.port.clear_interruptions();
+        self.purge_after_request();
+        self.enter_stopped_state();
+    }
+
     fn initial_reset(&mut self) {
+        self.reset();
         self.psw = Psw::zero();
         self.length = 0;
-        self.execute_target = None;
         self.breaking_event = 1;
         self.programmable_field = 0;
+        self.float_control = FloatControl::default();
         self.prefix = 0;
-        self.halt = None;
         self.control = [0; 16];
         self.access = [0; 16];
         self.purge_after_request();
@@ -665,6 +680,7 @@ impl<A: Arch> Processor for Cpu<A> {
 
     fn restart(&mut self) {
         self.halt = None;
+        self.port.set_operating(true);
         self.psw.interruption_code = 0;
         if let Err(trap) = self.exchange_psw(A::RESTART) {
             self.program_interruption(trap);
@@ -672,6 +688,7 @@ impl<A: Arch> Processor for Cpu<A> {
     }
 
     fn start(&mut self) {
+        self.port.set_operating(true);
         // A PSW with the wait bit on keeps the CPU in the wait state.
         self.halt = self.halt_reason();
     }
@@ -681,12 +698,23 @@ impl<A: Arch> Processor for Cpu<A> {
             self.purge_after_request();
         }
         let exit = self.run_active(budget);
+        self.publish_activity();
         self.member.leave();
         exit
     }
 
     fn wait_time(&self) -> Option<Duration> {
         self.time_to_interruption()
+    }
+
+    fn connect(&mut self, port: Port) {
+        self.identity.address = port.address();
+        port.set_operating(self.halt != Some(Exit::Stopped));
+        self.port = port;
+    }
+
+    fn port(&self) -> &Port {
+        &self.port
     }
 
     fn set_identity(&mut self, identity: CpuIdentity) {
@@ -703,6 +731,17 @@ impl<A: Arch> Processor for Cpu<A> {
 
     fn set_general_register(&mut self, register: usize, value: u64) {
         self.general[register] = value;
+    }
+
+    fn control_register(&self, register: usize) -> u64 {
+        self.control[register]
+    }
+
+    fn change_control_register(&mut self, register: usize, value: u64) {
+        let value = if A::PSW_SIZE == 16 { value } else { value & 0xFFFF_FFFF };
+        self.control[register] = value;
+        self.purge_after_request();
+        self.attention = true;
     }
 
     fn absolute_address(&self, real: u64) -> u64 {

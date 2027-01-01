@@ -20,15 +20,17 @@ pub trait Model: Send {
     /// - `on`: the new state.
     fn set_feature(&mut self, name: &str, on: bool) -> Result<(), FeatureError>;
 
-    /// Makes a CPU. The CPU is in the state after an initial reset.
+    /// Makes CPUs. They are in the state after an initial reset.
     ///
+    /// - `count`: the number of CPUs.
     /// - `storage`: the main storage that the CPU uses.
     /// - `clock`: the time-of-day clock that the CPU uses.
     fn build(
         &self,
-        storage: Arc<MainStorage>,
-        clock: Arc<Clock>,
-    ) -> Result<Box<dyn Processor>, FeatureError>;
+        count: usize,
+        storage: &Arc<MainStorage>,
+        clock: &Arc<Clock>,
+    ) -> Result<Vec<Box<dyn Processor>>, FeatureError>;
 }
 
 impl<A: Arch> Model for FeatureSet<A> {
@@ -38,9 +40,12 @@ impl<A: Arch> Model for FeatureSet<A> {
 
     fn build(
         &self,
-        storage: Arc<MainStorage>,
-        clock: Arc<Clock>,
-    ) -> Result<Box<dyn Processor>, FeatureError> {
-        Ok(Box::new(Cpu::<A>::new(storage, clock, Arc::new(FeatureSet::build(self)?))))
+        count: usize,
+        storage: &Arc<MainStorage>,
+        clock: &Arc<Clock>,
+    ) -> Result<Vec<Box<dyn Processor>>, FeatureError> {
+        let instructions = Arc::new(FeatureSet::build(self)?);
+        let cpu = || Cpu::<A>::new(storage.clone(), clock.clone(), instructions.clone());
+        Ok((0..count).map(|_| Box::new(cpu()) as _).collect())
     }
 }

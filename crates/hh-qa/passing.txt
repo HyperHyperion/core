@@ -1,5 +1,7 @@
 # The Hyperion test scripts that must pass. CI compares this list with the
 # results. When more scripts pass, add them here.
+CBUC
+CDSG
 CLCL
 CLCLE-01-unaligned-buffers
 CLCLE-02-unaligned-buffers
@@ -23,6 +25,7 @@ TRTR-02-performance
 TRTRE-01-basic
 TRTRE-02-performance
 agf
+bc-ilc
 bfp-001-divtoint
 bfp-002-loadr
 bfp-003-loadfpi
@@ -46,16 +49,22 @@ bfp-020-multlonger
 bfp-021-multadd
 bfp-022-multsub
 bim-001-add-sub
+cr
 csxtr
 dfp-080-from-packed
+ifelse
 invpsw
+leapfrog
 logicimm
 mhi
 mvcle
 mvcos-001
 privop
 problem
+runtest0
+runtest4
 semipriv
+sigp
 str-001-cksm
 str-001-clst
 str-001-mvst

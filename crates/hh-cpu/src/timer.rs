@@ -21,6 +21,13 @@ use hh_processor::Clock;
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
 
+/// The interruption code of an emergency signal.
+const EMERGENCY_SIGNAL: u16 = 0x1201;
+/// The interruption code of an external call.
+const EXTERNAL_CALL: u16 = 0x1202;
+/// The interruption code of the interval timer.
+const INTERVAL_TIMER_CODE: u16 = 0x0080;
+
 /// The system-mask bit that permits external interruptions.
 const EXTERNAL_MASK: u8 = 0x01;
 /// The real address of the interval timer.
@@ -90,6 +97,11 @@ impl<A: Arch> Cpu<A> {
     /// Returns the sources that the control registers permit, in the sequence of
     /// their priority.
     fn external_sources(&self) -> impl Iterator<Item = Source> {
+        // A signal that a different CPU sent causes an interruption immediately.
+        let signal =
+            |is_pending: bool, code, mask| is_pending.then_some(Source { code, mask, delay: 0 });
+        let emergency = signal(self.port.has_emergency(), EMERGENCY_SIGNAL, Cr0::EMERGENCY_SIGNAL);
+        let call = signal(self.port.has_external_call(), EXTERNAL_CALL, Cr0::EXTERNAL_CALL);
         let comparator = Source {
             code: 0x1004,
             mask: Cr0::CLOCK_COMPARATOR,
@@ -105,12 +117,12 @@ impl<A: Arch> Cpu<A> {
             delay: self.cpu_timer().saturating_add(1).max(0) as u64,
         };
         let interval = A::HAS_INTERVAL_TIMER.then(|| Source {
-            code: 0x0080,
+            code: INTERVAL_TIMER_CODE,
             mask: Cr0::INTERVAL_TIMER,
             delay: self.interval_delay(),
         });
         let permitted = self.control[0];
-        [Some(comparator), Some(timer), interval]
+        [emergency, call, Some(comparator), Some(timer), interval]
             .into_iter()
             .flatten()
             .filter(move |source| permitted & source.mask != 0)
@@ -136,10 +148,14 @@ impl<A: Arch> Cpu<A> {
             self.update_interval_timer();
         }
         let Some(code) = self.pending_external() else { return false };
-        if code == 0x0080 {
-            self.timers.interval_pending = false;
+        let mut sender = None;
+        match code {
+            INTERVAL_TIMER_CODE => self.timers.interval_pending = false,
+            EMERGENCY_SIGNAL => sender = self.port.take_emergency(),
+            EXTERNAL_CALL => sender = self.port.take_external_call(),
+            _ => {}
         }
-        self.external_interruption(code);
+        self.external_interruption(code, sender);
         true
     }
 
