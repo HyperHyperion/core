@@ -401,6 +401,8 @@ The module `features/cross_memory` contains the instructions that use more than 
 | `move-with-source-or-destination-key` | `MVCSK`, `MVCDK` |
 | `move-page` | `MVPG` |
 | `move-with-optional-specifications` | `MVCOS` |
+| `trap` | `TRAP2`, `TRAP4` |
+| `resume-program` | `RP` |
 
 S/370 has only the first of these features.
 
@@ -410,6 +412,29 @@ Obey these rules:
 
 - To access an operand with a different key or address mode, use `Cpu::with_psw`. It changes the PSW only for the access.
 - An instruction that changes more than one register or storage area must find each exception before its first change. For example, `PR` first examines all address spaces and then loads the registers.
+
+### The trace table
+
+The module `tracing` writes entries in the trace table. `Arch::TRACING` contains the bits of control register 12 that select the functions. S/370 has no trace table, and its bits are zero. ESA/390 has no trace of the address mode.
+
+| Function | Events |
+| --- | --- |
+| Branch | `BALR`, `BASR`, `BASSM`, `BAKR`, `BSA`, `BSG`, `RP`, `TRAP2`, `TRAP4` |
+| Address mode | `BASSM`, `BSM`, `SAM24`, `SAM31`, `SAM64`, `PC`, `PR`, `RP`, if the 64-bit mode starts or stops |
+| Address space | `BSG`, `PC`, `PR`, `PT`, `PTI`, `SSAR`, `SSAIR` |
+| Explicit | `TRACE` (feature `tracing`), `TRACG` (feature `tracing-long`) |
+
+`TraceEntry` makes the contents of an entry. Obey these rules in a handler:
+
+- Calculate the PSW after the instruction, and give it to the trace function. Then use `Cpu::branch_to` with the same PSW.
+- Call the trace function after all other checks, and before the first change. A full table causes an exception, and the exception nullifies the instruction.
+- If a step after the trace function can also cause an exception, use the `prepare` function first. Write the entry with `Cpu::commit_trace` after the last check.
+
+Entries are different from Hyperion in these cases. The z/Architecture manual gives the correct result:
+
+- For a branch in the 64-bit mode to an address from 80000000 to FFFFFFFF, Hyperion writes an entry with a 31-bit address. This CPU writes an entry with a 64-bit address.
+- For `BSA` in the 64-bit mode, Hyperion writes an entry with a 24-bit address.
+- Hyperion can write an entry for an instruction that then causes an exception. It does not move the address in control register 12, thus the next entry replaces this one.
 
 ### Purges in all CPUs
 
@@ -475,7 +500,6 @@ When the CPU is in a wait state that an interruption can end, `Processor::run` r
 
 - The clock comparator, the CPU timer and the interval timer cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
 - The CPU does not contain expanded storage. Thus `MVPG` can move a page only if the page is in main storage.
-- The CPU does not contain the trace table. The trace bits in control register 12 have no effect.
 - The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed

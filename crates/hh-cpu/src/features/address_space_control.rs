@@ -17,7 +17,6 @@ use crate::format::{Rre, S};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::program::{ProgramCode, Trap};
-use crate::psw::Psw;
 use crate::translation::Mapping;
 
 /// The instructions that select the address space of the operands.
@@ -84,18 +83,7 @@ fn set_address_space_control<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Tra
     }
     let old = cpu.psw.space;
     cpu.psw.space = number << 7 | (number & 2) << 5;
-
-    // The control program can request an interruption for a change to or from the home
-    // space.
-    let is_home = cpu.psw.space == Psw::HOME_SPACE_MODE;
-    let has_event = |control: usize| cpu.control[control] & A::SPACE_SWITCH_EVENT != 0;
-    if is_home != (old == Psw::HOME_SPACE_MODE) && (has_event(1) || has_event(13)) {
-        // The interruption tells the number of the address space that the program used.
-        let (space, control) = if is_home { (cpu.control[4] & 0xFFFF, 1) } else { (0, 13) };
-        cpu.translation_address = space | if has_event(control) { 0x8000_0000 } else { 0 };
-        return Err(ProgramCode::SPACE_SWITCH.into());
-    }
-    Ok(())
+    cpu.home_space_event(old)
 }
 
 /// `IAC`: inserts the number of the address space of the operands into a register.

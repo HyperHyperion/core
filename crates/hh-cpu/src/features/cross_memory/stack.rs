@@ -38,7 +38,13 @@ pub(super) fn branch_and_stack<A: StackFormat>(cpu: &mut Cpu<A>, op: Rre) -> Res
     let next = cpu.psw.address;
     let target = if op.r2.index() != 0 { cpu.address_register(op.r2) } else { next };
     let called = target | (cpu.return_address() ^ next);
+    let trace = if op.r2.index() != 0 {
+        cpu.prepare_branch_trace(&Psw { address: target, ..cpu.psw })?
+    } else {
+        None
+    };
     cpu.push_on_stack(&NewEntry { kind: EntryKind::Branch, psw, called })?;
+    cpu.commit_trace(trace)?;
     if op.r2.index() != 0 {
         cpu.branch(target);
     }
@@ -147,6 +153,11 @@ pub(super) fn program_return<A: StackFormat>(cpu: &mut Cpu<A>, _op: E) -> Result
         EntryKind::Call => Some(read_call_state(cpu, &entry)?),
     };
 
+    let events = cpu.psw.system_mask & PROGRAM_EVENTS;
+    let (mut next, valid) = A::decode_psw(&entry.psw::<A>());
+    next.system_mask = next.system_mask & !PROGRAM_EVENTS | events;
+    cpu.trace_return(call.as_ref().map(|call| call.primary.space.number), &next)?;
+
     entry.load_registers::<A, u64>(cpu, Register::new(2), Register::new(14));
     cpu.remove_entry(&previous)?;
     let old = cpu.primary_space().space;
@@ -162,10 +173,7 @@ pub(super) fn program_return<A: StackFormat>(cpu: &mut Cpu<A>, _op: E) -> Result
             has_event = cpu.space_switch_event(&old);
         }
     }
-    let events = cpu.psw.system_mask & PROGRAM_EVENTS;
-    let (mut psw, valid) = A::decode_psw(&entry.psw::<A>());
-    psw.system_mask = psw.system_mask & !PROGRAM_EVENTS | events;
-    let loaded = cpu.load_psw((psw, valid));
+    let loaded = cpu.load_psw((next, valid));
     has_event.and(loaded)
 }
 

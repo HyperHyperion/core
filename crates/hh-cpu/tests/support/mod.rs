@@ -4,6 +4,7 @@
 
 #![allow(dead_code, reason = "each test file uses a part of this module")]
 
+pub mod spaces;
 #[allow(unused_imports, unused_macros, reason = "not all test files use the macro")]
 pub mod tables;
 pub mod vector;

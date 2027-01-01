@@ -273,6 +273,9 @@ fn branch_register<A: Arch>(
     move |cpu: &mut Cpu<A>, op: Registers| {
         // The two operands can be the same register. Thus read it first.
         let target = branch_address(cpu, op.r2);
+        if let Some(target) = target {
+            cpu.trace_branch(target)?;
+        }
         save(cpu, op.r1);
         if let Some(target) = target {
             cpu.branch(target);

@@ -46,7 +46,9 @@ pub mod perform_locked_operation;
 pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
+pub mod tracing;
 pub mod translation_enhancement;
+pub mod trap;
 pub mod vector;
 pub mod z_architecture;
 
@@ -108,9 +110,11 @@ pub use perform_locked_operation::PerformLockedOperation;
 pub use relative_immediate::RelativeImmediate;
 pub use storage_key::{ConditionalStorageKey, StorageKey2K, StorageKeyExtended};
 pub use string_instruction::StringInstruction;
+pub use tracing::{Tracing, TracingLong};
 pub use translation_enhancement::{
     EnhancedTranslation1, TranslationEnhancement1, TranslationEnhancement2,
 };
+pub use trap::{ResumeProgram, TrapProgram};
 pub use vector::{
     NeuralNetworkAssist, VectorEnhancements1, VectorEnhancements2, VectorEnhancements3,
     VectorFacility, VectorPackedDecimal, VectorPackedDecimalEnhancements1,
@@ -183,6 +187,9 @@ fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&LinkageStack, true),
         (&SubspaceGroup, true),
         (&BranchAndSetAuthority, true),
+        (&TrapProgram, true),
+        (&ResumeProgram, true),
+        (&Tracing, true),
         (&MoveWithKey, true),
         (&MovePage, true),
         (&StringInstruction, true),
@@ -222,6 +229,7 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&EnhancedTranslation1 as _, true),
         (&ConditionalStorageKey as _, true),
         (&SpaceNumberReuse as _, true),
+        (&TracingLong as _, true),
         (&MoveWithOptionalSpecifications as _, true),
         (&IPTE_RANGE as _, true),
         (&LOCAL_PURGING as _, true),

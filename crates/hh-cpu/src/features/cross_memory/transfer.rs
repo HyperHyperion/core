@@ -127,6 +127,7 @@ pub(super) fn set_secondary<A: Arch, const INSTANCE: bool>(
         cpu.space_of_entry(number, &entry)
             .map_err(|fault| cpu.space_exception(fault, number.into()))?
     };
+    cpu.trace_secondary_space(INSTANCE, number)?;
     cpu.set_secondary_space(&space, INSTANCE || cpu.uses_instances());
     Ok(())
 }
@@ -149,12 +150,12 @@ pub(super) fn program_transfer<A: Arch, const INSTANCE: bool>(
     cpu.linkage_designation()?;
     let authority: u32 = cpu.register(op.r1);
     let (key_mask, number) = (authority & 0xFFFF_0000, authority as u16);
-    let target: u64 = cpu.register(op.r2);
-    let is_problem_state = target & 1 != 0;
+    let operand: u64 = cpu.register(op.r2);
+    let is_problem_state = operand & 1 != 0;
     if !is_problem_state {
         cpu.require_supervisor()?;
     }
-    let target = if cpu.psw.mode().is_64_bit() { target & !1 } else { target & 0xFFFF_FFFE };
+    let target = if cpu.psw.mode().is_64_bit() { operand & !1 } else { operand & 0xFFFF_FFFE };
     let is_24_bit =
         !cpu.psw.mode().is_64_bit() && !(A::HAS_31_BIT_MODE && target & 0x8000_0000 != 0);
     if is_24_bit && target > 0xFF_FFFF {
@@ -164,12 +165,16 @@ pub(super) fn program_transfer<A: Arch, const INSTANCE: bool>(
     let has_instances = INSTANCE || cpu.uses_instances();
     let old = cpu.primary_space().space;
     let is_different = number != old.number;
+    let mut primary = cpu.primary_space();
     if is_different {
         cpu.require_number_translation()?;
         let entry = find_space::<A, INSTANCE>(cpu, op.r1, Authority::Primary)?;
-        let primary = cpu
+        primary = cpu
             .primary_of_entry(number, &entry)
             .map_err(|fault| cpu.space_exception(fault, number.into()))?;
+    }
+    cpu.trace_transfer(INSTANCE, number, operand)?;
+    if is_different {
         cpu.set_primary_space(&primary, has_instances);
     }
     cpu.branch_in_mode(target);

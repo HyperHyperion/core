@@ -144,7 +144,8 @@ impl EntryPoint {
 /// - `op`: the operand. Its address is the number.
 pub(super) fn program_call<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     let has_instances = cpu.uses_instances();
-    let number = CallNumber::new(cpu.address(op.a2) as u32, has_instances);
+    let operand = cpu.address(op.a2) as u32;
+    let number = CallNumber::new(operand, has_instances);
     cpu.require_translation()?;
     let has_long_entries = A::has_address_space_function(cpu.control[0]);
     let uses_access_registers = cpu.psw.space == Psw::ACCESS_REGISTER_MODE;
@@ -172,11 +173,15 @@ pub(super) fn program_call<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap>
         _ => Some(find_space(cpu, &entry)?),
     };
 
+    let mut next = cpu.psw;
+    next.set_target::<A>(entry.address);
+    let trace = cpu.prepare_call_trace(operand, number.is_long, &next)?;
     if is_stacking {
         call_with_stack(cpu, number, &entry, space.as_ref().map(|(_, entry)| entry))?;
     } else {
         call_with_registers(cpu, &entry);
     }
+    cpu.commit_trace(trace)?;
     cpu.branch_and_set_mode(entry.address);
     cpu.psw.state &= !Psw::PROBLEM;
     if entry.is_problem_state {

@@ -19,6 +19,7 @@ use super::{DispatchableUnit, Fault, Place, SecondTableEntry};
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
 use crate::program::{ProgramCode, Trap};
+use crate::psw::Psw;
 
 /// The facility for instance numbers: the ASN-and-LX-reuse facility.
 pub(crate) const SPACE_NUMBER_REUSE: u16 = 6;
@@ -326,5 +327,21 @@ impl<A: Arch> Cpu<A> {
         }
         let event = if has_event(old.designation) { 0x8000_0000 } else { 0 };
         Err(self.space_exception(ProgramCode::SPACE_SWITCH, event | u32::from(old.number)))
+    }
+
+    /// Returns the trap for a change to or from the home-space mode, if the control program
+    /// requested an interruption for it. The instruction must be complete.
+    ///
+    /// - `old`: the value of [`Psw::space`] before the instruction.
+    pub(crate) fn home_space_event(&mut self, old: u8) -> Result<(), Trap> {
+        let is_home = self.psw.space == Psw::HOME_SPACE_MODE;
+        let has_event = |control: usize| self.control[control] & A::SPACE_SWITCH_EVENT != 0;
+        if is_home == (old == Psw::HOME_SPACE_MODE) || !has_event(1) && !has_event(13) {
+            return Ok(());
+        }
+        // The interruption tells the number of the address space that the program used.
+        let (space, control) = if is_home { (self.control[4] & 0xFFFF, 1) } else { (0, 13) };
+        self.translation_address = space | if has_event(control) { 0x8000_0000 } else { 0 };
+        Err(ProgramCode::SPACE_SWITCH.into())
     }
 }
