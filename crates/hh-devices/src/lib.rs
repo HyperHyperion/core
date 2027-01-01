@@ -9,6 +9,7 @@
 pub mod card_punch;
 pub mod card_reader;
 pub mod carriage;
+pub mod disk;
 pub mod output;
 pub mod printer;
 pub mod terminal;

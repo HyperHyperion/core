@@ -12,9 +12,10 @@ workspace = true
 
 [features]
 default = ["all-devices"]
-all-devices = ["card-punch", "card-reader", "display", "printer", "typewriter"]
+all-devices = ["card-punch", "card-reader", "disk", "display", "printer", "typewriter"]
 card-punch = []
 card-reader = []
+disk = []
 display = []
 printer = []
 typewriter = []

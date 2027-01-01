@@ -52,6 +52,23 @@ The value of `cctape` or `fcb` can be the name of a form: `legacy`, `fcb2std2`, 
 - `fcb=1:1,2:7`: the channel, then its line
 - `fcb=66010713192531374363495561`: the number of lines, then the line of each channel
 
+## Disks: 2305, 2311, 2314, 3330, 3340, 3350, 3375, 3380, 3390 and 9345
+
+The first argument is the file with the disk image. HyperHyperion uses the same images as Hyperion. At this time, it cannot use compressed images.
+
+| Argument | Function |
+| --- | --- |
+| `readonly`, `rdonly` or `ro` | The program cannot write. |
+| `fakewrite`, `fakewrt` or `fw` | The program can write, but the file does not change. Put `readonly` before this argument. |
+| `cu=3990-6` | The type of the control unit. |
+| `ser=000000012345` | The serial number, which has 12 digits. |
+
+The control unit can be `2105`, `2107`, `2314`, `2835`, `2841`, `3830`, `3880`, `3880-1`, `3880-3`, `3990`, `3990-2`, `3990-3`, `3990-6`, `9343` or `9343-0`. If the configuration does not have this argument, the disk type selects the control unit.
+
+The arguments `lazywrite`, `nolazywrite`, `fulltrackio`, `nofulltrackio` and their short forms have no effect. A disk always reads a full track, and writes only the bytes that the program changes.
+
+A large disk can have more than one file. The last character before the first dot in the file name is then `1` for the first file, `2` for the second file, and so on. After `9`, the names continue with `A`. Give only the name of the first file.
+
 ## Console typewriters: 1052-C and 3215-C
 
 The operator uses this console in the same window as the commands of the emulator. The first argument is the text that the operator types before a line for this console. The argument `noprompt` removes the message that tells the operator to type a line.
@@ -99,7 +116,7 @@ A device has one client at a time. Other clients wait until the first one closes
 | `hh-text` | The code pages, which convert characters between the guest and the host, and the symbols in a text. |
 | `hh-devices` | The devices. They know files and cards, but not channels. |
 | `hh-controllers` | The control units. They do the channel commands with the devices. |
-| `hh-host` | Sockets and programs of the host. |
+| `hh-host` | Files, sockets and programs of the host. |
 
 The module `terminal` of `hh-devices` has these parts:
 
@@ -108,6 +125,16 @@ The module `terminal` of `hh-devices` has these parts:
 - `logo` makes the first screen.
 - `TerminalServer` accepts the clients. Each client has a thread that reads its data.
 - `Terminal` keeps the input until the program reads it. The thread of the client waits while a channel program uses the terminal. Thus the program gets the input in the correct sequence.
+
+The module `disk` of `hh-devices` has these parts:
+
+- `model` contains the disk types, and the number of bytes that a record uses on a track.
+- `TrackStore` reads and writes tracks. Each format of a disk image implements it.
+- `track` finds the records in a track.
+- `Disk` keeps the tracks that the program used last, and controls if the program can write.
+- `create` makes a new disk image.
+
+The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
 
 Thus a test can use a device without a channel program, and two control units can use the same device.
 
@@ -139,3 +166,15 @@ Thus a test can use a device without a channel program, and two control units ca
 - A data chain that writes to a display is one record. Hyperion sends one record for each part.
 - A client must tell the type of its terminal in 30 seconds.
 - The addresses of the terminal server must have a port number, and the clients can also use version 6 of the Internet Protocol. A device with an address in the configuration accepts only clients with version 4.
+
+### Disks
+
+Random channel programs were compared with Hyperion: approximately 1,500,000 programs on 21 combinations of disks and control units. After each test, the disk images were identical. The status, the sense data and the data in storage were also identical, other than for these conditions:
+
+- If a locate record domain ends too early because of an error, the sense data show the error. Hyperion replaces it with the error for an incomplete domain.
+- If a record uses two tracks, a command that reads the count or the key puts the second part of the data directly after the first part. Hyperion leaves space between the parts, and ignores some bytes if the second part has a key.
+- At the end of a cylinder, `READ MULTIPLE COUNT, KEY AND DATA` can report an error. Hyperion reports that the command is complete.
+- A control unit forgets the parameters of a locate command at the end of the channel program. In Hyperion, they can have an effect on the multitrack commands of the next program, or cause a loop that does not end.
+- A file mask must be correct, also if `PREFIX` tells the control unit not to examine the parameters.
+- Commands that write can use data chaining. Hyperion rejects this.
+- If the image has an incorrect number of heads for the disk type, the configuration is not correct.

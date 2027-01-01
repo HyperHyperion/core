@@ -6,6 +6,7 @@
 //! hosts.
 
 pub mod acceptor;
+pub mod file;
 pub mod network;
 pub mod program;
 pub mod socket;

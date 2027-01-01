@@ -248,6 +248,12 @@ impl<'a> Transfer<'a> {
         self.area.remaining as usize
     }
 
+    /// Returns true if the channel program has a command after this one. If the command word is part
+    /// of a data chain, the answer is correct only after the command moved all its data.
+    pub fn chains_command(&self) -> bool {
+        self.word.flags.intersects(CommandFlags::CHAIN_DATA | CommandFlags::CHAIN_COMMAND)
+    }
+
     /// Returns true if the program ended the operation. A control unit that waits must then end
     /// the command.
     pub fn is_stopped(&self) -> bool {
