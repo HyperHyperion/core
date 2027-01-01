@@ -11,8 +11,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "hh-machine"
+version = "0.1.0"
+dependencies = [
+ "hh-cpu",
+ "hh-processor",
+ "hh-storage",
+]
+
+[[package]]
 name = "hh-processor"
 version = "0.1.0"
+
+[[package]]
+name = "hh-qa"
+version = "0.1.0"
+dependencies = [
+ "hh-machine",
+ "hh-processor",
+ "hh-storage",
+]
 
 [[package]]
 name = "hh-storage"

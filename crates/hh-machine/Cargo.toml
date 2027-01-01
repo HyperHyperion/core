@@ -1,0 +1,16 @@
+[package]
+name = "hh-machine"
+description = "The guest machine, with its main storage, architecture and CPU"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-cpu = { path = "../hh-cpu" }
+hh-processor = { path = "../hh-processor" }
+hh-storage = { path = "../hh-storage" }

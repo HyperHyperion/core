@@ -55,6 +55,25 @@ jobs:
         if: steps.select.outputs.packages != ''
         run: cargo test --profile ci --locked ${{ steps.select.outputs.packages }}
 
+      # `hh-qa` depends on all guest crates. Thus each change to them selects it.
+      - name: Get the Hyperion test scripts
+        if: contains(steps.select.outputs.packages, 'hh-qa') || steps.select.outputs.packages == '--workspace'
+        uses: actions/checkout@v7
+        with:
+          repository: SDL-Hercules-390/hyperion
+          ref: e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27
+          path: hyperion
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /tests/*.tst
+            /tests/*.subtst
+            /tests/*.core
+
+      - name: Run the Hyperion test scripts
+        if: contains(steps.select.outputs.packages, 'hh-qa') || steps.select.outputs.packages == '--workspace'
+        run: cargo run --profile ci --locked -p hh-qa -- --expect crates/hh-qa/passing.txt hyperion/tests
+
   package:
     name: Package (${{ matrix.target }})
     # Only a merge to main makes a full release build, and only if the tests pass.

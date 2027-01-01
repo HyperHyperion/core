@@ -290,6 +290,11 @@ impl<A: Arch> Processor for Cpu<A> {
         }
     }
 
+    fn start(&mut self) {
+        // A PSW with the wait bit on keeps the CPU in the wait state.
+        self.halt = self.halt_reason();
+    }
+
     fn run(&mut self, budget: u64) -> Exit {
         let instructions = Arc::clone(&self.instructions);
         for _ in 0..budget {
@@ -311,6 +316,10 @@ impl<A: Arch> Processor for Cpu<A> {
 
     fn set_general_register(&mut self, register: usize, value: u64) {
         self.general[register] = value;
+    }
+
+    fn absolute_address(&self, real: u64) -> u64 {
+        self.absolute(real)
     }
 
     fn set_prefix(&mut self, address: u64) {
