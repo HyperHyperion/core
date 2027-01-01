@@ -26,6 +26,7 @@ use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{One, Two};
 use crate::operand::Word;
 use crate::program::{ProgramCode, Trap};
+use crate::program_event::Cr9;
 use crate::psw::Psw;
 use crate::space::Space;
 use crate::translation::{Fault, Mapping, Place};
@@ -300,5 +301,7 @@ pub fn store_using_real_address<A: Arch, W: Word>(cpu: &mut Cpu<A>, op: Rre) -> 
     cpu.require_supervisor()?;
     let address = cpu.address_register(op.r2);
     cpu.require_alignment(address, W::SIZE)?;
-    cpu.store(Space::REAL.at(address), cpu.register::<W>(op.r1))
+    cpu.store(Space::REAL.at(address), cpu.register::<W>(op.r1))?;
+    cpu.events.record(Cr9::STORE | Cr9::REAL_STORE);
+    Ok(())
 }

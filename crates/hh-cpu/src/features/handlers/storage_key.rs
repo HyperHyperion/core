@@ -16,6 +16,7 @@ use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Register;
 use crate::program::{ProgramCode, Trap};
+use crate::program_event::Cr9;
 
 /// The conditional-SSKE facility.
 pub const CONDITIONAL_KEY: u16 = 10;
@@ -57,6 +58,7 @@ pub fn update_key<A: Arch>(
         result = Some((old, true));
     }
     keys.set(absolute, KeyBlock::FourK, StorageKey::new(key));
+    cpu.events.record_key(absolute);
     result
 }
 
@@ -84,7 +86,13 @@ impl<A: Arch> Cpu<A> {
                 return Err(ProgramCode::ADDRESSING.into());
             }
             operation(self, block)?;
-            self.set_address_register(register, self.wrap(block + 0x1000));
+            let next = block + 0x1000;
+            self.set_address_register(register, self.wrap(next));
+            if self.events.has_found(Cr9::KEY) && next < end {
+                // The program event must occur immediately after the block.
+                self.repeat_instruction();
+                break;
+            }
         }
         Ok(())
     }

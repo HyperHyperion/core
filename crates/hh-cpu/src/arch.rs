@@ -17,6 +17,7 @@ use crate::feature::Feature;
 use crate::features;
 use crate::linkage_stack::NewEntry;
 use crate::program::{ProgramCode, Trap};
+use crate::program_event::Cr9;
 use crate::psw::{InvalidPsw, Psw};
 use crate::tracing::TraceControls;
 use crate::translation::{self, Fault, Page};
@@ -88,6 +89,12 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     /// The address bits that can be one in the locations that low-address
     /// protection protects.
     const LOW_ADDRESSES: u64 = 0x1FF;
+    /// The bits of control register 9 that program-event recording uses.
+    const EVENT_CONTROLS: u32;
+    /// The bits of an address that program-event recording compares.
+    const EVENT_ADDRESSES: u64;
+    /// True if a change of a general register can be an event.
+    const HAS_REGISTER_EVENTS: bool = false;
     /// The control registers that are not zero after an initial reset.
     const RESET_CONTROLS: &'static [(usize, u64)] = &[RESET_CR0, RESET_CR14];
 
@@ -281,6 +288,10 @@ impl Arch for S370 {
     const RESET_CONTROLS: &'static [(usize, u64)] =
         &[RESET_CR0, (2, 0xFFFF_FFFF), RESET_CR14, (15, 512)];
     const TRACING: TraceControls = TraceControls::NONE;
+    const EVENT_CONTROLS: u32 =
+        Cr9::BRANCH | Cr9::FETCH | Cr9::STORE | Cr9::REGISTER | Cr9::REGISTERS;
+    const EVENT_ADDRESSES: u64 = 0x00FF_FFFF;
+    const HAS_REGISTER_EVENTS: bool = true;
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::s370()
@@ -347,6 +358,13 @@ impl Arch for Esa390 {
     const TRANSLATION_ADDRESS: u64 = 0x90;
     const TABLE_ORIGIN: u64 = 0x7FFF_F000;
     const SPACE_SWITCH_EVENT: u64 = 0x8000_0000;
+    const EVENT_CONTROLS: u32 = Cr9::BRANCH
+        | Cr9::FETCH
+        | Cr9::STORE
+        | Cr9::REAL_STORE
+        | Cr9::BRANCH_INTO_AREA
+        | Cr9::STORE_IN_SPACE;
+    const EVENT_ADDRESSES: u64 = 0x7FFF_FFFF;
     const PRIVATE_SPACE: u64 = 0x100;
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS | Cr0::FETCH_OVERRIDE | Cr0::STORAGE_OVERRIDE;
@@ -403,6 +421,13 @@ impl Arch for ZArch {
     const PROGRAM: PswSlots = PswSlots { old: 0x150, new: 0x1D0 };
     const EXTERNAL: PswSlots = PswSlots { old: 0x130, new: 0x1B0 };
     const MONITOR_CODE: u64 = 0xB0;
+    const EVENT_CONTROLS: u32 = Esa390::EVENT_CONTROLS
+        | Cr9::KEY
+        | Cr9::ZERO_ADDRESS
+        | Cr9::TRANSACTION_END
+        | Cr9::NULLIFY
+        | Cr9::SUPPRESS;
+    const EVENT_ADDRESSES: u64 = u64::MAX;
     const TRANSLATION_ADDRESS: u64 = 0xA8;
     const TABLE_ORIGIN: u64 = !0xFFF;
     const SPACE_SWITCH_EVENT: u64 = 0x40;

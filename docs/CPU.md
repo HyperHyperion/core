@@ -532,6 +532,41 @@ Before a program exception in a transaction, the CPU examines if there is a conf
 | An operand of more than four octowords in a constrained transaction | Aborts. | Does not examine this limit. The architecture also does not permit such a program. |
 | Abort because of a random number | Uses different abort codes. | Always uses code 255. |
 
+## Program-event recording
+
+Program-event recording is for debuggers. A control program selects events in the control registers 9 to 11. When an event occurs, the CPU causes a program interruption after the instruction. The code is in `program_event.rs`.
+
+| Event | S/370 | ESA/390 | z/Architecture |
+| --- | --- | --- | --- |
+| The instruction branches | Yes | Yes | Yes |
+| The instruction is in the area | Yes | Yes | Yes, after or before the instruction |
+| The instruction stores data in the area | Yes | Yes | Yes |
+| The instruction changes a general register | Yes | | |
+| The instruction stores data at a real address | | Yes | Yes |
+| The instruction sets a storage key in the area | | | Yes |
+| The instruction uses a register that contains zero to address storage | | | Yes |
+| The instruction ends a transaction | | | Yes |
+
+If the control program selects an event, or if there is a transaction, the run loop uses `Cpu::step_with_checks`. Otherwise, it uses the fast function, which does not examine events. `Cpu::checks_accesses` tells if the CPU must examine each storage access. This is the only test that an access does when there are no events and no transaction.
+
+A handler does not contain code for events, with these exceptions:
+
+- A function that branches and does not use `Cpu::branch` or `Cpu::branch_to` calls `Cpu::note_branch`.
+- An instruction that sets a storage key uses `update_key`.
+- An instruction that stores data at a real address for a program calls `EventRecorder::record`.
+
+### Differences from Hyperion
+
+| Condition | Hyperion | HyperHyperion |
+| --- | --- | --- |
+| An instruction uses a register that contains zero to address storage | Causes the interruption and does not execute the instruction. The old PSW points to the next instruction. | Executes the instruction, and then causes the interruption. |
+| A register contains zero, but the instruction does not access storage with it | Can cause an event. | Does not cause an event. |
+| An S/370 instruction changes a general register | Causes an event only for some instructions. | Compares the registers before and after each instruction. There is no event if the value stays the same. |
+
+The Hyperion script `PERZAD` needs the first of these differences. Thus it does not pass.
+
+These instructions have a register with a real address, and do not cause the event for an address of zero: `LURA`, `STURA`, `IPTE`, `IDTE` and `CRDTE`.
+
 ## Clock, timers and external interruptions
 
 All CPUs of a machine share one time-of-day clock, `Clock` in `hh-processor`. Each CPU has its own clock comparator and CPU timer. An S/370 CPU also has the interval timer.

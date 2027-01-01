@@ -27,6 +27,7 @@ use crate::instruction_set::InstructionSet;
 use crate::operand::{Operand, Word};
 use crate::operation::Outcome;
 use crate::program::{ProgramCode, Trap};
+use crate::program_event::EventRecorder;
 use crate::psw::{AddressMode, Psw};
 use crate::space::{Location, Space};
 use crate::timer::Timers;
@@ -77,6 +78,10 @@ pub struct Cpu<A: Arch> {
     pub(crate) access_identification: u8,
     /// The current transaction.
     pub(crate) transaction: Transaction,
+    /// The program events that the control program wants, and those that occurred.
+    pub(crate) events: Box<EventRecorder>,
+    /// The CPU must examine each storage access, for the transaction or for the events.
+    pub(crate) checks_accesses: bool,
     /// The registers of `MVPG`, if it caused the last access exception.
     pub(crate) operand_identification: u8,
     /// The saved results of address translation.
@@ -130,6 +135,8 @@ impl<A: Arch> Cpu<A> {
             access_identification: 0,
             operand_identification: 0,
             transaction: Transaction::default(),
+            events: Box::default(),
+            checks_accesses: false,
             lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
             access_list: AccessListBuffer::default(),
             member: CpuGroup::join(storage.cpus()),
@@ -427,12 +434,19 @@ impl<A: Arch> Cpu<A> {
         self.psw.address.wrapping_sub(self.length.into()) & self.psw.address_mask
     }
 
+    /// Records that the current instruction branches.
+    #[inline(always)]
+    pub(crate) fn note_branch(&mut self) {
+        self.breaking_event = self.sequential_address();
+        self.events.has_branched = true;
+    }
+
     /// Continues at a different instruction.
     ///
     /// - `address`: the address of the instruction.
     #[inline(always)]
     pub fn branch(&mut self, address: u64) {
-        self.breaking_event = self.sequential_address();
+        self.note_branch();
         self.psw.address = address & self.psw.address_mask;
     }
 
@@ -461,7 +475,7 @@ impl<A: Arch> Cpu<A> {
     /// - `next`: the PSW after the branch.
     #[inline(always)]
     pub(crate) fn branch_to(&mut self, next: Psw) {
-        self.breaking_event = self.sequential_address();
+        self.note_branch();
         self.psw = next;
     }
 
@@ -579,10 +593,9 @@ impl<A: Arch> Cpu<A> {
     /// - `target`: the address of the instruction.
     /// - `modifier`: the function adds the one bits of this byte to byte 1.
     pub fn execute_at(&mut self, target: u64, modifier: u8) -> Result<(), Trap> {
-        let is_transaction = self.transaction.is_active();
-        let fetched = if is_transaction {
-            self.fetch_in_transaction(target)
-                .inspect_err(|_| self.transaction.note_fetch_exception())?
+        let needs_checks = self.needs_checks();
+        let fetched = if needs_checks {
+            self.fetch_with_checks(target)?
         } else {
             self.fetch_instruction(target)?
         };
@@ -592,8 +605,8 @@ impl<A: Arch> Cpu<A> {
         if first == 0x44 || first == 0xC6 && instruction.byte(1) & 15 == 0 {
             return Err(ProgramCode::EXECUTE.into());
         }
-        if is_transaction {
-            self.examine_instruction(instruction)?;
+        if needs_checks {
+            self.examine_instruction(target, instruction)?;
         }
         self.count += 1;
         self.execute_target = Some(target);
@@ -664,6 +677,7 @@ impl<A: Arch> Cpu<A> {
             // Examine the state at the start, after an instruction that changed it,
             // and after each interval.
             self.attention = false;
+            self.select_events();
             if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
                 return exit;
             }
@@ -676,8 +690,8 @@ impl<A: Arch> Cpu<A> {
                 return wait;
             }
             let interval = remaining.min(POLL_INTERVAL);
-            remaining -= if self.transaction.is_active() {
-                self.run_interval(interval, |cpu| cpu.step_in_transaction(&instructions))
+            remaining -= if self.needs_checks() {
+                self.run_interval(interval, |cpu| cpu.step_with_checks(&instructions))
             } else {
                 self.run_interval(interval, |cpu| cpu.step(&instructions))
             };

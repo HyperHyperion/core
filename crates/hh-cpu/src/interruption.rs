@@ -20,7 +20,7 @@ use crate::cpu::Cpu;
 use crate::operand::Operand;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
-use crate::transaction::Abort;
+use crate::transaction::{Abort, TRANSACTION_EVENT};
 
 /// The place of the CPU address for an external interruption.
 const EXTERNAL_SENDER: u64 = 0x84;
@@ -207,9 +207,11 @@ impl<A: Arch> Cpu<A> {
 
     /// Does a program interruption.
     ///
-    /// - `trap`: the reason for the interruption.
-    pub(crate) fn program_interruption(&mut self, trap: Trap) {
-        let mut code = trap.code;
+    /// - `trap`: the reason for the interruption. It has code 0 if there is only a program
+    ///   event.
+    pub(crate) fn program_interruption(&mut self, mut trap: Trap) {
+        let event = self.event_flag(trap.code);
+        let mut flags = event;
         self.execute_target = None;
         let length = self.length;
         let failed = Psw {
@@ -218,17 +220,19 @@ impl<A: Arch> Cpu<A> {
         };
         if self.transaction.is_active() {
             // The old PSW then points to the start of the transaction.
-            let Some(event) = self.abort_by_exception(trap) else { return };
-            code = event;
+            let Some(unfiltered) = self.abort_by_exception(trap, event) else { return };
+            trap = unfiltered;
+            flags |= TRANSACTION_EVENT;
         } else {
-            if code.has_data_code() && self.has_all_float_registers() {
+            if trap.code.has_data_code() && self.has_all_float_registers() {
                 self.float_control.set_data_exception(trap.data);
             }
-            if code.nullifies() {
+            if trap.code.nullifies() {
                 self.psw.address = failed.address;
             }
         }
-        self.record_code(PROGRAM_CODE, code.0);
+        let code = trap.code.0 | flags;
+        self.record_code(PROGRAM_CODE, code);
         if A::stores_interruption_code(&self.psw) {
             self.store_translation_data(trap.code);
             if trap.code.has_data_code() {
@@ -237,12 +241,11 @@ impl<A: Arch> Cpu<A> {
             if let Some(offset) = A::BREAKING_EVENT {
                 self.store_in_prefix(offset, self.breaking_event);
             }
+            if event != 0 {
+                self.store_events();
+            }
         }
-        self.observer.event(Event::ProgramInterruption {
-            code: code.0,
-            length,
-            address: self.psw.address,
-        });
+        self.observer.event(Event::ProgramInterruption { code, length, address: self.psw.address });
 
         let loaded = self.exchange_psw(A::PROGRAM);
         // If the new PSW points to the instruction that failed, and nothing else

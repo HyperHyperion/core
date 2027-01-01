@@ -318,6 +318,28 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     fn reach(&mut self, at: Location, length: u64, access: Access) -> Result<u64, Trap> {
         let absolute = self.translate(at, access)?;
+        if self.checks_accesses {
+            return self.reach_with_checks(at, absolute, length, access);
+        }
+        Ok(absolute)
+    }
+
+    /// Does the function of [`Cpu::reach`] in a transaction, or if the control program wants
+    /// events for storage accesses.
+    ///
+    /// - `at`, `length`, `access`: see [`Cpu::reach`].
+    /// - `absolute`: the absolute address.
+    #[cold]
+    fn reach_with_checks(
+        &mut self,
+        at: Location,
+        absolute: u64,
+        length: u64,
+        access: Access,
+    ) -> Result<u64, Trap> {
+        if self.events.watches_accesses() {
+            self.record_access(at, length, access);
+        }
         if self.transaction.is_active() {
             return self.redirect(at, absolute, length, access);
         }
@@ -691,11 +713,21 @@ impl<A: Arch> Cpu<A> {
         Self::assemble(|offset| self.fetch(self.after(at, offset)))
     }
 
-    /// Fetches an instruction in a transaction. The transaction can contain a changed copy of
-    /// the instruction.
+    /// Fetches an instruction for [`Cpu::step_with_checks`]. A transaction can contain a
+    /// changed copy of the instruction.
     ///
     /// - `address`: the logical address of the instruction.
-    pub(crate) fn fetch_in_transaction(&mut self, address: u64) -> Result<Instruction, Trap> {
+    pub(crate) fn fetch_with_checks(&mut self, address: u64) -> Result<Instruction, Trap> {
+        if !self.transaction.is_active() {
+            return self.fetch_instruction(address);
+        }
+        self.fetch_in_transaction(address).inspect_err(|_| self.transaction.note_fetch_exception())
+    }
+
+    /// Does the function of [`Cpu::fetch_with_checks`] in a transaction.
+    ///
+    /// - `address`: the logical address of the instruction.
+    fn fetch_in_transaction(&mut self, address: u64) -> Result<Instruction, Trap> {
         self.require_alignment(address, 2)?;
         let at = Space::INSTRUCTION.at(address);
         let first = self.translate(at, Access::Fetch)?;

@@ -173,6 +173,7 @@ pub(super) fn program_return<A: StackFormat>(cpu: &mut Cpu<A>, _op: E) -> Result
             has_event = cpu.space_switch_event(&old);
         }
     }
+    cpu.note_branch();
     let loaded = cpu.load_psw((next, valid));
     has_event.and(loaded)
 }
