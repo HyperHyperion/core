@@ -9,6 +9,7 @@ This document tells you how the CPU interpreter operates and how to add a CPU fe
 | `hh-processor` | The `Processor` trait. The machine uses a CPU only through this trait. |
 | `hh-cpu` | The interpreter core, the architectures and the CPU features. |
 | `hh-storage` | Main storage and storage keys. All CPUs and channels share them. |
+| `hh-crypto` | The ciphers, message digests and random numbers. It knows nothing about the CPU. |
 | `hh-machine` | The guest machine. It selects the architecture and makes the CPU. |
 
 ## Parts of the interpreter
@@ -83,6 +84,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `configuration-topology` | 11 |
 | `ipte-range` | 13 |
 | `extended-translation-2` (also in ESA/390) | 16 |
+| `message-security-assist` (also in ESA/390) | 17 |
 | `long-displacement` | 18 and 19 |
 | `hexadecimal-multiply-add` | 20 |
 | `extended-immediate` | 21 |
@@ -103,11 +105,13 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
 | `compression-enhancement` | 47 |
 | `decimal-float-zoned` | 48 |
+| `message-security-assist-5` | 57 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
 | `local-purging` | 51 |
 | `load-store-on-condition-2` | 53 |
 | `reset-reference-bits-multiple` | 66 |
 | `access-indication` | 75 |
+| `message-security-assist-3` and `-4` | 76 and 77 |
 | `decimal-float-packed` | 80 |
 | `vector` | 129 |
 | `vector-enhancements-1`, `-2` and `-3` | 135, 148 and 198 |
@@ -122,6 +126,8 @@ Some features contain no instructions: the two extended-translation enhancements
 The `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
+
+The features `message-security-assist-1` and `-2` have no facility bit. The guest finds them with the query functions.
 
 The `diagnose` feature contains `DIAGNOSE`. Its only function at this time is function 8, which gives an operator command to `Observer::command`. The machine tells if the guest is permitted to use commands.
 
@@ -566,6 +572,51 @@ If a PSW is not valid in the new architecture, the CPU does a program interrupti
 `STSI` describes the machine, the logical partition, and the topology. Hyperion calculates the speed of the CPU from the instructions that it executed. Here, the speed is a constant, so that the guest gets the same numbers each time.
 
 `PTF` records the polarization, and `STSI` reports it. It has no other effect, because all CPUs get the same host time.
+
+## Message-security assist
+
+The instructions `KM`, `KMC`, `KMF`, `KMO`, `KMCTR`, `KMAC`, `KIMD`, `KLMD`, `PCC`, `PCKMO` and `PRNO` do cryptographic operations. Register 0 contains a function code, which selects the algorithm.
+
+The crate `hh-crypto` contains the algorithms. The feature in `features/message_security` connects them to the registers and main storage:
+
+| Module | Contents |
+| --- | --- |
+| `messages.rs` | The instructions that process a message. The function `process` contains the sequence that they have in common. Each operation is a type that implements the `Transform` trait. |
+| `keys.rs` | The keys in the parameter block, and `PCKMO`. |
+| `computation.rs` | `PCC`. |
+| `random.rs` | `PRNO`. |
+
+### Functions of an extension
+
+An extension adds functions to instructions of a different feature. In `install`, it calls `Installer::add_functions` with the operation code and the function codes. The instruction set keeps one bit for each function code. The query function stores these bits, and a function that has no bit causes a specification exception. Thus the instructions do not test which extensions are on.
+
+To add a function, add its code to `FUNCTIONS` in `message_security/mod.rs`. Then add the algorithm.
+
+### Protected keys
+
+`PCKMO` enciphers a key with a wrapping key that the guest cannot read. `System` contains the wrapping keys, because all CPUs use the same keys. Each clear reset makes new wrapping keys. An instruction that gets a protected key from before the reset sets condition code 1.
+
+### Host instructions
+
+AES, SHA-1, SHA-256 and the Galois authentication code use the cryptographic instructions of the host, if it has them. The modes `Independent`, `Tweaked` and `Chained` (only to decipher) process a maximum of 16 blocks at the same time. `KMCTR` does this also. In the other modes, each block needs the result of the block before it.
+
+Hosts have no instructions for DEA. The module `dea.rs` uses tables, and processes four independent blocks at the same time. With synthetic data, TDEA is two times faster than with the crate `des` for dependent blocks, and six times faster for independent blocks.
+
+Use this command to measure the algorithms:
+
+```sh
+cargo run --release -p hh-crypto --example speed
+```
+
+### Differences from Hyperion
+
+| Instruction | Hyperion | HyperHyperion |
+| --- | --- | --- |
+| `PRNO`, function 3 | Gives random numbers of the host. Only one known answer is correct. | Calculates the numbers that the architecture specifies. The same seed always gives the same numbers. |
+| `PRNO`, function 3 with no seed | Gives random numbers. | Causes a data exception. |
+| `PRNO` with a seed of more than 512 bytes | Writes past the end of a buffer. | Causes a specification exception. |
+| `KMCTR` with the result in the place of the message | Does not move the address of the counters. | Moves the address. |
+| `KM`, `KMC` and others with overlapping operands | Processes one block at a time. | Processes a maximum of 256 bytes at a time. The architecture does not specify the result, unless the operands are at the same address. |
 
 ## Current limits
 

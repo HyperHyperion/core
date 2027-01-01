@@ -16,6 +16,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
+use hh_crypto::{IDENTIFICATION, WrappingKeys};
+
+use crate::code_page;
 use crate::signals::SignalGroup;
 
 /// The largest number of CPUs in a machine.
@@ -110,6 +113,21 @@ impl Identity {
             | u64::from(self.machine_type) << 16
             | u64::from(has_long_number) << 15
     }
+
+    /// Makes random keys to protect the keys of the guest. Their verification patterns start
+    /// with the identification, and the name and the low byte of the number of the partition.
+    fn make_wrapping_keys(&self) -> WrappingKeys {
+        let (number, name) = self
+            .partition
+            .as_ref()
+            .map_or((0, ""), |partition| (partition.number, &partition.name));
+        let mut identification = [0; IDENTIFICATION];
+        identification[..8]
+            .copy_from_slice(&self.cpu_id(0, IdentityFormat::NoVersion).to_be_bytes());
+        identification[8..16].copy_from_slice(&code_page::to_guest(&format!("{name:<8.8}")));
+        identification[16] = number as u8;
+        WrappingKeys::new(&identification)
+    }
 }
 
 /// The topology of the CPUs. The guest can request that the machine gives more host time to
@@ -145,13 +163,27 @@ impl Topology {
 }
 
 /// The data that all CPUs of a machine share.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct System {
     /// Connects the CPUs.
     pub signals: Arc<SignalGroup>,
     /// The topology of the CPUs.
     pub topology: Topology,
     identity: RwLock<Arc<Identity>>,
+    wrapping_keys: RwLock<Arc<WrappingKeys>>,
+}
+
+impl Default for System {
+    /// Makes the data for a machine with the default identity.
+    fn default() -> Self {
+        let identity = Identity::default();
+        Self {
+            signals: Arc::default(),
+            topology: Topology::default(),
+            wrapping_keys: RwLock::new(Arc::new(identity.make_wrapping_keys())),
+            identity: RwLock::new(Arc::new(identity)),
+        }
+    }
 }
 
 impl System {
@@ -165,6 +197,17 @@ impl System {
     /// - `identity`: the new data.
     pub fn set_identity(&self, identity: Identity) {
         *self.identity.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(identity);
+    }
+
+    /// Returns the keys that protect the keys of the guest.
+    pub fn wrapping_keys(&self) -> Arc<WrappingKeys> {
+        Arc::clone(&self.wrapping_keys.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Makes new keys to protect the keys of the guest. Each clear reset does this.
+    pub fn renew_wrapping_keys(&self) {
+        let keys = self.identity().make_wrapping_keys();
+        *self.wrapping_keys.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(keys);
     }
 }
 

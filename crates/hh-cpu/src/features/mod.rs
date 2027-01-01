@@ -40,6 +40,7 @@ pub mod hexadecimal_float;
 pub mod interlocked_access;
 pub mod load_store_on_condition_2;
 pub mod long_displacement;
+pub mod message_security;
 pub mod miscellaneous_extensions;
 pub mod n3_instructions;
 pub mod page_lock;
@@ -106,6 +107,7 @@ pub use hexadecimal_float::{
 pub use interlocked_access::InterlockedAccess2;
 pub use load_store_on_condition_2::LoadStoreOnCondition2;
 pub use long_displacement::LongDisplacement;
+pub use message_security::MessageSecurity;
 pub use miscellaneous_extensions::{
     MiscellaneousExtensions1, MiscellaneousExtensions2, MiscellaneousExtensions3,
     MiscellaneousExtensions4,
@@ -226,6 +228,9 @@ fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&ExtendedTranslation3Enhancement, wide),
         (&ParsingEnhancement, wide),
         (&CompressionEnhancement, wide),
+        (&MessageSecurity::<0>, true),
+        (&MessageSecurity::<1>, true),
+        (&MessageSecurity::<2>, true),
     ]
 }
 
@@ -296,6 +301,9 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&VectorPackedDecimalEnhancements2 as _, true),
         (&VectorPackedDecimalEnhancements3 as _, true),
         (&NeuralNetworkAssist as _, true),
+        (&MessageSecurity::<3> as _, true),
+        (&MessageSecurity::<4> as _, true),
+        (&MessageSecurity::<5> as _, true),
     ]);
     features
 }
