@@ -14,8 +14,9 @@ use super::access_registers::{load_access_multiple, load_address_extended, store
 use super::handlers::{
     change_byte, compare_and_swap, compare_characters_under_mask, compare_double_and_swap,
     compare_immediate, convert_to_binary, convert_to_decimal, insert_byte,
-    insert_characters_under_mask, load_address, load_multiple, load_real_address, move_immediate,
-    multiply_single, store, store_characters_under_mask, store_multiple, test_under_mask,
+    insert_characters_under_mask, load_address, load_float, load_multiple, load_real_address,
+    move_immediate, multiply_single, store, store_characters_under_mask, store_float,
+    store_multiple, test_under_mask,
 };
 use crate::arch::ZArch;
 use crate::feature::Feature;
@@ -34,6 +35,11 @@ pub struct LongDisplacement;
 impl Feature<ZArch> for LongDisplacement {
     fn name(&self) -> &'static str {
         "long-displacement"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        // The second bit tells that the instructions are not slow.
+        &[18, 19]
     }
 
     fn requires(&self) -> &'static [&'static str] {
@@ -61,6 +67,11 @@ impl Feature<ZArch> for LongDisplacement {
         set.add(Six(0xE3, 0x75), "LAEY", load_address_extended::<A, true>);
         set.add(Six(0xEB, 0x9A), "LAMY", load_access_multiple::<A, true>);
         set.add(Six(0xEB, 0x9B), "STAMY", store_access_multiple::<A, true>);
+
+        set.add(Six(0xED, 0x64), "LEY", load_float::<A, Rxy, u32>);
+        set.add(Six(0xED, 0x65), "LDY", load_float::<A, Rxy, u64>);
+        set.add(Six(0xED, 0x66), "STEY", store_float::<A, u32, true>);
+        set.add(Six(0xED, 0x67), "STDY", store_float::<A, u64, true>);
 
         set.add(Six(0xE3, 0x5A), "AY", calculate::<A, Rxy, u32, u32>(add));
         set.add(Six(0xE3, 0x7A), "AHY", calculate::<A, Rxy, u32, i16>(add));

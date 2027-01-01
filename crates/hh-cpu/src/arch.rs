@@ -74,6 +74,9 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     /// The bit of the designation of the primary or the home space that requests an
     /// interruption for a change to or from the home space.
     const SPACE_SWITCH_EVENT: u64;
+    /// True if a program can use all 16 floating-point registers, and false if it has only
+    /// registers 0, 2, 4 and 6.
+    const HAS_ALL_FLOAT_REGISTERS: bool = true;
     /// The place where a program interruption stores the breaking-event address.
     const BREAKING_EVENT: Option<u64>;
     /// The control register 0 bits for the protection functions that the
@@ -224,6 +227,8 @@ impl Cr0 {
     pub const ENHANCED_TRANSLATION: u64 = 0x0080_0000;
     /// The number of an address space also has an instance number (z/Architecture only).
     pub const SPACE_NUMBER_REUSE: u64 = 0x0008_0000;
+    /// The program can use all 16 floating-point registers.
+    pub const ALL_FLOAT_REGISTERS: u64 = 0x0004_0000;
     /// Access lists and the linkage stack. In z/Architecture they are always on.
     pub const ADDRESS_SPACE_FUNCTION: u64 = 0x0001_0000;
 }
@@ -255,6 +260,7 @@ impl Arch for S370 {
     const HAS_SUPPRESSION_ON_PROTECTION: bool = false;
     const TABLE_ORIGIN: u64 = 0x00FF_FFC0;
     const HAS_HOME_SPACE: bool = false;
+    const HAS_ALL_FLOAT_REGISTERS: bool = false;
     const SPACE_SWITCH_EVENT: u64 = 0x01;
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS;

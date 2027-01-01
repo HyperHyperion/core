@@ -37,6 +37,14 @@ impl ProgramCode {
     pub const DECIMAL_OVERFLOW: Self = Self(0x000A);
     /// A decimal divisor is zero, or a decimal quotient does not fit.
     pub const DECIMAL_DIVIDE: Self = Self(0x000B);
+    /// The characteristic of a hexadecimal result is more than 127.
+    pub const EXPONENT_OVERFLOW: Self = Self(0x000C);
+    /// The characteristic of a hexadecimal result is less than zero.
+    pub const EXPONENT_UNDERFLOW: Self = Self(0x000D);
+    /// The fraction of a hexadecimal sum is zero.
+    pub const SIGNIFICANCE: Self = Self(0x000E);
+    /// The fraction of a hexadecimal divisor is zero.
+    pub const FLOATING_POINT_DIVIDE: Self = Self(0x000F);
     /// The segment table has no valid entry for the address.
     pub const SEGMENT_TRANSLATION: Self = Self(0x0010);
     /// The page table has no valid entry for the address.
@@ -47,6 +55,8 @@ impl ProgramCode {
     pub const SPECIAL_OPERATION: Self = Self(0x0013);
     /// An entry of the ASN tables is not correct.
     pub const ASN_TRANSLATION_SPECIFICATION: Self = Self(0x0017);
+    /// The operand of a hexadecimal square root is less than zero.
+    pub const SQUARE_ROOT: Self = Self(0x001D);
     /// The program changed to an address space for which the control program requested
     /// an interruption.
     pub const SPACE_SWITCH: Self = Self(0x001C);
@@ -150,6 +160,9 @@ pub struct Trap {
 }
 
 impl Trap {
+    /// The data exception of an instruction that uses a floating-point register that the
+    /// control program does not permit.
+    pub const FLOAT_REGISTER: Self = Self { code: ProgramCode::DATA, data: 1 };
     /// The data exception of an instruction that compares and then traps.
     pub const COMPARE_AND_TRAP: Self = Self { code: ProgramCode::DATA, data: 0xFF };
 }

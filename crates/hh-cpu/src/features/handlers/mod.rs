@@ -18,6 +18,7 @@
 mod bits;
 mod conditional;
 mod double;
+mod float;
 mod long;
 mod real_address;
 mod reversed;
@@ -43,6 +44,7 @@ pub use double::{
     divide, divide_logical, divide_single, multiply, multiply_logical, multiply_long,
     multiply_registers,
 };
+pub use float::{load_float, store_float};
 pub use long::{compare_long_extended, move_long_extended};
 pub use real_address::{compare_and_swap_and_purge, load_real_address};
 pub use reversed::{load_reversed, store_reversed};

@@ -292,6 +292,26 @@ formats! {
         m3: Register = |i| i.high(2),
     }
 
+    /// Three registers. The instruction uses the first operand also as a source.
+    Rrd {
+        /// The first operand.
+        r1: Register = |i| i.high(2),
+        /// The second operand.
+        r2: Register = |i| i.low(3),
+        /// The third operand.
+        r3: Register = |i| i.high(3),
+    }
+
+    /// Two registers and a storage operand with an index.
+    Rxf {
+        /// The first operand.
+        r1: Register = |i| i.high(4),
+        /// The third operand.
+        r3: Register = |i| i.high(1),
+        /// The address of the second operand.
+        a2: Address = |i| Address { index: i.low(1), ..i.base::<false>() },
+    }
+
     /// A register and a storage operand at an address relative to the instruction.
     RilB {
         /// The first operand.

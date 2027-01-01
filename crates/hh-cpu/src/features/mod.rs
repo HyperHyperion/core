@@ -27,9 +27,11 @@ pub mod extended_translation_2;
 pub mod extended_translation_3;
 pub mod facility_45;
 pub mod facility_list;
+pub mod float_support;
 pub mod general;
 pub mod general_instructions_extension;
 pub mod handlers;
+pub mod hexadecimal_float;
 pub mod interlocked_access;
 pub mod load_store_on_condition_2;
 pub mod long_displacement;
@@ -74,8 +76,13 @@ pub use facility_45::{
     DistinctOperands, HighWords, InterlockedAccess1, LoadStoreOnCondition, PopulationCount,
 };
 pub use facility_list::FacilityList;
+pub use float_support::{FloatRegisterTransfer, FloatSignHandling, FloatSupport};
 pub use general::General;
 pub use general_instructions_extension::GeneralInstructionsExtension;
+pub use hexadecimal_float::{
+    HexadecimalFloat, HexadecimalFloatExtensions, HexadecimalFloatIntegers, HexadecimalMultiplyAdd,
+    HexadecimalUnnormalized, SquareRoot,
+};
 pub use interlocked_access::InterlockedAccess2;
 pub use load_store_on_condition_2::LoadStoreOnCondition2;
 pub use long_displacement::LongDisplacement;
@@ -100,6 +107,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
     vec![
         (&General, true),
         (&Decimal, true),
+        (&HexadecimalFloat, true),
         (&Control, true),
         (&AddressTranslation, true),
         (&AddressSpaceControl, true),
@@ -116,6 +124,11 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&ExtendedTranslation, false),
         (&ExtendedTranslation2, false),
         (&ExtendedTranslation3, false),
+        (&SquareRoot, false),
+        (&FloatSupport, false),
+        (&HexadecimalFloatExtensions, false),
+        (&HexadecimalMultiplyAdd, false),
+        (&FloatSignHandling, false),
     ]
 }
 
@@ -127,6 +140,12 @@ fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
     vec![
         (&General, true),
         (&Decimal, true),
+        (&HexadecimalFloat, true),
+        (&SquareRoot, true),
+        (&FloatSupport, true),
+        (&HexadecimalFloatExtensions, true),
+        (&HexadecimalMultiplyAdd, wide),
+        (&FloatSignHandling, wide),
         (&Control, true),
         (&AddressTranslation, true),
         (&BroadcastPurging, true),
@@ -189,6 +208,9 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&CompareSwapStore as _, true),
         (&CompareSwapStore2 as _, true),
         (&LongDisplacement as _, true),
+        (&HexadecimalFloatIntegers as _, true),
+        (&HexadecimalUnnormalized as _, true),
+        (&FloatRegisterTransfer as _, true),
         (&StoreClockFast as _, true),
         (&ExtendedImmediate as _, true),
         (&GeneralInstructionsExtension as _, true),
