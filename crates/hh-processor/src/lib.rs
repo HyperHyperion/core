@@ -13,6 +13,7 @@ mod clock;
 pub mod code_page;
 pub mod signals;
 mod steering;
+pub mod system;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -20,6 +21,7 @@ use std::time::Duration;
 pub use clock::{Clock, ClockState};
 use signals::Port;
 pub use steering::{Episode, Steering};
+use system::System;
 
 /// The reason why [`Processor::run`] returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,34 +102,6 @@ impl<O: Observer + ?Sized> Observer for Arc<Mutex<O>> {
     }
 }
 
-/// The data that identifies a CPU to the guest.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CpuIdentity {
-    /// The address of the CPU in the machine.
-    pub address: u16,
-    /// The serial number: 24 bits.
-    pub serial: u32,
-    /// The machine type, for example `0x3090`.
-    pub model: u16,
-    /// The version code.
-    pub version: u8,
-}
-
-impl Default for CpuIdentity {
-    /// Returns the values that Hyperion uses if the configuration has none.
-    fn default() -> Self {
-        Self { address: 0, serial: 1, model: 0x0586, version: 0xFD }
-    }
-}
-
-impl CpuIdentity {
-    /// Returns the identification that `STIDP` stores.
-    pub fn id(&self) -> u64 {
-        let serial = u64::from(self.serial & 0x00FF_FFFF);
-        u64::from(self.version) << 56 | serial << 32 | u64::from(self.model) << 16
-    }
-}
-
 /// One guest CPU.
 pub trait Processor: Send {
     /// Returns the name of the architecture, for example `z/Arch`.
@@ -156,20 +130,15 @@ pub trait Processor: Send {
     /// no timer can end it.
     fn wait_time(&self) -> Option<Duration>;
 
-    /// Connects the CPU to the other CPUs of the machine.
+    /// Makes the CPU a part of a machine.
     ///
-    /// - `port`: receives the signals of the other CPUs. Its address becomes the address of
-    ///   the CPU.
-    fn connect(&mut self, port: Port);
+    /// - `system`: the data that all CPUs of the machine share.
+    /// - `address`: the address of the CPU.
+    fn connect(&mut self, system: &Arc<System>, address: u16);
 
     /// Returns the connection to the other CPUs. Use [`Port::wait`] when the CPU cannot
     /// continue.
     fn port(&self) -> &Port;
-
-    /// Changes the data that identifies the CPU to the guest.
-    ///
-    /// - `identity`: the new data.
-    fn set_identity(&mut self, identity: CpuIdentity);
 
     /// Returns the number of instructions that the CPU completed or tried.
     fn instruction_count(&self) -> u64;

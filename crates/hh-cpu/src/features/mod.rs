@@ -50,6 +50,7 @@ pub mod relative_immediate;
 pub mod signal_processor;
 pub mod storage_key;
 pub mod string_instruction;
+pub mod system_information;
 pub mod tracing;
 pub mod translation_enhancement;
 pub mod trap;
@@ -121,6 +122,7 @@ pub use storage_key::{
     StorageKeyExtended,
 };
 pub use string_instruction::StringInstruction;
+pub use system_information::{ConfigurationTopology, StoreSystemInformation};
 pub use tracing::{Tracing, TracingLong};
 pub use translation_enhancement::{
     EnhancedTranslation1, TranslationEnhancement1, TranslationEnhancement2,
@@ -143,6 +145,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&Control, true),
         (&Diagnose, true),
         (&AddressTranslation, true),
+        (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),
         (&DualAddressSpace, true),
         (&Timing, true),
@@ -188,6 +191,7 @@ fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&BroadcastPurging, true),
         (&PageLock, true),
         (&SignalProcessor, true),
+        (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),
         (&AddressSpaceControlFast, true),
         (&Timing, true),
@@ -263,6 +267,7 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&FloatSupportEnhancement as _, true),
         (&StoreClockFast as _, true),
         (&SenseRunningStatus as _, true),
+        (&ConfigurationTopology as _, true),
         (&ClockSteering as _, true),
         (&ExtractCpuTime as _, true),
         (&ProgramParameter as _, true),

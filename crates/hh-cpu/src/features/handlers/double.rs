@@ -6,6 +6,9 @@
 //              (C) and others 2013-2021
 // GENERAL3.C   (C) Copyright Roger Bowler, 1994-2012
 //              (C) and others 2013-2021
+// UPT & CFC                (C) Copyright Peter Kuschnerus, 1999-2009
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // Translated to Rust from general2.c, esame.c and general3.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 

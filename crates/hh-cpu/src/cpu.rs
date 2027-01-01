@@ -16,7 +16,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hh_processor::signals::{Port, SignalGroup};
-use hh_processor::{Clock, CpuIdentity, Exit, IgnoreEvents, Observer, Processor};
+use hh_processor::system::System;
+use hh_processor::{Clock, Exit, IgnoreEvents, Observer, Processor};
 use hh_storage::{CpuGroup, MainStorage, Member};
 
 use crate::arch::{Arch, Cr0};
@@ -89,7 +90,7 @@ pub struct Cpu<A: Arch> {
     count: u64,
     pub(crate) timers: Timers,
     pub(crate) clock: Arc<Clock>,
-    identity: CpuIdentity,
+    system: Arc<System>,
     pub(crate) storage: Arc<MainStorage>,
     instructions: Arc<InstructionSet<A>>,
     pub(crate) observer: Box<dyn Observer>,
@@ -106,6 +107,7 @@ impl<A: Arch> Cpu<A> {
         clock: Arc<Clock>,
         instructions: Arc<InstructionSet<A>>,
     ) -> Self {
+        let system = Arc::<System>::default();
         let mut cpu = Self {
             general: [0; 16],
             control: [0; 16],
@@ -124,13 +126,13 @@ impl<A: Arch> Cpu<A> {
             lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
             access_list: AccessListBuffer::default(),
             member: CpuGroup::join(storage.cpus()),
-            port: SignalGroup::join(&Arc::default(), 0),
             halt: None,
             attention: true,
             count: 0,
             timers: Timers::default(),
             clock,
-            identity: CpuIdentity::default(),
+            port: SignalGroup::join(&system.signals, 0),
+            system,
             storage,
             instructions,
             observer: Box::new(IgnoreEvents),
@@ -162,9 +164,14 @@ impl<A: Arch> Cpu<A> {
         self.attention = true;
     }
 
-    /// Returns the data that identifies the CPU.
-    pub fn identity(&self) -> CpuIdentity {
-        self.identity
+    /// Returns the address of the CPU.
+    pub fn cpu_address(&self) -> u16 {
+        self.port.address()
+    }
+
+    /// Returns the data that all CPUs of the machine share.
+    pub fn system(&self) -> &System {
+        &self.system
     }
 
     /// Returns main storage.
@@ -707,18 +714,14 @@ impl<A: Arch> Processor for Cpu<A> {
         self.time_to_interruption()
     }
 
-    fn connect(&mut self, port: Port) {
-        self.identity.address = port.address();
-        port.set_operating(self.halt != Some(Exit::Stopped));
-        self.port = port;
+    fn connect(&mut self, system: &Arc<System>, address: u16) {
+        self.port = SignalGroup::join(&system.signals, address);
+        self.port.set_operating(self.halt != Some(Exit::Stopped));
+        self.system = Arc::clone(system);
     }
 
     fn port(&self) -> &Port {
         &self.port
-    }
-
-    fn set_identity(&mut self, identity: CpuIdentity) {
-        self.identity = identity;
     }
 
     fn instruction_count(&self) -> u64 {

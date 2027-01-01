@@ -3,6 +3,7 @@
 //              (C) and others 2013-2021
 // DECIMAL.C    (C) Copyright Roger Bowler, 1991-2012
 //              (C) and others 2013-2022
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // Translated to Rust from esame.c and decimal.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 

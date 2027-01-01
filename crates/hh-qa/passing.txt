@@ -65,6 +65,7 @@ runtest0
 runtest4
 semipriv
 sigp
+stidp-force
 str-001-cksm
 str-001-clst
 str-001-mvst

@@ -24,6 +24,7 @@ use std::thread;
 use std::time::Duration;
 
 use hh_machine::{Architecture, Machine};
+use hh_processor::system::{Identity, Partition};
 use hh_processor::{Event, Exit, Observer};
 use hh_storage::MainStorage;
 
@@ -275,12 +276,59 @@ impl Runner {
                 let count = count.parse().map_err(unsupported)?;
                 self.machine.set_cpu_count(count).map_err(unsupported)
             }
+            (
+                "cpuverid" | "cpumodel" | "cpuserial" | "lparnum" | "cpuidfmt",
+                [value, options @ ..],
+            ) => self.change_identity(name, value, options),
             // All CPUs are stopped between two tests.
             ("stopall", []) => Ok(()),
             // Messages do not change a result, and no order uses these displays.
-            ("msglvl" | "msglevel" | "psw" | "ipending", _) | ("cpu", [_, "clocks"]) => Ok(()),
+            ("msglvl" | "msglevel" | "psw" | "ipending" | "qcpuid", _) | ("cpu", [_, "clocks"]) => {
+                Ok(())
+            }
             _ => Err(Unsupported(format!("the command {name} {}", without_comment(rest)))),
         }
+    }
+
+    /// Changes the numbers that identify the machine to the program.
+    ///
+    /// - `name`: the command.
+    /// - `value`: the number. It is hexadecimal, but the format of the identification is one
+    ///   decimal digit. The partition number can also be `BASIC`.
+    /// - `options`: the word `FORCE`, which shows the version code in z/Architecture.
+    fn change_identity(
+        &mut self,
+        name: &str,
+        value: &str,
+        options: &[&str],
+    ) -> Result<(), Unsupported> {
+        let mut identity = Identity::clone(&self.machine.identity());
+        if name == "lparnum" && value.eq_ignore_ascii_case("basic") {
+            identity.partition = None;
+        } else {
+            let number = u32::from_str_radix(value, 16).map_err(unsupported)?;
+            match (name, &mut identity.partition) {
+                ("cpuserial", _) => identity.serial = number,
+                ("cpumodel", _) => identity.machine_type = number as u16,
+                ("cpuverid", _) => {
+                    identity.version = number as u8;
+                    identity.always_has_version =
+                        options.iter().any(|option| option.eq_ignore_ascii_case("force"));
+                }
+                ("lparnum", partition) => {
+                    let partition = partition.get_or_insert_with(|| Partition {
+                        number: 0,
+                        name: "HERCULES".to_owned(),
+                        has_long_number: false,
+                    });
+                    partition.number = number as u16;
+                }
+                (_, Some(partition)) => partition.has_long_number = number != 0,
+                (_, None) => {}
+            }
+        }
+        self.machine.set_identity(identity);
+        Ok(())
     }
 
     /// Changes a control register, if requested, and shows all control registers.

@@ -9,7 +9,6 @@ use std::sync::Arc;
 use hh_cpu::format::{Register, VectorRegister};
 use hh_cpu::vector::Vector;
 use hh_cpu::{Arch, Cpu, Esa390, FeatureSet, S370, ZArch};
-use hh_processor::signals::SignalGroup;
 use hh_processor::{Exit, Processor};
 use support::{DONE, Machine, hex, running_psw, wait_psw};
 
@@ -32,9 +31,9 @@ impl<A: Arch> Pair<A> {
         let mut sender = Machine::with_features(&features);
         let instructions = Arc::new(features.build().unwrap());
         let mut target = Cpu::new(Arc::clone(&sender.storage), Arc::default(), instructions);
-        let group = Arc::default();
-        sender.cpu.connect(SignalGroup::join(&group, 2));
-        target.connect(SignalGroup::join(&group, TARGET));
+        let system = Arc::default();
+        sender.cpu.connect(&system, 2);
+        target.connect(&system, TARGET);
         Self { sender, target }
     }
 

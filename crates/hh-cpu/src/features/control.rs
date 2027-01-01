@@ -14,6 +14,9 @@
 
 use super::handlers::{load_control, store_control};
 use crate::access::Access;
+
+use hh_processor::system::IdentityFormat;
+
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
@@ -178,7 +181,13 @@ fn store_for_supervisor<A: Arch, M: crate::operand::Operand>(
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn store_cpu_id<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    store_for_supervisor(cpu, op, cpu.identity().id())
+    let format = match (A::PSW_SIZE, A::HAS_31_BIT_MODE) {
+        (16, _) => IdentityFormat::NoVersion,
+        (_, true) => IdentityFormat::Address,
+        (_, false) => IdentityFormat::Serial,
+    };
+    let id = cpu.system().identity().cpu_id(cpu.cpu_address(), format);
+    store_for_supervisor(cpu, op, id)
 }
 
 /// `STAP`: stores the address of the CPU.
@@ -186,7 +195,7 @@ fn store_cpu_id<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn store_cpu_address<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    store_for_supervisor(cpu, op, cpu.identity().address)
+    store_for_supervisor(cpu, op, cpu.cpu_address())
 }
 
 /// `STPX`: stores the prefix.

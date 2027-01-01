@@ -80,6 +80,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `enhanced-dat-1` | 8 |
 | `sense-running-status` | 9 |
 | `conditional-storage-key` | 10 |
+| `configuration-topology` | 11 |
 | `ipte-range` | 13 |
 | `extended-translation-2` (also in ESA/390) | 16 |
 | `long-displacement` | 18 and 19 |
@@ -118,7 +119,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `signal-processor`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
+The `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -546,6 +547,14 @@ The results are different from Hyperion in these cases:
 - An initial CPU reset cannot add a CPU to the machine.
 
 The order that changes the architecture is not available at this time.
+
+## Information about the machine
+
+`System` in `hh-processor` contains the data that all CPUs of a machine share: the signals, the topology and the `Identity`. The identity contains the names and numbers that the guest can read with `STIDP` and `STSI`. The default values are those of Hyperion, because some guest programs examine them. `Machine::set_identity` changes them.
+
+`STSI` describes the machine, the logical partition, and the topology. Hyperion calculates the speed of the CPU from the instructions that it executed. Here, the speed is a constant, so that the guest gets the same numbers each time.
+
+`PTF` records the polarization, and `STSI` reports it. It has no other effect, because all CPUs get the same host time.
 
 ## Current limits
 
