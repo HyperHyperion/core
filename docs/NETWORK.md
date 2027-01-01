@@ -72,3 +72,12 @@ To measure the speed of the adapters, use this command as an administrator:
 ```sh
 cargo run --release -p hh-host --example receive_rate
 ```
+
+These are results on the computers that run CI on Windows, for packets of 1500 bytes from the host:
+
+| Driver | Wait first | Read first |
+| --- | --- | --- |
+| Wintun | 39,000 packets each second | 73,000 packets each second |
+| TAP-Windows | 12,000 packets each second | 12,000 packets each second |
+
+Thus `Adapter::receive` reads first, and waits only if there is no data. On Linux, the two methods have approximately the same speed.
