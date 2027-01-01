@@ -87,7 +87,7 @@ jobs:
     name: Test (Windows)
     # Only these crates use the files and the network of the host.
     needs: test
-    if: contains(needs.test.outputs.packages, 'hh-devices') || contains(needs.test.outputs.packages, 'hh-system') || needs.test.outputs.packages == '--workspace'
+    if: contains(needs.test.outputs.packages, 'hh-devices') || contains(needs.test.outputs.packages, 'hh-cli') || needs.test.outputs.packages == '--workspace'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
@@ -115,7 +115,7 @@ jobs:
           SELECTED: ${{ needs.test.outputs.packages }}
         run: |
           packages=
-          for crate in hh-host hh-devices hh-system; do
+          for crate in hh-host hh-devices hh-system hh-cli; do
             case " $SELECTED " in *" $crate "*|*--workspace*) packages="$packages -p $crate" ;; esac
           done
           echo "packages=$packages" >> "$GITHUB_OUTPUT"

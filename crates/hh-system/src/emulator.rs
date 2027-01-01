@@ -8,7 +8,7 @@
 use std::error::Error;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, Weak};
 use std::time::{Duration, Instant};
 use std::{fmt, fs};
 
@@ -102,6 +102,8 @@ pub(crate) struct Shared {
     /// The address of the CPU for the commands of the operator.
     target: Mutex<u16>,
     begin: Instant,
+    /// The system ends only one time.
+    end: Once,
 }
 
 /// A running system. All copies of this object control the same system.
@@ -149,6 +151,7 @@ impl Emulator {
             permits_guest_commands: AtomicBool::new(false),
             target: Mutex::new(0),
             begin: Instant::now(),
+            end: Once::new(),
         });
         watcher.lock().unwrap_or_else(PoisonError::into_inner).system = Arc::downgrade(&shared);
         let emulator = Self { shared };
@@ -359,12 +362,15 @@ impl Emulator {
         }
     }
 
-    /// Ends the system. The devices write their last changes to the files. Do not call this from
-    /// a [`Listener`].
+    /// Ends the system. The devices write their last changes to the files. If a different thread
+    /// ends the system at the same time, this function waits for it. Do not call this from a
+    /// [`Listener`].
     pub fn end(&self) {
-        self.shared.engine.end();
-        self.shared.devices.detach_all();
-        self.tell(Event::Ended);
+        self.shared.end.call_once(|| {
+            self.shared.engine.end();
+            self.shared.devices.detach_all();
+            self.tell(Event::Ended);
+        });
     }
 }
 
@@ -423,6 +429,13 @@ impl Emulator {
     /// Returns a description of each device, in the sequence of their numbers.
     pub fn devices(&self) -> Vec<DeviceInfo> {
         self.shared.devices.list()
+    }
+
+    /// Returns the command prefix of a console in the window of the operator.
+    ///
+    /// - `address`: the console.
+    pub fn console_prefix(&self, address: DeviceAddress) -> Option<String> {
+        self.shared.devices.prefix(address)
     }
 
     /// Types a line on a console in the window of the operator.

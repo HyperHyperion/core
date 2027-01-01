@@ -28,6 +28,7 @@ An archive contains:
 - Each program for users.
 - The `LICENSE` file.
 - `SOURCE.txt`, which gives the commit and the address of the source code.
+- `THIRD-PARTY.txt`, which contains the licenses of the third-party libraries.
 
 To make an archive on your computer, use this command:
 
@@ -51,7 +52,10 @@ that has the same processor type and operating system.
 
 ## Third-party libraries
 
-The crates `hh-storage`, `hh-host` and `hh-crypto` use third-party libraries. Their licenses
-permit use in this project, but some of them make it necessary to include the
-license text. Before the first program for users, change `package.py` to add
-these texts to the archive.
+The programs contain third-party libraries. Many of their licenses make it
+necessary to include the license text. [`third_party.py`](../scripts/third_party.py)
+finds the libraries of each target and collects the texts. The `Package` job
+fails if a library has no license text.
+
+Before you add a library, make sure that its license permits use under the Q
+Public License. Do not use a library that is only under the GPL or the AGPL.

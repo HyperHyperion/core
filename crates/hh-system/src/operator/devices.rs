@@ -108,7 +108,9 @@ fn list(context: &Context, arguments: &[&str]) -> Reply {
     let lines = devices.iter().map(|device| {
         let state = if device.is_enabled { "" } else { " (not enabled)" };
         let (class, kind) = (device.class.to_string(), &device.device_type);
-        format!("{} {class:<4} {kind:<6} {}{state}", device.address, device.description)
+        let prefix = device.prefix.as_ref().map(|prefix| format!(" [prefix {prefix}]"));
+        let (description, prefix) = (&device.description, prefix.unwrap_or_default());
+        format!("{} {class:<4} {kind:<6} {description}{prefix}{state}", device.address)
     });
     Ok(lines.collect())
 }

@@ -258,6 +258,32 @@ impl MachineConfig {
         }
     }
 
+    /// Reads a configuration file and writes it in a different format. The result also has
+    /// messages about the parts that the new file does not contain.
+    ///
+    /// - `path`: the name of the file.
+    /// - `format`: the new format.
+    /// - `symbols`: the values of the symbols in the file.
+    pub fn convert(
+        path: &Path,
+        format: Format,
+        symbols: &Symbols,
+    ) -> Result<(String, Vec<String>), ConfigErrors> {
+        let (config, notes) = Self::load(path, symbols)?;
+        let (text, losses) = config.to_text(format);
+        let mut notes: Vec<_> = notes.iter().map(Note::to_string).chain(losses).collect();
+        // The file was readable before. If it is not readable now, only these messages are absent.
+        let old = read_text(path).unwrap_or_default();
+        let mut lines = old.lines().map(str::trim_start);
+        if Format::of(path) != Format::Json && lines.any(is_comment) {
+            notes.push("the new file does not contain the comments".to_owned());
+        }
+        if old.contains("$(") || old.contains("${") {
+            notes.push("the new file contains the values of the symbols at this time".to_owned());
+        }
+        Ok((text, notes))
+    }
+
     /// Writes the configuration as the text of a file. The result also has messages about the
     /// parts that the format cannot show.
     ///
@@ -268,6 +294,13 @@ impl MachineConfig {
             _ => structured::write(self, format),
         }
     }
+}
+
+/// Returns true if a line is a comment.
+///
+/// - `line`: the line, without spaces at the start.
+fn is_comment(line: &str) -> bool {
+    line.starts_with('#') || line.starts_with("* ")
 }
 
 /// Makes the result for one error.

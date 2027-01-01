@@ -15,6 +15,12 @@ HyperHyperion can read four formats. The end of the file name selects the format
 
 You can continue to use the files that you have for Hyperion. For a new file, we recommend TOML, because you can write comments in it and it is easy to change.
 
+To change a file to a different format, use this command:
+
+```sh
+hyperhyperion config convert hercules.cnf machine.toml
+```
+
 ### Hyperion
 
 ```
@@ -180,7 +186,7 @@ In a Hyperion file, a statement that is not in the tables above is also an opera
 
 The arguments of devices and the commands can contain symbols, such as `$(HOME)` or `${PORT=3270}`. In a Hyperion file, all statements can contain them. The text after `=` is the value if the symbol does not have one.
 
-A symbol gets its value from the statement `DEFSYM` in a Hyperion file, or from the environment of the host. HyperHyperion also defines `VERSION`, `HOSTOS`, `HOSTARCH`, `DATE` and `TIME`.
+A symbol gets its value from the statement `DEFSYM` in a Hyperion file, or from the environment of the host. HyperHyperion also defines `VERSION`, `HOSTOS`, `HOSTARCH`, `HOSTNAME`, `DATE` and `TIME`.
 
 The arguments of a device can also contain `$(CUU)`, `$(CCUU)`, `$(DEVN)` and `$(CSS)`. These are the device number with 3 or 4 digits, and the channel set. Use them if one entry describes more than one device.
 
