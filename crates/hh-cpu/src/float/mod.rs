@@ -17,6 +17,7 @@ pub mod binary;
 mod control;
 pub mod decimal;
 pub mod hexadecimal;
+pub mod radix;
 mod rounding;
 pub mod wide;
 

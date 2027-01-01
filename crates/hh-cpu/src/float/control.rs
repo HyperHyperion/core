@@ -108,7 +108,7 @@ impl FloatControl {
         /// The bits of the data-exception code that show a simulated exception.
         const SIMULATED: u8 = 3;
         let signals = *self;
-        *self = Self(new.0 | signals.0 & Self::FLAGS);
+        *self = Self(new.0 | signals.flags());
         // The first exception in this list has priority.
         let Some(exception) = [Invalid, ZeroDivide, Overflow, Underflow, Inexact, Quantum]
             .into_iter()
@@ -135,6 +135,16 @@ impl FloatControl {
     #[inline(always)]
     pub const fn has_flag(self, exception: FloatException) -> bool {
         self.0 >> 16 & exception as u32 != 0
+    }
+
+    /// Returns the register without its flags.
+    pub const fn without_flags(self) -> Self {
+        Self(self.0 & !Self::FLAGS)
+    }
+
+    /// Returns only the flags.
+    pub const fn flags(self) -> u32 {
+        self.0 & Self::FLAGS
     }
 
     /// Sets the flag of an exception.

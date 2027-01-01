@@ -116,6 +116,11 @@ impl Number {
         self.is_nan() && self.significand & HIGH_BIT == 0
     }
 
+    /// Removes the payload of a NaN. A quiet NaN stays quiet.
+    pub fn remove_payload(&mut self) {
+        self.significand &= HIGH_BIT;
+    }
+
     /// Returns the condition code for the sign: 0 for zero, 1 for a minus sign, 2 for a plus
     /// sign, and 3 for a NaN.
     #[inline(always)]
@@ -272,7 +277,7 @@ impl Number {
     ///   one unit of the position that is `bits` after the high bit.
     /// - `rounding`: the rounding method.
     #[inline]
-    fn keep(self, bits: i32, rounding: Rounding) -> (Self, Loss) {
+    pub fn keep(self, bits: i32, rounding: Rounding) -> (Self, Loss) {
         if bits >= 128 || self.kind != Kind::Finite {
             return (self, Loss::Nothing);
         }

@@ -290,7 +290,7 @@ impl Number {
             (true, false) => {
                 // The result has the smallest exponent. No operation prefers it.
                 let zero = Self::finite(negative, 0, S::MIN_EXPONENT);
-                return Exact { is_quotient: true, ..Exact::new(zero, i32::MIN / 2) };
+                return Exact { rule: QuantumRule::Quotient, ..Exact::new(zero, i32::MIN / 2) };
             }
             (true, true) => {}
         }
@@ -319,7 +319,7 @@ impl Number {
             }
         }
         let number = Self::finite(negative, coefficient, exponent);
-        Exact { is_quotient: true, ..Exact::new(number, preferred) }
+        Exact { rule: QuantumRule::Quotient, ..Exact::new(number, preferred) }
     }
 
     /// Removes the digits after the decimal point. The number must be finite.
@@ -391,6 +391,19 @@ impl Number {
         let (mut number, loss) = self.with_exponent(self.exponent + count, method);
         number.remove_carry(digits);
         (number.exponent <= S::MAX_EXPONENT).then_some((number, loss))
+    }
+
+    /// Returns the exponent of the first digit, after the CPU rounds the number. There is no
+    /// limit for the exponent. The number must be finite.
+    ///
+    /// - `S`: the size of the result.
+    /// - `method`: the rounding method.
+    pub fn rounded_exponent<S: DecimalFloat>(self, method: Rounding) -> i32 {
+        let digits = S::PRECISION as i32;
+        let excess = (self.digit_count() - digits).max(0);
+        let (mut number, _) = self.with_exponent(self.exponent + excess, method);
+        number.remove_carry(digits);
+        number.high_exponent()
     }
 
     /// Moves the digits. The exponent does not change.
@@ -637,6 +650,19 @@ impl RoundingOptions {
     }
 }
 
+/// Selects the exact results that cause the quantum exception. A result that is not exact
+/// always causes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QuantumRule {
+    /// The result does not have the preferred exponent.
+    OtherExponent,
+    /// The exponent of the result is larger than the preferred one.
+    LargerExponent,
+    /// The rule for a quotient: the exponent is at a limit of the format, and a different
+    /// format can have a better exponent.
+    Quotient,
+}
+
 /// The result of an operation, before the CPU rounds it.
 #[derive(Clone, Copy, Debug)]
 pub struct Exact {
@@ -644,9 +670,8 @@ pub struct Exact {
     pub number: Number,
     /// The preferred exponent.
     pub preferred: i32,
-    /// True if the number is the result of a division. This operation has a different rule
-    /// for the quantum exception.
-    pub is_quotient: bool,
+    /// The rule for the quantum exception of an exact result.
+    pub rule: QuantumRule,
 }
 
 impl From<Number> for Exact {
@@ -664,7 +689,7 @@ impl Exact {
     /// - `number`: the number.
     /// - `preferred`: the preferred exponent.
     pub const fn new(number: Number, preferred: i32) -> Self {
-        Self { number, preferred, is_quotient: false }
+        Self { number, preferred, rule: QuantumRule::OtherExponent }
     }
 
     /// Makes the result short, and signals the exceptions. Returns a trap if the CPU must not
@@ -744,12 +769,14 @@ impl Exact {
             return Rounded { number, is_scaled: true, trap: Some(trap) };
         }
 
-        let has_other_exponent = if self.is_quotient {
-            let can_be_larger = number.exponent == maximum && number.coefficient % 10 == 0;
-            can_be_larger && number.exponent != preferred
-                || number.exponent == minimum && number.exponent > preferred
-        } else {
-            number.exponent != preferred
+        let has_other_exponent = match self.rule {
+            QuantumRule::OtherExponent => number.exponent != preferred,
+            QuantumRule::LargerExponent => number.exponent > preferred,
+            QuantumRule::Quotient => {
+                let can_be_larger = number.exponent == maximum && number.coefficient % 10 == 0;
+                can_be_larger && number.exponent != preferred
+                    || number.exponent == minimum && number.exponent > preferred
+            }
         };
         let trap = options.signal(control, loss, has_other_exponent).err();
         Rounded { number, is_scaled: false, trap }

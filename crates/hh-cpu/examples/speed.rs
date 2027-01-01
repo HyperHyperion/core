@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 51] = [
+const LOOPS: [Loop; 56] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -119,6 +119,16 @@ const LOOPS: [Loop; 51] = [
     Loop { name: "LXDTR and DXTR", code: "68200A60 68400A68 B3DC0002 B3DC0044 B3D94000" },
     // CDTR 2,4
     Loop { name: "LD and CDTR", code: "68200A60 68400A68 B3E40024" },
+    // LD 4,A50; LLILF 0,function; PFPO. The long binary number has a small exponent.
+    Loop { name: "PFPO, binary to decimal", code: "68400A50 C00F01090688 010A" },
+    // LD 4,A60; LLILF 0,function; PFPO
+    Loop { name: "PFPO, decimal to binary", code: "68400A60 C00F01060988 010A" },
+    // LD 4,A60; LLILF 0,function; PFPO
+    Loop { name: "PFPO, decimal to hex", code: "68400A60 C00F01010988 010A" },
+    // LD 4,A70; LLILF 0,function; PFPO. The extended number has a very large exponent.
+    Loop { name: "PFPO, large binary", code: "68400A70 C00F010A0788 010A" },
+    // LD 4,A78; LLILF 0,function; PFPO. The extended number is approximately 1E-4000.
+    Loop { name: "PFPO, small decimal", code: "68400A78 C00F01070A88 010A" },
     // CDPT 0,A00(8),8; CPDT 0,900(8),8
     Loop { name: "CDPT and CPDT", code: "ED070A0008AE ED07090008AC" },
     // VL 1,0(4); VST 1,0(6)
@@ -151,11 +161,11 @@ const DECIMAL_AREA: (u64, &str) =
     (0xA00, "001234567890123C 000000098765432D 4020206B2020206B2020214B20204040 000000123456789C");
 
 /// Long floating-point numbers, and their address: two hexadecimal, two binary and two decimal
-/// numbers.
+/// numbers, and the first half of an extended binary and an extended decimal number.
 const FLOAT_AREA: (u64, &str) = (
     0xA40,
     "4212345678901234 4198765432109876 3FF5345678901234 4008765432109877 26344D2C0D0C4A3B
-     2238000012345ABC",
+     2238000012345ABC 73FF123456789ABC 0220123456789ABC",
 );
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.
