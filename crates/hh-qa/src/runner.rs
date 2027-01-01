@@ -21,17 +21,16 @@ use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hh_machine::{Architecture, Machine};
 use hh_processor::{Event, Exit, Observer};
+use hh_storage::MainStorage;
 
 use crate::judge::{Judge, Verdict};
 use crate::operand::{StorageOperand, address, storage_size};
 use crate::{Unsupported, without_comment};
 
-/// The number of instructions between two tests of the time limit.
-const BUDGET: u64 = 1_000_000;
 /// The time limit if `runtest` does not give one, in seconds.
 const DEFAULT_SECONDS: f64 = 30.0;
 /// The runner multiplies each time limit by this factor, as `runtest` does.
@@ -135,6 +134,16 @@ struct Runner {
     symbols: HashMap<String, String>,
     judge: Judge,
     line: usize,
+    /// The actions that a script does while the program runs.
+    background: Vec<Action>,
+}
+
+/// An action of a script that runs at the same time as the program.
+enum Action {
+    /// Waits.
+    Pause(Duration),
+    /// Writes bytes to an absolute address.
+    Write(u64, Vec<u8>),
 }
 
 impl Runner {
@@ -148,7 +157,14 @@ impl Runner {
         };
         let programs = Arc::new(Mutex::new(recorder));
         let machine = Machine::new(programs.clone()).map_err(unsupported)?;
-        Ok(Self { machine, programs, symbols: HashMap::new(), judge: Judge::default(), line: 0 })
+        Ok(Self {
+            machine,
+            programs,
+            symbols: HashMap::new(),
+            judge: Judge::default(),
+            line: 0,
+            background: Vec::new(),
+        })
     }
 
     /// Does all lines of a file.
@@ -202,6 +218,7 @@ impl Runner {
             ("sysclear", []) | ("sysreset", ["clear"]) => {
                 self.machine.reset_clear().map_err(unsupported)
             }
+            ("sysreset", []) => self.machine.reset().map_err(unsupported),
             ("archlvl" | "archmode", [name]) => {
                 let architecture: Architecture = name.parse().map_err(unsupported)?;
                 self.machine.set_architecture(architecture).map_err(unsupported)
@@ -224,6 +241,11 @@ impl Runner {
                 self.judge.registers(array::from_fn(|number| cpu.general_register(number)));
                 Ok(())
             }
+            // The scripts use this command only when address translation is off.
+            ("v", _) => {
+                self.storage(rest, |machine, address| machine.cpu().absolute_address(address))
+            }
+            ("cr", change) => self.control_register(change),
             ("runtest", arguments) => self.run_test(arguments),
             ("defsym", [name, value]) => {
                 self.symbols.insert((*name).to_owned(), (*value).to_owned());
@@ -235,6 +257,7 @@ impl Runner {
                 self.line = line;
                 Ok(())
             }
+            ("script", [file, "&"]) => self.background_script(Path::new(file)),
             ("ostailor", [system]) => {
                 self.programs().mask = match *system {
                     "null" => u64::MAX,
@@ -248,10 +271,60 @@ impl Runner {
                 self.programs().permits_commands = options.contains(&"enable");
                 Ok(())
             }
-            // The machine has one CPU. Messages do not change a result.
-            ("numcpu", ["1"]) | ("msglvl" | "msglevel", _) => Ok(()),
+            ("numcpu", [count]) => {
+                let count = count.parse().map_err(unsupported)?;
+                self.machine.set_cpu_count(count).map_err(unsupported)
+            }
+            // All CPUs are stopped between two tests.
+            ("stopall", []) => Ok(()),
+            // Messages do not change a result, and no order uses these displays.
+            ("msglvl" | "msglevel" | "psw" | "ipending", _) | ("cpu", [_, "clocks"]) => Ok(()),
             _ => Err(Unsupported(format!("the command {name} {}", without_comment(rest)))),
         }
+    }
+
+    /// Changes a control register, if requested, and shows all control registers.
+    ///
+    /// - `change`: nothing, or `register=value`. The register is decimal, and the value is
+    ///   hexadecimal.
+    fn control_register(&mut self, change: &[&str]) -> Result<(), Unsupported> {
+        if let [change] = change {
+            let (register, value) =
+                change.split_once('=').ok_or_else(|| Unsupported(format!("cr {change}")))?;
+            let register = register.parse().ok().filter(|&register| register < 16);
+            let register = register.ok_or_else(|| Unsupported(format!("cr {change}")))?;
+            let value = u64::from_str_radix(value, 16).map_err(unsupported)?;
+            self.machine.cpu_mut().change_control_register(register, value);
+        }
+        let cpu = self.machine.cpu();
+        self.judge.control_registers(array::from_fn(|number| cpu.control_register(number)));
+        Ok(())
+    }
+
+    /// Reads a script that runs at the same time as the program. Such a script can only
+    /// wait and change main storage.
+    ///
+    /// - `path`: the file.
+    fn background_script(&mut self, path: &Path) -> Result<(), Unsupported> {
+        let text = fs::read_to_string(path)
+            .map_err(|e| unsupported(format!("{}: {e}", path.display())))?;
+        for line in text.lines() {
+            let line = self.replace_symbols(without_comment(line).trim());
+            let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+            let action = match (name, StorageOperand::parse(rest)) {
+                ("", _) => continue,
+                ("pause", _) => {
+                    let seconds = rest.trim().parse().map_err(unsupported)?;
+                    Action::Pause(Duration::try_from_secs_f64(seconds).map_err(unsupported)?)
+                }
+                ("r", Some(StorageOperand::Change { start, data })) => {
+                    Action::Write(self.machine.cpu().absolute_address(start), data)
+                }
+                _ => return Err(Unsupported(format!("the line {line} at the same time"))),
+            };
+            self.background.push(action);
+        }
+        Ok(())
     }
 
     /// Returns the recorder of program interruptions.
@@ -301,7 +374,7 @@ impl Runner {
         Ok(())
     }
 
-    /// Starts the CPU and waits until it stops, or until the time limit.
+    /// Starts the first CPU and waits until all CPUs stop, or until the time limit.
     ///
     /// - `arguments`: a start method and a time limit in seconds. Both are
     ///   optional.
@@ -324,21 +397,12 @@ impl Runner {
                 self.machine.cpu_mut().restart();
             }
         }
-        let begin = Instant::now();
-        let exit = loop {
-            let exit = self.machine.cpu_mut().run(BUDGET);
-            let remaining = limit.saturating_sub(begin.elapsed());
-            match exit {
-                _ if remaining.is_zero() => break exit,
-                Exit::Budget => {}
-                Exit::Wait { interruptible: true } => match self.machine.cpu().wait_time() {
-                    Some(time) => thread::sleep(time.min(remaining)),
-                    // Nothing can end the wait, so do not use the full time limit.
-                    None => break exit,
-                },
-                _ => break exit,
-            }
-        };
+        let actions = std::mem::take(&mut self.background);
+        let storage = Arc::clone(self.machine.storage());
+        let exits = thread::scope(|scope| {
+            scope.spawn(move || perform(&actions, &storage));
+            self.machine.run(limit)
+        });
 
         let (program, commands) = {
             let mut programs = self.programs();
@@ -349,13 +413,14 @@ impl Runner {
             let instruction = self.instruction(interruption);
             self.judge.program_interruption(interruption.code, instruction);
         }
-        match exit {
-            Exit::Wait { interruptible: false } => {
-                self.judge.wait_state(&self.machine.cpu().psw());
+        for (exit, cpu) in exits.into_iter().zip(self.machine.cpus()) {
+            match exit {
+                Exit::Stopped => {}
+                Exit::Wait { interruptible: false } => self.judge.wait_state(&cpu.psw()),
+                Exit::ProgramLoop => self.judge.program_loop(),
+                Exit::Budget | Exit::Wait { interruptible: true } => self.judge.timeout(),
+                Exit::Unsupported(function) => return Err(Unsupported(function.to_owned())),
             }
-            Exit::ProgramLoop => self.judge.program_loop(),
-            Exit::Budget | Exit::Wait { interruptible: true } => self.judge.timeout(),
-            Exit::Unsupported(function) => return Err(Unsupported(function.to_owned())),
         }
         Ok(())
     }
@@ -393,6 +458,21 @@ impl Runner {
         let storage = self.machine.storage();
         storage.read(prefix + first + (index * length) as u64, &mut psw).map_err(unsupported)?;
         storage.write(prefix + restart, &psw).map_err(unsupported)
+    }
+}
+
+/// Does the actions of a script at the same time as the program.
+///
+/// - `actions`: the actions.
+/// - `storage`: main storage.
+fn perform(actions: &[Action], storage: &MainStorage) {
+    for action in actions {
+        match action {
+            Action::Pause(time) => thread::sleep(*time),
+            // The program does not get the data if the address is not correct. Thus the
+            // test fails.
+            Action::Write(address, data) => drop(storage.write(*address, data)),
+        }
     }
 }
 

@@ -37,6 +37,7 @@ pub mod packed;
 mod program;
 mod psw;
 pub mod search;
+mod signals;
 mod space;
 mod timer;
 mod tracing;

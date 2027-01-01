@@ -78,6 +78,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `dat-enhancement-1` | 3 |
 | `asn-and-lx-reuse` | 6 |
 | `enhanced-dat-1` | 8 |
+| `sense-running-status` | 9 |
 | `conditional-storage-key` | 10 |
 | `ipte-range` | 13 |
 | `extended-translation-2` (also in ESA/390) | 16 |
@@ -115,9 +116,9 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `neural-network-assist` | 165 |
 | `bear-enhancement` | 193 |
 
-Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
+Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
+The `signal-processor`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -520,9 +521,35 @@ The results are different from Hyperion in these cases. The z/Architecture manua
 
 The function `STOU` has no effect, because this CPU is not in a virtual machine. `LPP` only examines its operand, because this CPU does not measure programs.
 
+## Signals between CPUs
+
+The feature `signal-processor` contains `SIGP`. A CPU does not change the state of a different CPU. It puts the signal into the mailbox of that CPU, and the CPU that owns the mailbox does the work between two instructions. Thus the registers of a CPU need no lock.
+
+`SignalGroup` in `hh-processor` connects the CPUs of a machine. Each CPU has a `Port`, with functions to send and to receive signals:
+
+| Signal | Work |
+| --- | --- |
+| Orders, such as start, stop, restart, reset and store status | The run loop does the order. Until then, most signals to this CPU get condition code 2. |
+| External call and emergency signal | The CPU does an external interruption. Its priority is higher than that of the timers. |
+| Sense | The sender reads the state from the mailbox. |
+
+The run loop examines its mailbox when it examines the timers. This test reads one atomic number, and uses no lock.
+
+A CPU is in the stopped state after a reset. `Processor::run` then returns `Exit::Stopped`, until `Processor::start`, `Processor::restart` or a signal starts the CPU.
+
+`Machine::run` in `hh-machine` uses one host thread for each CPU. A CPU that cannot continue waits for a signal, and uses no host time. The run ends when all CPUs wait and no signal is pending, or at the time limit.
+
+The results are different from Hyperion in these cases:
+
+- In Hyperion, a CPU stops when it loads a PSW for a wait state that permits no interruptions. Here, the CPU stays in the operating state, as the Principles of Operation tells.
+- Hyperion gives condition code 2 if two CPUs execute `SIGP` at the same time. Here, this is not necessary.
+- An initial CPU reset cannot add a CPU to the machine.
+
+The order that changes the architecture is not available at this time.
+
 ## Current limits
 
-- The clock comparator, the CPU timer and the interval timer cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
+- The clock comparator, the CPU timer, the interval timer and the signals of CPUs cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
 - The CPU does not contain expanded storage. Thus `MVPG` can move a page only if the page is in main storage.
 - The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 

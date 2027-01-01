@@ -11,22 +11,29 @@
 use std::error::Error;
 use std::fmt;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use hh_cpu::{Esa390, FeatureError, FeatureSet, S370, ZArch};
-use hh_processor::{Clock, Observer, Processor};
+use hh_processor::signals::SignalGroup;
+use hh_processor::{Clock, Exit, Observer, Processor};
 use hh_storage::MainStorage;
 
 use crate::architecture::Architecture;
 use crate::model::Model;
+use crate::run::run;
 
 /// The size of main storage in a new machine, in bytes.
 const DEFAULT_STORAGE_SIZE: u64 = 2 << 20;
+/// The largest number of CPUs.
+const MAX_CPUS: usize = 128;
 
 /// The operator requested a configuration that is not possible.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MachineError {
     /// The architecture does not permit this size of main storage.
     StorageSize(u64),
+    /// The machine cannot have this number of CPUs.
+    CpuCount(usize),
     /// The selection of CPU features is not correct.
     Feature(FeatureError),
 }
@@ -35,6 +42,7 @@ impl fmt::Display for MachineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::StorageSize(size) => write!(f, "main storage cannot have {size} bytes"),
+            Self::CpuCount(count) => write!(f, "the machine cannot have {count} CPUs"),
             Self::Feature(error) => error.fmt(f),
         }
     }
@@ -48,19 +56,22 @@ impl From<FeatureError> for MachineError {
     }
 }
 
-/// One guest machine. At this time, it has one CPU.
+/// One guest machine.
 pub struct Machine {
     architecture: Architecture,
     /// The model for each architecture, in the sequence of [`Architecture`].
     models: [Box<dyn Model>; 3],
     storage: Arc<MainStorage>,
     clock: Arc<Clock>,
-    cpu: Box<dyn Processor>,
+    /// The CPUs. The number of an element is the address of the CPU. There is always one.
+    cpus: Vec<Box<dyn Processor>>,
+    /// Connects the CPUs.
+    signals: Arc<SignalGroup>,
     observer: Arc<Mutex<dyn Observer>>,
 }
 
 impl Machine {
-    /// Makes a machine for z/Architecture, with 2 MB of main storage.
+    /// Makes a machine for z/Architecture, with one CPU and 2 MB of main storage.
     ///
     /// - `observer`: receives the events of each CPU that the machine makes.
     pub fn new(observer: Arc<Mutex<dyn Observer>>) -> Result<Self, MachineError> {
@@ -72,10 +83,10 @@ impl Machine {
         ];
         let storage = new_storage(DEFAULT_STORAGE_SIZE)?;
         let clock = Arc::new(Clock::default());
-        let model = &models[architecture as usize];
-        let mut cpu = model.build(Arc::clone(&storage), Arc::clone(&clock))?;
-        cpu.observe(Box::new(Arc::clone(&observer)));
-        Ok(Self { architecture, models, storage, clock, cpu, observer })
+        let (cpus, signals) = (Vec::new(), Arc::default());
+        let mut machine = Self { architecture, models, storage, clock, cpus, signals, observer };
+        machine.set_cpu_count(1)?;
+        Ok(machine)
     }
 
     /// Returns the architecture.
@@ -84,18 +95,43 @@ impl Machine {
     }
 
     /// Returns main storage.
-    pub fn storage(&self) -> &MainStorage {
+    pub fn storage(&self) -> &Arc<MainStorage> {
         &self.storage
     }
 
-    /// Returns the CPU, to read its state.
+    /// Returns the CPU with the address zero, to read its state.
     pub fn cpu(&self) -> &dyn Processor {
-        &*self.cpu
+        &*self.cpus[0]
     }
 
-    /// Returns the CPU, to operate it.
+    /// Returns the CPU with the address zero, to operate it.
     pub fn cpu_mut(&mut self) -> &mut dyn Processor {
-        &mut *self.cpu
+        &mut *self.cpus[0]
+    }
+
+    /// Returns all CPUs, in the sequence of their addresses.
+    pub fn cpus(&self) -> &[Box<dyn Processor>] {
+        &self.cpus
+    }
+
+    /// Lets the CPUs execute instructions, each in its own host thread. It returns when no
+    /// CPU can continue, or after the time limit. The result tells for each CPU why it
+    /// ended. [`Exit::Budget`] means that the CPU can continue.
+    ///
+    /// - `limit`: the time limit.
+    pub fn run(&mut self, limit: Duration) -> Vec<Exit> {
+        run(&mut self.cpus, &self.signals, limit)
+    }
+
+    /// Changes the number of CPUs. This does an initial CPU reset of each CPU. The general
+    /// registers of the CPUs that stay do not change.
+    ///
+    /// - `count`: the number of CPUs.
+    pub fn set_cpu_count(&mut self, count: usize) -> Result<(), MachineError> {
+        if !(1..=MAX_CPUS).contains(&count) {
+            return Err(MachineError::CpuCount(count));
+        }
+        self.replace_cpus(count, self.architecture, Arc::clone(&self.storage))
     }
 
     /// Changes the architecture and does an initial CPU reset. Main storage and
@@ -108,7 +144,7 @@ impl Machine {
         let size = self.storage.size().clamp(*sizes.start(), *sizes.end());
         let storage =
             if size == self.storage.size() { self.storage.clone() } else { new_storage(size)? };
-        self.replace_cpu(architecture, storage)
+        self.replace_cpus(self.cpus.len(), architecture, storage)
     }
 
     /// Replaces main storage. The new storage contains zeros.
@@ -118,7 +154,7 @@ impl Machine {
         if !self.architecture.storage_sizes().contains(&size) {
             return Err(MachineError::StorageSize(size));
         }
-        self.replace_cpu(self.architecture, new_storage(size)?)
+        self.replace_cpus(self.cpus.len(), self.architecture, new_storage(size)?)
     }
 
     /// Turns a CPU feature on or off, in the current architecture. This does an
@@ -128,40 +164,57 @@ impl Machine {
     /// - `on`: the new state.
     pub fn set_feature(&mut self, name: &str, on: bool) -> Result<(), MachineError> {
         self.models[self.architecture as usize].set_feature(name, on)?;
-        self.replace_cpu(self.architecture, Arc::clone(&self.storage))
+        self.replace_cpus(self.cpus.len(), self.architecture, Arc::clone(&self.storage))
     }
 
-    /// Does a system reset clear. It clears main storage, the storage keys and
-    /// all registers. A z/Architecture machine changes to ESA/390.
-    pub fn reset_clear(&mut self) -> Result<(), MachineError> {
+    /// Does a system reset. It stops and resets all CPUs. A z/Architecture machine changes to
+    /// ESA/390.
+    pub fn reset(&mut self) -> Result<(), MachineError> {
         if self.architecture == Architecture::ZArch {
-            self.set_architecture(Architecture::Esa390)?;
+            return self.set_architecture(Architecture::Esa390);
         }
-        self.cpu.initial_reset();
-        for register in 0..16 {
-            self.cpu.set_general_register(register, 0);
+        self.cpus.iter_mut().for_each(|cpu| cpu.reset());
+        Ok(())
+    }
+
+    /// Does a system reset, and clears main storage, the storage keys and all registers.
+    pub fn reset_clear(&mut self) -> Result<(), MachineError> {
+        self.reset()?;
+        for cpu in &mut self.cpus {
+            cpu.initial_reset();
+            for register in 0..16 {
+                cpu.set_general_register(register, 0);
+            }
         }
         self.storage.clear();
         Ok(())
     }
 
-    /// Replaces the CPU. The general registers do not change. If the function
+    /// Replaces the CPUs. The general registers do not change. If the function
     /// returns an error, the machine does not change.
     ///
-    /// - `architecture`: the architecture of the new CPU.
-    /// - `storage`: the main storage of the new CPU.
-    fn replace_cpu(
+    /// - `count`: the number of new CPUs.
+    /// - `architecture`: the architecture of the new CPUs.
+    /// - `storage`: the main storage of the new CPUs.
+    fn replace_cpus(
         &mut self,
+        count: usize,
         architecture: Architecture,
         storage: Arc<MainStorage>,
     ) -> Result<(), MachineError> {
         let model = &self.models[architecture as usize];
-        let mut cpu = model.build(Arc::clone(&storage), Arc::clone(&self.clock))?;
-        cpu.observe(Box::new(Arc::clone(&self.observer)));
-        for register in 0..16 {
-            cpu.set_general_register(register, self.cpu.general_register(register));
+        let mut cpus = model.build(count, &storage, &self.clock)?;
+        // The addresses agree with `MAX_CPUS`.
+        for (address, cpu) in (0..).zip(&mut cpus) {
+            cpu.connect(SignalGroup::join(&self.signals, address));
+            cpu.observe(Box::new(Arc::clone(&self.observer)));
         }
-        (self.architecture, self.storage, self.cpu) = (architecture, storage, cpu);
+        for (new, old) in cpus.iter_mut().zip(&self.cpus) {
+            for register in 0..16 {
+                new.set_general_register(register, old.general_register(register));
+            }
+        }
+        (self.architecture, self.storage, self.cpus) = (architecture, storage, cpus);
         Ok(())
     }
 }

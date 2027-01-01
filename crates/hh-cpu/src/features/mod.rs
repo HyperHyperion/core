@@ -47,6 +47,7 @@ pub mod parsing_enhancement;
 pub mod perform_locked_operation;
 pub mod program_status;
 pub mod relative_immediate;
+pub mod signal_processor;
 pub mod storage_key;
 pub mod string_instruction;
 pub mod tracing;
@@ -114,6 +115,7 @@ pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
 pub use program_status::{BreakingEventAddress, ProgramParameter};
 pub use relative_immediate::RelativeImmediate;
+pub use signal_processor::{SenseRunningStatus, SignalProcessor};
 pub use storage_key::{
     ConditionalStorageKey, InsertReferenceBitsMultiple, ResetReferenceBitsMultiple, StorageKey2K,
     StorageKeyExtended,
@@ -145,6 +147,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&DualAddressSpace, true),
         (&Timing, true),
         (&StorageKey2K, true),
+        (&SignalProcessor, true),
         (&StorageKeyExtended, false),
         (&RelativeImmediate, false),
         (&BimodalAddressing, false),
@@ -184,6 +187,7 @@ fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&AddressTranslation, true),
         (&BroadcastPurging, true),
         (&PageLock, true),
+        (&SignalProcessor, true),
         (&AddressSpaceControl, true),
         (&AddressSpaceControlFast, true),
         (&Timing, true),
@@ -258,6 +262,7 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&DecimalFloatPacked as _, true),
         (&FloatSupportEnhancement as _, true),
         (&StoreClockFast as _, true),
+        (&SenseRunningStatus as _, true),
         (&ClockSteering as _, true),
         (&ExtractCpuTime as _, true),
         (&ProgramParameter as _, true),

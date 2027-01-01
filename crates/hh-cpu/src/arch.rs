@@ -210,6 +210,10 @@ impl Cr0 {
     pub const SSM_SUPPRESSION: u64 = 0x4000_0000;
     /// A program in the problem state can read the PSW key.
     pub const EXTRACTION_AUTHORITY: u64 = 0x0800_0000;
+    /// The mask for the emergency-signal interruption.
+    pub const EMERGENCY_SIGNAL: u64 = 0x4000;
+    /// The mask for the external-call interruption.
+    pub const EXTERNAL_CALL: u64 = 0x2000;
     /// The mask for the clock-comparator interruption.
     pub const CLOCK_COMPARATOR: u64 = 0x0800;
     /// The mask for the CPU-timer interruption.

@@ -3,7 +3,7 @@
 //! The guest machine.
 //!
 //! A [`Machine`] holds the parts of one guest system: main storage, the
-//! architecture, the CPU features and the CPU. It has the functions that an
+//! architecture, the CPU features and the CPUs. It has the functions that an
 //! operator uses, such as reset, restart and a change of the architecture.
 //!
 //! The machine selects an architecture while it runs, but the interpreter
@@ -13,6 +13,7 @@
 mod architecture;
 mod machine;
 mod model;
+mod run;
 
 pub use architecture::{Architecture, UnknownArchitecture};
 pub use machine::{Machine, MachineError};

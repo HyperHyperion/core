@@ -11,12 +11,14 @@
 
 mod clock;
 pub mod code_page;
+pub mod signals;
 mod steering;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 pub use clock::{Clock, ClockState};
+use signals::Port;
 pub use steering::{Episode, Steering};
 
 /// The reason why [`Processor::run`] returned.
@@ -30,6 +32,8 @@ pub enum Exit {
         /// operator must restart the CPU.
         interruptible: bool,
     },
+    /// The CPU is in the stopped state. The operator or a different CPU can start it.
+    Stopped,
     /// Each program interruption causes a new program interruption. The CPU
     /// cannot continue.
     ProgramLoop,
@@ -129,8 +133,12 @@ pub trait Processor: Send {
     /// Returns the name of the architecture, for example `z/Arch`.
     fn architecture(&self) -> &'static str;
 
+    /// Does a CPU reset. It deletes the pending interruptions and stops the CPU, but does not
+    /// change the PSW and the registers.
+    fn reset(&mut self);
+
     /// Does an initial CPU reset. It clears the PSW, the prefix and the control
-    /// registers. It does not change the general registers.
+    /// registers, and stops the CPU. It does not change the general registers.
     fn initial_reset(&mut self);
 
     /// Does a restart interruption. The CPU can then run again.
@@ -147,6 +155,16 @@ pub trait Processor: Send {
     /// Returns the time until a timer can end the wait state. It returns `None` if
     /// no timer can end it.
     fn wait_time(&self) -> Option<Duration>;
+
+    /// Connects the CPU to the other CPUs of the machine.
+    ///
+    /// - `port`: receives the signals of the other CPUs. Its address becomes the address of
+    ///   the CPU.
+    fn connect(&mut self, port: Port);
+
+    /// Returns the connection to the other CPUs. Use [`Port::wait`] when the CPU cannot
+    /// continue.
+    fn port(&self) -> &Port;
 
     /// Changes the data that identifies the CPU to the guest.
     ///
@@ -166,6 +184,18 @@ pub trait Processor: Send {
     /// - `register`: the register number, 0 to 15.
     /// - `value`: the new value.
     fn set_general_register(&mut self, register: usize, value: u64);
+
+    /// Returns a control register, as 64 bits.
+    ///
+    /// - `register`: the register number, 0 to 15.
+    fn control_register(&self, register: usize) -> u64;
+
+    /// Changes a control register. The CPU ignores the bits that its architecture does not
+    /// have.
+    ///
+    /// - `register`: the register number, 0 to 15.
+    /// - `value`: the new value.
+    fn change_control_register(&mut self, register: usize, value: u64);
 
     /// Changes a real address into an absolute address.
     ///
