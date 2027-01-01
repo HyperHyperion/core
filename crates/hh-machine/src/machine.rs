@@ -262,6 +262,7 @@ impl Machine {
             }
         }
         self.storage.clear();
+        self.system.renew_wrapping_keys();
         Ok(())
     }
 

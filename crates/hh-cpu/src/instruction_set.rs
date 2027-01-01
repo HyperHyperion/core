@@ -98,6 +98,9 @@ pub struct InstructionSet<A: Arch> {
     sixth: Box<[[Execute<A>; 0x100]; SIXTH_BYTE_GROUPS.len()]>,
     entries: BTreeMap<Opcode, Entry>,
     facilities: [u64; 4],
+    /// The function codes of each instruction that has them. There are only a few such
+    /// instructions.
+    functions: Vec<(Opcode, u128)>,
 }
 
 impl<A: Arch> InstructionSet<A> {
@@ -120,6 +123,15 @@ impl<A: Arch> InstructionSet<A> {
     /// - `bit`: the number of the facility.
     pub fn has_facility(&self, bit: u16) -> bool {
         self.facilities[usize::from(bit / 64)] << (bit % 64) >> 63 != 0
+    }
+
+    /// Returns the function codes of an instruction that the features supply. Function code
+    /// 0 is the high bit. This is also the result of the query function.
+    ///
+    /// - `opcode`: the operation code.
+    pub fn functions(&self, opcode: Opcode) -> u128 {
+        let entry = self.functions.iter().find(|(instruction, _)| *instruction == opcode);
+        entry.map_or(0, |&(_, functions)| functions)
     }
 
     /// Returns the mnemonic of an instruction and the name of its feature. It
@@ -176,6 +188,7 @@ impl<A: Arch> Installer<A> {
                 sixth: Box::new([[not_installed; 0x100]; SIXTH_BYTE_GROUPS.len()]),
                 entries: BTreeMap::new(),
                 facilities: [0; 4],
+                functions: Vec::new(),
             },
             feature: "",
             conflict: None,
@@ -218,6 +231,20 @@ impl<A: Arch> Installer<A> {
             });
         }
         self.place(opcode, decode_and_execute::<A, F, H>);
+    }
+
+    /// Adds functions to an instruction that a function code in a register controls. The
+    /// instruction and its functions can be in different features.
+    ///
+    /// - `opcode`: the operation code.
+    /// - `codes`: the function codes: 0 to 127.
+    pub fn add_functions(&mut self, opcode: Opcode, codes: &[u8]) {
+        let bits = codes.iter().fold(0, |bits, code| bits | 1 << (127 - code));
+        let functions = &mut self.set.functions;
+        match functions.iter_mut().find(|(instruction, _)| *instruction == opcode) {
+            Some((_, installed)) => *installed |= bits,
+            None => functions.push((opcode, bits)),
+        }
     }
 
     /// Writes a function into the table.
