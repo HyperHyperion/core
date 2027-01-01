@@ -76,9 +76,17 @@ impl LongOperand {
     /// - `count`: the number of bytes that the instruction processed. It is not
     ///   more than the length.
     pub fn advance<A: Arch>(&mut self, cpu: &mut Cpu<A>, count: u64) {
+        self.skip(cpu, count);
+        self.write(cpu);
+    }
+
+    /// Moves the start of the operand, but does not change the registers.
+    ///
+    /// - `cpu`: the CPU that executes the instruction.
+    /// - `count`: the number of bytes. It is not more than the length.
+    pub fn skip<A: Arch>(&mut self, cpu: &Cpu<A>, count: u64) {
         self.address = cpu.wrap(self.address.wrapping_add(count));
         self.length -= count;
-        self.write(cpu);
     }
 
     /// Writes the address and the length to the registers.

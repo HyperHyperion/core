@@ -3,6 +3,7 @@
 CLCL
 CLCLE-01-unaligned-buffers
 CLCLE-02-unaligned-buffers
+CMPSC
 CU12-02-performance
 CU14-02-performance
 CUSE-01-basic

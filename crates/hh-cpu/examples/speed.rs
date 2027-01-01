@@ -37,7 +37,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 17] = [
+const LOOPS: [Loop; 20] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -65,6 +65,16 @@ const LOOPS: [Loop; 17] = [
     Loop { name: "CU12, 2000 bytes, mixed", code: "1884 41900FFF A5AF8000 41B007D0 B2A7008A" },
     // LR 8,4; LA 9,4095; LR 10,6; LA 11,1000; CU14 8,10
     Loop { name: "CU14, 1000 bytes", code: "1884 41900FFF 18A6 41B003E8 B9B0008A" },
+    // LA 1,0(,4); SR 2,2; LA 3,0(,6); CFC 7FE
+    Loop { name: "CFC, 2048 bytes", code: "41104000 1B22 41306000 B21A07FE" },
+    // LA 0,0; SR 2,2; PLO 2,0(4),2,0(6): compare and load
+    Loop { name: "PLO, 4 bytes", code: "41000000 1B22 EE2240006000" },
+    // LLILL 0,0x1000; LA 1,0(,6); LR 8,4; LA 9,4095; LLILL 10,0x8000; LA 11,2000;
+    // CMPSC 8,10. The dictionary has symbols of one character only.
+    Loop {
+        name: "CMPSC, 2000 bytes",
+        code: "A50F1000 41106000 1884 41900FFF A5AF8000 41B007D0 B263008A",
+    },
 ];
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.

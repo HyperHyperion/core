@@ -179,6 +179,25 @@ impl<A: Arch> Cpu<A> {
         self.set_register(register.next(), value as u32);
     }
 
+    /// Reads two 64-bit registers as one number.
+    ///
+    /// - `register`: the register with the high part. The low part is in the next
+    ///   register.
+    pub fn quadword_register(&self, register: Register) -> u128 {
+        u128::from(self.register::<u64>(register)) << 64
+            | u128::from(self.register::<u64>(register.next()))
+    }
+
+    /// Writes one number to two 64-bit registers.
+    ///
+    /// - `register`: the register for the high part. The low part goes to the next
+    ///   register.
+    /// - `value`: the number.
+    pub fn set_quadword_register(&mut self, register: Register, value: u128) {
+        self.set_register(register, (value >> 64) as u64);
+        self.set_register(register.next(), value as u64);
+    }
+
     /// Reads the low part of a control register.
     ///
     /// - `W`: the part that the instruction reads.

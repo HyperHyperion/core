@@ -77,6 +77,50 @@ impl Span {
     }
 }
 
+/// The blocks that one instruction accessed.
+///
+/// An instruction that accesses the same blocks many times examines access to each of
+/// them one time only. Make a new value for each instruction, because a different
+/// instruction can change the rules for access.
+///
+/// - `COUNT`: the maximum number of blocks. Use the number of blocks in the operand.
+#[derive(Clone, Copy, Debug)]
+pub struct Blocks<const COUNT: usize> {
+    access: Access,
+    /// The logical address and the absolute address of each block.
+    blocks: [(u64, u64); COUNT],
+}
+
+impl<const COUNT: usize> Blocks<COUNT> {
+    /// Makes an empty list.
+    ///
+    /// - `access`: the type of access to all blocks.
+    pub fn new(access: Access) -> Self {
+        // No block has an odd address.
+        Self { access, blocks: [(1, 0); COUNT] }
+    }
+
+    /// Changes a logical address into an absolute address. It examines access if the
+    /// block is not in the list.
+    ///
+    /// - `cpu`: the CPU that executes the instruction.
+    /// - `address`: the logical address.
+    #[inline(always)]
+    pub fn absolute<A: Arch>(&mut self, cpu: &mut Cpu<A>, address: u64) -> Result<u64, Trap> {
+        // Some protection rules apply to only a part of the first two blocks.
+        if address < 0x2000 {
+            return cpu.translate(address, self.access);
+        }
+        let offset = cpu.block_offset(address);
+        let block = address - offset;
+        let known = &mut self.blocks[(block / Cpu::<A>::BLOCK_SIZE) as usize % COUNT];
+        if known.0 != block {
+            *known = (block, cpu.translate(block, self.access)?);
+        }
+        Ok(known.1 + offset)
+    }
+}
+
 impl<A: Arch> Cpu<A> {
     /// The number of bytes in the block that one storage key controls.
     const BLOCK_SIZE: u64 = match A::KEY_BLOCK {

@@ -34,8 +34,8 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use portable_atomic::AtomicU128;
 
-use crate::StorageKeys;
 use crate::block::{self, Block};
+use crate::{ProgramLocks, StorageKeys};
 
 /// The number of bytes in a page frame.
 pub const PAGE_SIZE: u64 = 4096;
@@ -182,6 +182,7 @@ pub struct MainStorage {
     layout: Layout,
     size: u64,
     keys: StorageKeys,
+    locks: ProgramLocks,
 }
 
 // SAFETY: `MainStorage` owns its allocation, and changes it only with atomic operations.
@@ -203,7 +204,13 @@ impl MainStorage {
         // SAFETY: The size is not zero.
         let base = unsafe { alloc_zeroed(layout) };
         let Some(base) = NonNull::new(base) else { handle_alloc_error(layout) };
-        Ok(Self { base, layout, size, keys: StorageKeys::new(size) })
+        Ok(Self {
+            base,
+            layout,
+            size,
+            keys: StorageKeys::new(size),
+            locks: ProgramLocks::default(),
+        })
     }
 
     /// Returns the number of bytes in main storage.
@@ -214,6 +221,11 @@ impl MainStorage {
     /// Returns the storage keys.
     pub fn keys(&self) -> &StorageKeys {
         &self.keys
+    }
+
+    /// Returns the locks of `PERFORM LOCKED OPERATION`.
+    pub fn program_locks(&self) -> &ProgramLocks {
+        &self.locks
     }
 
     /// Returns the host address of a guest range, if storage contains all of it.
