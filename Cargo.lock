@@ -3,5 +3,17 @@
 version = 4
 
 [[package]]
+name = "hh-cpu"
+version = "0.1.0"
+dependencies = [
+ "hh-processor",
+ "hh-storage",
+]
+
+[[package]]
+name = "hh-processor"
+version = "0.1.0"
+
+[[package]]
 name = "hh-storage"
 version = "0.1.0"

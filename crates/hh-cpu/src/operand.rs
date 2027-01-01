@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: QPL-1.0
+
+//! The integer types that instructions use as operands.
+//!
+//! An instruction handler is generic. These types tell it the size of its
+//! operand, and how to extend the operand to the size of a register. For
+//! example, `AGF` adds an `i32` operand to a `u64` register, and `ALGF` adds a
+//! `u32` operand.
+
+use hh_storage::{Addressing, MainStorage};
+
+/// An integer in storage, in a register or in an instruction.
+pub trait Operand: Copy + 'static {
+    /// The number of bytes.
+    const SIZE: u64;
+
+    /// Loads the integer from storage.
+    ///
+    /// - `storage`: main storage.
+    /// - `address`: the absolute address of the first byte.
+    fn load(storage: &MainStorage, address: u64) -> Result<Self, Addressing>;
+
+    /// Stores the integer.
+    ///
+    /// - `storage`: main storage.
+    /// - `address`: the absolute address of the first byte.
+    fn store(self, storage: &MainStorage, address: u64) -> Result<(), Addressing>;
+
+    /// Makes the integer from the low bits of a register.
+    ///
+    /// - `bits`: the register.
+    fn from_register(bits: u64) -> Self;
+
+    /// Returns the bits of the integer, with zeros on the left.
+    fn to_bits(self) -> u64;
+}
+
+/// Implements [`Operand`] for types, each with the unsigned type of that size.
+macro_rules! operand {
+    ($($type:ty as $unsigned:ty),* $(,)?) => {$(
+        impl Operand for $type {
+            const SIZE: u64 = size_of::<$type>() as u64;
+
+            #[inline(always)]
+            fn load(storage: &MainStorage, address: u64) -> Result<Self, Addressing> {
+                Ok(storage.load::<$unsigned>(address)? as Self)
+            }
+
+            #[inline(always)]
+            fn store(self, storage: &MainStorage, address: u64) -> Result<(), Addressing> {
+                storage.store(address, self as $unsigned)
+            }
+
+            #[inline(always)]
+            fn from_register(bits: u64) -> Self {
+                bits as Self
+            }
+
+            #[inline(always)]
+            fn to_bits(self) -> u64 {
+                (self as $unsigned).into()
+            }
+        }
+    )*};
+}
+
+operand!(
+    u8 as u8, u16 as u16, u32 as u32, u64 as u64, i8 as u8, i16 as u16, i32 as u32, i64 as u64,
+);
+
+/// The part of a general register that an instruction changes: `u32` or `u64`.
+pub trait Word: Operand + Ord + Default + Extend<Self> {
+    /// The number of bits.
+    const BITS: u32;
+    /// The sign bit.
+    const SIGN: Self;
+
+    /// Returns the register after the instruction changes this part of it.
+    ///
+    /// - `register`: the register before the change.
+    fn into_register(self, register: u64) -> u64;
+
+    /// Adds, and returns also the carry.
+    ///
+    /// - `other`: the number to add.
+    fn carrying_add(self, other: Self) -> (Self, bool);
+
+    /// Multiplies, and ignores the high part of the product.
+    ///
+    /// - `other`: the number to multiply by.
+    fn multiply(self, other: Self) -> Self;
+
+    /// Returns the bits that are one in both numbers.
+    ///
+    /// - `other`: the other number.
+    fn and(self, other: Self) -> Self;
+
+    /// Returns the bits that are one in one or both numbers.
+    ///
+    /// - `other`: the other number.
+    fn or(self, other: Self) -> Self;
+
+    /// Returns the bits that are different in the two numbers.
+    ///
+    /// - `other`: the other number.
+    fn xor(self, other: Self) -> Self;
+
+    /// Returns true if the sign bit is one.
+    #[inline(always)]
+    fn is_negative(self) -> bool {
+        self >= Self::SIGN
+    }
+
+    /// Returns the number with all bits inverted.
+    fn not(self) -> Self;
+}
+
+/// Implements [`Word`] for the two register sizes.
+macro_rules! word {
+    ($($type:ty, $register:ident => $into:expr);* $(;)?) => {$(
+        impl Word for $type {
+            const BITS: u32 = <$type>::BITS;
+            const SIGN: Self = 1 << (<$type>::BITS - 1);
+
+            #[inline(always)]
+            fn into_register(self, $register: u64) -> u64 {
+                let into: fn(Self, u64) -> u64 = $into;
+                into(self, $register)
+            }
+
+            #[inline(always)]
+            fn carrying_add(self, other: Self) -> (Self, bool) {
+                self.overflowing_add(other)
+            }
+
+            #[inline(always)]
+            fn multiply(self, other: Self) -> Self {
+                self.wrapping_mul(other)
+            }
+
+            #[inline(always)]
+            fn and(self, other: Self) -> Self {
+                self & other
+            }
+
+            #[inline(always)]
+            fn or(self, other: Self) -> Self {
+                self | other
+            }
+
+            #[inline(always)]
+            fn xor(self, other: Self) -> Self {
+                self ^ other
+            }
+
+            #[inline(always)]
+            fn not(self) -> Self {
+                !self
+            }
+        }
+    )*};
+}
+
+word! {
+    u32, register => |value, register| register & 0xFFFF_FFFF_0000_0000 | u64::from(value);
+    u64, _register => |value, _| value;
+}
+
+/// An operand that the CPU extends to the size of a register part.
+///
+/// A signed type extends its sign. An unsigned type gets zeros on the left.
+pub trait Extend<W>: Operand {
+    /// Returns the extended number.
+    fn extend(self) -> W;
+}
+
+/// Implements [`Extend`] for each pair of an operand and a register part.
+macro_rules! extend {
+    ($($word:ty: $($type:ty),*);* $(;)?) => {$($(
+        impl Extend<$word> for $type {
+            #[inline(always)]
+            fn extend(self) -> $word {
+                self as $word
+            }
+        }
+    )*)*};
+}
+
+extend! {
+    u32: u8, u16, u32, i8, i16, i32;
+    u64: u8, u16, u32, u64, i8, i16, i32, i64;
+}

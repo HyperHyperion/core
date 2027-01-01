@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: QPL-1.0
+
+//! The instruction interpreter.
+//!
+//! [`Cpu`] executes the instructions of one guest CPU. The type parameter, an
+//! [`Arch`], selects S/370, ESA/390 or z/Architecture. The compiler makes a
+//! separate interpreter for each one. Thus the interpreter does not test the
+//! architecture while it runs.
+//!
+//! # CPU features
+//!
+//! The interpreter core contains no instructions. Each CPU function is a
+//! [`Feature`]: a module that contains its instructions, the facility bits that
+//! it reports to the guest, and the names of the features that it needs.
+//!
+//! A [`FeatureSet`] selects features and builds an [`InstructionSet`] from them.
+//! The CPU then calls each instruction through one table. Thus the number of
+//! features does not change the speed of an instruction. If a feature is off,
+//! its instructions cause an operation exception.
+//!
+//! See `docs/CPU.md` for the procedure to add a feature.
+
+mod access;
+mod arch;
+mod cpu;
+mod feature;
+pub mod features;
+pub mod format;
+mod instruction_set;
+mod interruption;
+pub mod operand;
+pub mod operation;
+mod program;
+mod psw;
+
+pub use arch::{Arch, Esa390, PswSlots, S370, ZArch};
+pub use cpu::Cpu;
+pub use feature::{Feature, FeatureError, FeatureSet};
+pub use instruction_set::{Execute, Handler, Installer, InstructionSet, Opcode};
+pub use program::{ProgramCode, Trap};
+pub use psw::{AddressMode, Psw};
