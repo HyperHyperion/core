@@ -35,7 +35,9 @@ pub mod packed;
 mod program;
 mod psw;
 pub mod search;
+mod space;
 mod timer;
+pub mod translation;
 pub mod unicode;
 
 pub use arch::{Arch, Cr0, Esa390, PswSlots, S370, ZArch};
@@ -44,3 +46,4 @@ pub use feature::{Feature, FeatureError, FeatureSet};
 pub use instruction_set::{Execute, Handler, Installer, InstructionSet, Opcode};
 pub use program::{ProgramCode, Trap};
 pub use psw::{AddressMode, Psw};
+pub use space::{Location, Space};

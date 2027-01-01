@@ -12,9 +12,12 @@ use std::fmt::Debug;
 
 use hh_storage::KeyBlock;
 
+use crate::cpu::Cpu;
 use crate::feature::Feature;
 use crate::features;
+use crate::program::ProgramCode;
 use crate::psw::{InvalidPsw, Psw};
+use crate::translation::{self, Fault, Page};
 
 /// The places of the old and new PSW of one interruption class, as offsets in
 /// the prefix area.
@@ -56,9 +59,20 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     const HAS_INTERVAL_TIMER: bool = false;
     /// The place where `MONITOR CALL` stores the monitor code.
     const MONITOR_CODE: u64;
-    /// The place where a protection exception stores the address, if the
-    /// architecture has suppression on protection.
-    const PROTECTED_ADDRESS: Option<u64>;
+    /// The place where a program interruption stores the translation-exception
+    /// identification. It is the address for an exception of address translation.
+    const TRANSLATION_ADDRESS: u64;
+    /// True if a protection exception also stores the address.
+    const HAS_SUPPRESSION_ON_PROTECTION: bool = true;
+    /// The bits of a segment-table designation that contain the address of the table.
+    const TABLE_ORIGIN: u64;
+    /// The bits of a segment-table designation that make the address space private.
+    const PRIVATE_SPACE: u64 = 0;
+    /// True if the architecture has access registers and the home address space.
+    const HAS_HOME_SPACE: bool = true;
+    /// The bit of the designation of the primary or the home space that requests an
+    /// interruption for a change to or from the home space.
+    const SPACE_SWITCH_EVENT: u64;
     /// The place where a program interruption stores the breaking-event address.
     const BREAKING_EVENT: Option<u64>;
     /// The control register 0 bits for the protection functions that the
@@ -72,6 +86,46 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
 
     /// Returns all features for this architecture that this crate contains.
     fn features() -> Vec<DefaultFeature<Self>>;
+
+    /// Reads the translation tables in main storage.
+    ///
+    /// - `cpu`: the CPU.
+    /// - `designation`: the segment-table designation, or the address-space-control
+    ///   element.
+    /// - `block`: the virtual address of a block.
+    fn walk(cpu: &Cpu<Self>, designation: u64, block: u64) -> Result<Page, Fault>;
+
+    /// Finds the bit that makes a page-table entry invalid. It returns the real address of
+    /// the byte that contains the bit, and the bit.
+    ///
+    /// - `control`: control register 0. It selects the format of the tables.
+    /// - `table`: the address of the page table, as a segment-table entry contains it.
+    /// - `address`: a virtual address in the page.
+    fn invalid_page_bit(control: u64, table: u64, address: u64) -> Result<(u64, u8), ProgramCode>;
+
+    /// Returns true if programs can use the access-register mode.
+    ///
+    /// - `control`: control register 0.
+    fn has_access_register_mode(_control: u64) -> bool {
+        Self::HAS_HOME_SPACE
+    }
+
+    /// Returns the designation of the address space that an entry of the ASN second
+    /// table describes.
+    ///
+    /// - `words`: the entry.
+    fn designation_of(words: &[u32; 16]) -> u64 {
+        words[2].into()
+    }
+
+    /// Returns true if bits are one in an entry of the ASN second table that must be
+    /// zero.
+    ///
+    /// - `words`: the entry.
+    /// - `control`: control register 0.
+    fn has_reserved_bits(_words: &[u32; 16], _control: u64) -> bool {
+        false
+    }
 
     /// Reads a PSW. The result contains the PSW also if it is not valid.
     ///
@@ -144,6 +198,14 @@ impl Cr0 {
     pub const FETCH_OVERRIDE: u64 = 0x0200_0000;
     /// Storage-protection override.
     pub const STORAGE_OVERRIDE: u64 = 0x0100_0000;
+    /// The program can use the secondary address space.
+    pub const SECONDARY_SPACE: u64 = 0x0400_0000;
+    /// The sizes of segments and pages (not z/Architecture).
+    pub const TRANSLATION_FORMAT: u64 = 0x00F8_0000;
+    /// Enhanced address translation (z/Architecture only).
+    pub const ENHANCED_TRANSLATION: u64 = 0x0080_0000;
+    /// Access lists and the linkage stack. In z/Architecture they are always on.
+    pub const ADDRESS_SPACE_FUNCTION: u64 = 0x0001_0000;
 }
 
 /// Returns the first eight bytes of a PSW buffer.
@@ -169,7 +231,11 @@ impl Arch for S370 {
     const EXTERNAL: PswSlots = PswSlots { old: 0x18, new: 0x58 };
     const HAS_INTERVAL_TIMER: bool = true;
     const MONITOR_CODE: u64 = 0x9C;
-    const PROTECTED_ADDRESS: Option<u64> = None;
+    const TRANSLATION_ADDRESS: u64 = 0x90;
+    const HAS_SUPPRESSION_ON_PROTECTION: bool = false;
+    const TABLE_ORIGIN: u64 = 0x00FF_FFC0;
+    const HAS_HOME_SPACE: bool = false;
+    const SPACE_SWITCH_EVENT: u64 = 0x01;
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS;
     // All channel masks are on, and the machine-check logout is at address 512.
@@ -178,6 +244,14 @@ impl Arch for S370 {
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::s370()
+    }
+
+    fn walk(cpu: &Cpu<Self>, designation: u64, block: u64) -> Result<Page, Fault> {
+        translation::walk_s370(cpu, designation, block)
+    }
+
+    fn invalid_page_bit(control: u64, table: u64, address: u64) -> Result<(u64, u8), ProgramCode> {
+        translation::invalid_page_bit_s370(control, table, address)
     }
 
     fn decode_psw(bytes: &[u8; 16]) -> (Psw, Result<(), InvalidPsw>) {
@@ -226,12 +300,34 @@ impl Arch for Esa390 {
     const PROGRAM: PswSlots = S370::PROGRAM;
     const EXTERNAL: PswSlots = S370::EXTERNAL;
     const MONITOR_CODE: u64 = S370::MONITOR_CODE;
-    const PROTECTED_ADDRESS: Option<u64> = Some(0x90);
+    const TRANSLATION_ADDRESS: u64 = 0x90;
+    const TABLE_ORIGIN: u64 = 0x7FFF_F000;
+    const SPACE_SWITCH_EVENT: u64 = 0x8000_0000;
+    const PRIVATE_SPACE: u64 = 0x100;
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS | Cr0::FETCH_OVERRIDE | Cr0::STORAGE_OVERRIDE;
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::esa390()
+    }
+
+    fn walk(cpu: &Cpu<Self>, designation: u64, block: u64) -> Result<Page, Fault> {
+        translation::walk_esa390(cpu, designation, block)
+    }
+
+    fn invalid_page_bit(control: u64, table: u64, address: u64) -> Result<(u64, u8), ProgramCode> {
+        translation::invalid_page_bit_esa390(control, table, address)
+    }
+
+    fn has_access_register_mode(control: u64) -> bool {
+        control & Cr0::ADDRESS_SPACE_FUNCTION != 0
+    }
+
+    fn has_reserved_bits(words: &[u32; 16], control: u64) -> bool {
+        // Bit 31 of word 0 tells that the space is the base space of a subspace group.
+        words[0] & 2 != 0
+            || words[1] & 0x0F != 0
+            || words[0] & 1 != 0 && control & Cr0::ADDRESS_SPACE_FUNCTION == 0
     }
 
     fn decode_psw(bytes: &[u8; 16]) -> (Psw, Result<(), InvalidPsw>) {
@@ -257,7 +353,11 @@ impl Arch for ZArch {
     const PROGRAM: PswSlots = PswSlots { old: 0x150, new: 0x1D0 };
     const EXTERNAL: PswSlots = PswSlots { old: 0x130, new: 0x1B0 };
     const MONITOR_CODE: u64 = 0xB0;
-    const PROTECTED_ADDRESS: Option<u64> = Some(0xA8);
+    const TRANSLATION_ADDRESS: u64 = 0xA8;
+    const TABLE_ORIGIN: u64 = !0xFFF;
+    const SPACE_SWITCH_EVENT: u64 = 0x40;
+    // The private bit, or a real space.
+    const PRIVATE_SPACE: u64 = 0x120;
     const BREAKING_EVENT: Option<u64> = Some(0x110);
     const PROTECTION_CONTROLS: u64 = Esa390::PROTECTION_CONTROLS;
     // Addresses 0 to 511 and 4096 to 4607.
@@ -265,6 +365,19 @@ impl Arch for ZArch {
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::z_architecture()
+    }
+
+    fn walk(cpu: &Cpu<Self>, designation: u64, block: u64) -> Result<Page, Fault> {
+        translation::walk_z(cpu, designation, block)
+    }
+
+    fn invalid_page_bit(_control: u64, table: u64, address: u64) -> Result<(u64, u8), ProgramCode> {
+        let entry = (table & !0x7FF) + (address >> 12 & 0xFF) * 8;
+        Ok((entry + 6, 0x04))
+    }
+
+    fn designation_of(words: &[u32; 16]) -> u64 {
+        u64::from(words[2]) << 32 | u64::from(words[3])
     }
 
     fn decode_psw(bytes: &[u8; 16]) -> (Psw, Result<(), InvalidPsw>) {

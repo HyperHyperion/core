@@ -219,7 +219,7 @@ fn shift_left<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn test_and_set<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    cpu.psw.condition = cpu.update(cpu.address(op.a2), |_| 0xFF)? >> 7;
+    cpu.psw.condition = cpu.update(cpu.operand(op.a2), |_| 0xFF)? >> 7;
     Ok(())
 }
 
@@ -338,10 +338,10 @@ fn insert_program_mask<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
 /// - `op`: the operand.
 fn load_program_status_word<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.address(op.a2);
-    cpu.require_alignment(address, 8)?;
+    let at = cpu.operand(op.a2);
+    cpu.require_alignment(at.address, 8)?;
     let mut bytes = [0; 8];
-    cpu.fetch_bytes(address, &mut bytes)?;
+    cpu.fetch_bytes(at, &mut bytes)?;
     cpu.load_psw(A::decode_short_psw(&bytes))
 }
 

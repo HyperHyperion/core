@@ -94,8 +94,6 @@ impl<A: Arch> Cpu<A> {
     pub(crate) fn halt_reason(&self) -> Option<Exit> {
         if self.psw.has_state(Psw::WAIT) {
             Some(Exit::Wait { interruptible: A::is_interruptible(&self.psw) })
-        } else if A::translates(&self.psw) {
-            Some(Exit::Unsupported("dynamic address translation"))
         } else {
             None
         }
@@ -159,6 +157,25 @@ impl<A: Arch> Cpu<A> {
         }
     }
 
+    /// Stores the data that identify the operand of an access exception.
+    ///
+    /// - `code`: the program interruption code.
+    fn store_translation_data(&mut self, code: ProgramCode) {
+        let is_protection = code == ProgramCode::PROTECTION && A::HAS_SUPPRESSION_ON_PROTECTION;
+        if is_protection || code.has_access_identification() {
+            self.store_in_prefix(ACCESS_IDENTIFICATION, self.access_identification);
+        }
+        let address = self.translation_address;
+        let is_long = A::PSW_SIZE == 16;
+        if is_long && (is_protection || code.has_translation_address()) {
+            self.store_in_prefix(A::TRANSLATION_ADDRESS, address);
+        } else if is_protection || code.has_translation_address() || code.has_space_number() {
+            // A field of 32 bits is the low half of the 64-bit field.
+            let offset = A::TRANSLATION_ADDRESS + if is_long { 4 } else { 0 };
+            self.store_in_prefix(offset, address as u32);
+        }
+    }
+
     /// Does a program interruption.
     ///
     /// - `trap`: the reason for the interruption.
@@ -166,19 +183,16 @@ impl<A: Arch> Cpu<A> {
         let code = trap.code;
         self.execute_target = None;
         let length = self.length;
+        let failed = Psw {
+            address: self.psw.address.wrapping_sub(length.into()) & self.psw.address_mask,
+            ..self.psw
+        };
         if code.nullifies() {
-            self.psw.address = self.psw.address.wrapping_sub(length.into()) & self.psw.address_mask;
+            self.psw.address = failed.address;
         }
         self.record_code(PROGRAM_CODE, code.0);
         if A::stores_interruption_code(&self.psw) {
-            if let (ProgramCode::PROTECTION, Some(offset)) = (code, A::PROTECTED_ADDRESS) {
-                self.store_in_prefix(ACCESS_IDENTIFICATION, 0u8);
-                if A::PSW_SIZE == 16 {
-                    self.store_in_prefix(offset, self.protected_address);
-                } else {
-                    self.store_in_prefix(offset, self.protected_address as u32);
-                }
-            }
+            self.store_translation_data(code);
             if code == ProgramCode::DATA {
                 self.store_in_prefix(DATA_EXCEPTION_CODE, u32::from(trap.data));
             }
@@ -192,12 +206,10 @@ impl<A: Arch> Cpu<A> {
             address: self.psw.address,
         });
 
-        let old = self.psw;
         let loaded = self.exchange_psw(A::PROGRAM);
         // If the new PSW points to the instruction that failed, and nothing else
         // changed, the interruption occurs again and again. The same is true if
         // the new PSW is not valid.
-        let failed = Psw { address: old.address.wrapping_sub(length.into()), ..old };
         if loaded.is_err() || is_same_state(&failed, &self.psw) {
             self.stop(Exit::ProgramLoop);
         }

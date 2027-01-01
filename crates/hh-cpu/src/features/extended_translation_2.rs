@@ -99,7 +99,7 @@ fn pack_characters<A: Arch, const SIZE: usize>(cpu: &mut Cpu<A>, op: Ss) -> Resu
     let length = require_characters::<SIZE>(op.length)?;
     let mut buffer = [0; 2 * CHARACTERS];
     let characters = &mut buffer[..length];
-    cpu.fetch_bytes(cpu.address(op.a2), characters)?;
+    cpu.fetch_bytes(cpu.operand(op.a2), characters)?;
 
     // The digits are on the right, and the sign comes after them.
     let mut digits = [0; CHARACTERS + 1];
@@ -114,7 +114,7 @@ fn pack_characters<A: Arch, const SIZE: usize>(cpu: &mut Cpu<A>, op: Ss) -> Resu
     for (byte, pair) in packed.iter_mut().zip(digits[1..].as_chunks::<2>().0) {
         *byte = pair[0] << 4 | pair[1] & 0x0F;
     }
-    cpu.store_bytes(cpu.address(op.a1), &packed)
+    cpu.store_bytes(cpu.operand(op.a1), &packed)
 }
 
 /// `UNPKA`, `UNPKU`: changes a packed decimal number of 16 bytes into characters. The
@@ -126,7 +126,7 @@ fn pack_characters<A: Arch, const SIZE: usize>(cpu: &mut Cpu<A>, op: Ss) -> Resu
 fn unpack_characters<A: Arch, const SIZE: usize>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
     let length = require_characters::<SIZE>(op.length)?;
     let mut packed = [0; 16];
-    cpu.fetch_bytes(cpu.address(op.a2), &mut packed)?;
+    cpu.fetch_bytes(cpu.operand(op.a2), &mut packed)?;
 
     let mut digits = [0; CHARACTERS + 1];
     for (pair, byte) in digits[1..].as_chunks_mut::<2>().0.iter_mut().zip(packed) {
@@ -138,7 +138,7 @@ fn unpack_characters<A: Arch, const SIZE: usize>(cpu: &mut Cpu<A>, op: Ss) -> Re
     }
     // If the operand is shorter, it loses digits on the left.
     let characters = &buffer[..CHARACTERS * SIZE];
-    cpu.store_bytes(cpu.address(op.a1), &characters[characters.len() - length..])?;
+    cpu.store_bytes(cpu.operand(op.a1), &characters[characters.len() - length..])?;
     cpu.psw.condition = match digits[CHARACTERS] {
         sign if PLUS_SIGNS.contains(&sign) => 0,
         sign if MINUS_SIGNS.contains(&sign) => 1,
@@ -155,7 +155,7 @@ fn unpack_characters<A: Arch, const SIZE: usize>(cpu: &mut Cpu<A>, op: Ss) -> Re
 fn test_decimal<A: Arch>(cpu: &mut Cpu<A>, op: Rsl) -> Result<(), Trap> {
     let mut packed = [0; 16];
     let packed = &mut packed[..op.length as usize];
-    cpu.fetch_bytes(cpu.address(op.a1), packed)?;
+    cpu.fetch_bytes(cpu.operand(op.a1), packed)?;
     let last = packed.len() - 1;
     let sign = packed[last] & 0x0F;
     // Put a correct digit in the place of the sign, and examine all digits together.

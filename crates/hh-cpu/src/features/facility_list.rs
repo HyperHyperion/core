@@ -45,8 +45,8 @@ impl<A: Arch> Feature<A> for FacilityList {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn store_facility_list_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    let address = cpu.address(op.a2);
-    cpu.require_alignment(address, 8)?;
+    let at = cpu.operand(op.a2);
+    cpu.require_alignment(at.address, 8)?;
     let list = *cpu.instructions().facilities();
     let needed = list.iter().rposition(|&part| part != 0).unwrap_or(0) + 1;
     let length = Register::new(0);
@@ -56,7 +56,7 @@ fn store_facility_list_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), 
     for (target, part) in bytes.as_chunks_mut().0.iter_mut().zip(list) {
         *target = part.to_be_bytes();
     }
-    cpu.store_bytes(address, &bytes[..needed.min(available) * 8])?;
+    cpu.store_bytes(at, &bytes[..needed.min(available) * 8])?;
     let others = cpu.register::<u32>(length) & 0xFFFF_FF00;
     cpu.set_register(length, others | (needed - 1) as u32);
     cpu.psw.condition = if available < needed { 3 } else { 0 };

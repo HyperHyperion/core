@@ -24,6 +24,8 @@ use crate::instruction_set::Opcode::{One, Two};
 use crate::operand::Word;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::Psw;
+use crate::space::Space;
+use crate::translation::{Fault, Mapping, Place};
 
 /// The instructions that a control program uses to operate the CPU.
 #[derive(Clone, Copy, Debug)]
@@ -82,7 +84,7 @@ fn set_system_mask<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     if cpu.control[0] & Cr0::SSM_SUPPRESSION != 0 {
         return Err(ProgramCode::SPECIAL_OPERATION.into());
     }
-    let mask = cpu.fetch(cpu.address(op.a2))?;
+    let mask = cpu.fetch(cpu.operand(op.a2))?;
     cpu.set_system_mask(mask)
 }
 
@@ -98,7 +100,7 @@ fn store_then_change<A: Arch>(
 ) -> Result<(), Trap> {
     cpu.require_supervisor()?;
     let old = cpu.psw.system_mask;
-    cpu.store(cpu.address(op.a1), old)?;
+    cpu.store(cpu.operand(op.a1), old)?;
     cpu.set_system_mask(change(old, op.i2))
 }
 
@@ -166,9 +168,9 @@ fn store_for_supervisor<A: Arch, M: crate::operand::Operand>(
     value: M,
 ) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.address(op.a2);
-    cpu.require_alignment(address, M::SIZE)?;
-    cpu.store(address, value)
+    let at = cpu.operand(op.a2);
+    cpu.require_alignment(at.address, M::SIZE)?;
+    cpu.store(at, value)
 }
 
 /// `STIDP`: stores the identification of the CPU.
@@ -201,23 +203,26 @@ fn store_prefix<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
 /// - `op`: the operand.
 fn set_prefix<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.address(op.a2);
-    cpu.require_alignment(address, 4)?;
-    let prefix = u64::from(cpu.fetch::<u32>(address)? & 0x7FFF_FFFF) & !(A::PREFIX_SIZE - 1);
+    let at = cpu.operand(op.a2);
+    cpu.require_alignment(at.address, 4)?;
+    let prefix = u64::from(cpu.fetch::<u32>(at)? & 0x7FFF_FFFF) & !(A::PREFIX_SIZE - 1);
     if prefix + A::PREFIX_SIZE > cpu.storage().size() {
         return Err(ProgramCode::ADDRESSING.into());
     }
     cpu.prefix = prefix;
+    cpu.purge_lookaside();
+    cpu.purge_access_list();
     Ok(())
 }
 
-/// `PTLB`: deletes the saved results of address translation. This version does
-/// not translate addresses. Thus the instruction only examines the state.
+/// `PTLB`: deletes the saved results of address translation in this CPU.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `_op`: the instruction does not use the operand.
 fn purge_translation_lookaside_buffer<A: Arch>(cpu: &mut Cpu<A>, _op: S) -> Result<(), Trap> {
-    cpu.require_supervisor()
+    cpu.require_supervisor()?;
+    cpu.purge_lookaside();
+    Ok(())
 }
 
 /// `TB`: writes zeros to a 4K block, and tells if the program can use the block.
@@ -240,10 +245,22 @@ fn test_block<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
 /// - `op`: the operands.
 fn test_protection<A: Arch>(cpu: &mut Cpu<A>, op: Sse) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let (address, key) = (cpu.address(op.a1), cpu.address(op.a2) as u8 & 0xF0);
-    cpu.psw.condition = if !cpu.permits(address, key, Access::Fetch)? {
+    let (at, key) = (cpu.operand(op.a1), cpu.address(op.a2) as u8 & 0xF0);
+    let mapping = if A::translates(&cpu.psw) {
+        match cpu.map(at) {
+            Ok(mapping) => mapping,
+            Err(Fault { code, place: Place::Error }) => return Err(code.into()),
+            Err(_) => {
+                cpu.psw.condition = 3;
+                return Ok(());
+            }
+        }
+    } else {
+        Mapping::of_real(at.address)
+    };
+    cpu.psw.condition = if !cpu.permits(at.address, &mapping, key, Access::Fetch)? {
         2
-    } else if !cpu.permits(address, key, Access::Store)? {
+    } else if !cpu.permits(at.address, &mapping, key, Access::Store)? {
         1
     } else {
         0
@@ -260,8 +277,7 @@ pub fn load_using_real_address<A: Arch, W: Word>(cpu: &mut Cpu<A>, op: Rre) -> R
     cpu.require_supervisor()?;
     let address = cpu.address_register(op.r2);
     cpu.require_alignment(address, W::SIZE)?;
-    // Translation is off in this version. Thus a logical address is a real address.
-    let value: W = cpu.fetch(address)?;
+    let value: W = cpu.fetch(Space::REAL.at(address))?;
     cpu.set_register(op.r1, value);
     Ok(())
 }
@@ -275,5 +291,5 @@ pub fn store_using_real_address<A: Arch, W: Word>(cpu: &mut Cpu<A>, op: Rre) -> 
     cpu.require_supervisor()?;
     let address = cpu.address_register(op.r2);
     cpu.require_alignment(address, W::SIZE)?;
-    cpu.store(address, cpu.register::<W>(op.r1))
+    cpu.store(Space::REAL.at(address), cpu.register::<W>(op.r1))
 }

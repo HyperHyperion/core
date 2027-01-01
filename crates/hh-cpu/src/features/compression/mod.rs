@@ -25,6 +25,7 @@ use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::long_operand::{LengthSize, LongOperand};
 use crate::program::{ProgramCode, Trap};
+use crate::space::{Location, Space};
 use dictionary::SiblingFormat;
 
 /// The name of [`Compression`].
@@ -114,8 +115,8 @@ struct Call {
     position: Position,
     /// The address of the dictionary.
     dictionary: u64,
-    /// The address of the table that changes each symbol.
-    translation: Option<u64>,
+    /// The place of the table that changes each symbol.
+    translation: Option<Location>,
     siblings: SiblingFormat,
     /// The number of bits in a symbol.
     symbol_bits: u32,
@@ -137,6 +138,8 @@ impl Call {
         }
         let address = cpu.address_register(Register::new(1));
         let dictionary = address & !0xFFF;
+        // The dictionary is in the address space of the second operand.
+        let dictionary_space = Space::from(op.r2);
         let is_long = control & Control::LONG_SIBLINGS != 0;
         Ok(Self {
             position: Position {
@@ -146,11 +149,11 @@ impl Call {
             },
             dictionary,
             translation: (control & Control::TRANSLATE != 0)
-                .then(|| dictionary + ((address & 0xFF8) << 4)),
+                .then(|| dictionary_space.at(dictionary + ((address & 0xFF8) << 4))),
             siblings: if is_long { SiblingFormat::Long } else { SiblingFormat::Short },
             symbol_bits: 8 + size,
-            source_blocks: Blocks::new(Access::Fetch),
-            dictionary_blocks: Blocks::new(Access::Fetch),
+            source_blocks: Blocks::new(Access::Fetch, Space::from(op.r2)),
+            dictionary_blocks: Blocks::new(Access::Fetch, dictionary_space),
         })
     }
 
@@ -175,7 +178,7 @@ impl Call {
             let has_part = !expands && self.position.source.length < start.source.length;
             let length = (start.target.length - self.position.target.length) as usize
                 + usize::from(has_part && self.position.bit != 0);
-            if let Err(trap) = Self::write_output(cpu, start.target.address, &output[..length]) {
+            if let Err(trap) = Self::write_output(cpu, start.target.location(), &output[..length]) {
                 self.position = start;
                 return Err(trap);
             }
@@ -191,17 +194,17 @@ impl Call {
     /// Writes a part of the result to main storage.
     ///
     /// - `cpu`: the CPU that executes the instruction.
-    /// - `address`: the address for the first byte.
+    /// - `at`: the place for the first byte.
     /// - `output`: the bytes.
     fn write_output<A: Arch>(
         cpu: &mut Cpu<A>,
-        mut address: u64,
+        mut at: Location,
         output: &[u8],
     ) -> Result<(), Trap> {
         // One access to storage has 256 bytes or less.
         for part in output.chunks(256) {
-            cpu.store_bytes(address, part)?;
-            address = cpu.wrap(address.wrapping_add(part.len() as u64));
+            cpu.store_bytes(at, part)?;
+            at = cpu.after(at, part.len() as u64);
         }
         Ok(())
     }
@@ -243,13 +246,13 @@ impl Call {
         offset: usize,
         length: usize,
     ) -> Result<u64, Trap> {
-        let address = cpu.wrap(self.position.source.address.wrapping_add(offset as u64));
-        if cpu.block_remainder(address) >= 8 {
-            let absolute = self.source_blocks.absolute(cpu, address)?;
+        let at = cpu.after(self.position.source.location(), offset as u64);
+        if cpu.block_remainder(at.address) >= 8 {
+            let absolute = self.source_blocks.absolute(cpu, at.address)?;
             return Ok(cpu.storage().load(absolute)?);
         }
         let mut buffer = [0; 8];
-        cpu.fetch_bytes(address, &mut buffer[..length])?;
+        cpu.fetch_bytes(at, &mut buffer[..length])?;
         Ok(u64::from_be_bytes(buffer))
     }
 
@@ -288,7 +291,7 @@ impl Call {
         if count == 0 || count > rest.length {
             return Ok(());
         }
-        cpu.store_bytes(rest.address, &[0; PADDING_BOUNDARY as usize][..count as usize])
+        cpu.store_bytes(rest.location(), &[0; PADDING_BOUNDARY as usize][..count as usize])
     }
 }
 

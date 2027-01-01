@@ -91,8 +91,8 @@ impl RightToLeft {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn open<A: Arch>(cpu: &mut Cpu<A>, op: Ss2) -> Result<(Span, RightToLeft), Trap> {
-    let span = cpu.span(cpu.address(op.a2), op.length2, Access::Fetch)?;
-    let target = cpu.span(cpu.address(op.a1), op.length1, Access::Store)?;
+    let span = cpu.span(cpu.operand(op.a2), op.length2, Access::Fetch)?;
+    let target = cpu.span(cpu.operand(op.a1), op.length1, Access::Store)?;
     Ok((target, RightToLeft { span, remaining: op.length2 }))
 }
 

@@ -7,16 +7,19 @@
 //!
 //! - [`MainStorage`] holds the bytes of guest storage at absolute addresses.
 //! - [`StorageKeys`] holds the access-control, reference and change bits.
+//! - [`CpuGroup`] sends requests to all CPUs.
 //! - [`ProgramLocks`] holds the locks of `PERFORM LOCKED OPERATION`.
 //!
 //! This crate does not know about prefixing, address translation or protection.
 //! The CPU and the channels apply those rules before they use this crate.
 
 mod block;
+mod cpu_group;
 mod keys;
 mod main_storage;
 mod program_locks;
 
+pub use cpu_group::{CpuGroup, Member};
 pub use keys::{KeyBlock, StorageKey, StorageKeys};
 pub use main_storage::{Addressing, InvalidSize, MainStorage, PAGE_SIZE, StorageInt};
 pub use program_locks::ProgramLocks;

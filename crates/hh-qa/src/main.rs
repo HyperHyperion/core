@@ -11,13 +11,16 @@ use std::{env, fs, io, thread};
 use hh_qa::runner::{Outcome, run_file};
 
 /// The text that the command shows if its arguments are not correct.
-const USAGE: &str = "usage: hh-qa [--expect FILE] DIRECTORY [NAME]...
+const USAGE: &str = "usage: hh-qa [--all] [--expect FILE] DIRECTORY [NAME]...
 
 Runs the Hyperion test scripts in DIRECTORY, or only the scripts NAME.
+With --all, the command shows all failures of each script.
 With --expect, only the scripts in FILE must pass.";
 
 /// The arguments of the command.
 struct Arguments {
+    /// Show all failures of each script, and not only the first ones.
+    shows_all: bool,
     /// A file with the names of the scripts that must pass.
     expect: Option<PathBuf>,
     /// The directory that contains the scripts.
@@ -32,12 +35,13 @@ impl Arguments {
     /// - `arguments`: the arguments, without the name of the command.
     fn parse(arguments: impl Iterator<Item = String>) -> Option<Self> {
         let mut arguments = arguments.peekable();
+        let shows_all = arguments.next_if(|argument| argument == "--all").is_some();
         let expect = match arguments.next_if(|argument| argument == "--expect") {
             Some(_) => Some(arguments.next()?.into()),
             None => None,
         };
         let directory = arguments.next_if(|argument| !argument.starts_with('-'))?.into();
-        Some(Self { expect, directory, names: arguments.collect() })
+        Some(Self { shows_all, expect, directory, names: arguments.collect() })
     }
 }
 
@@ -94,7 +98,7 @@ fn run_scripts(directory: &Path, names: &[String]) -> Vec<Outcome> {
 ///
 /// - `arguments`: the arguments of the command.
 fn run(arguments: Arguments) -> io::Result<bool> {
-    let Arguments { expect, directory, mut names } = arguments;
+    let Arguments { shows_all, expect, directory, mut names } = arguments;
     let all = names.is_empty();
     if all {
         names = find_scripts(&directory)?;
@@ -124,7 +128,8 @@ fn run(arguments: Arguments) -> io::Result<bool> {
                     println!("    the script did not complete a test case");
                 }
                 // One error can cause many failures. The first ones are sufficient.
-                for failure in verdict.failures.iter().take(5) {
+                let limit = if shows_all { usize::MAX } else { 5 };
+                for failure in verdict.failures.iter().take(limit) {
                     println!("    {failure}");
                 }
             }

@@ -4,11 +4,12 @@
 //!
 //! Run it with `cargo run --release -p hh-cpu --example speed`. Each loop
 //! exercises one group of instructions. The loops do not represent a real
-//! workload.
+//! workload. The second time of each loop is with address translation.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use hh_cpu::format::Register;
 use hh_cpu::{Cpu, FeatureSet, InstructionSet, ZArch};
 use hh_processor::Processor;
 use hh_storage::MainStorage;
@@ -22,6 +23,11 @@ const BUDGET: u64 = 100_000;
 
 /// The PSW that starts each loop.
 const PSW: [u8; 16] = [0, 0, 0, 1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0];
+
+/// The bit in the first byte of the PSW that starts address translation.
+const TRANSLATION: u8 = 0x04;
+/// The segment table. The page table follows at 1000.
+const TABLES: u64 = 0xC000;
 
 /// One loop.
 struct Loop {
@@ -90,7 +96,8 @@ fn bytes(digits: &str) -> Vec<u8> {
 ///
 /// - `instructions`: the instruction set of the CPU.
 /// - `test`: the loop.
-fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop) -> (f64, u64) {
+/// - `mask`: the first byte of the PSW.
+fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> (f64, u64) {
     let storage = Arc::new(MainStorage::new(0x1_0000).expect("the size is valid"));
     // LHI 4,0x4000; LHI 6,0x6000
     let mut program = bytes("A7484000 A7686000");
@@ -102,9 +109,17 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop) -> (f64, u64)
     program.extend(distance.to_be_bytes());
     let text: Vec<u8> = TEXT.bytes().cycle().take(TEXT_AREA.1).collect();
     storage.write(TEXT_AREA.0, &text).expect("the address is valid");
-    storage.write(0x1A0, &PSW).expect("the address is valid");
+    let mut psw = PSW;
+    psw[0] = mask;
+    storage.write(0x1A0, &psw).expect("the address is valid");
     storage.write(0x200, &program).expect("the address is valid");
+    // Each virtual address is equal to the real address.
+    storage.store(TABLES, TABLES + 0x1000).expect("the address is valid");
+    for page in 0..0x10 {
+        storage.store(TABLES + 0x1000 + 8 * page, page << 12).expect("the address is valid");
+    }
     let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));
+    cpu.set_control_register(Register::new(1), TABLES);
     cpu.restart();
 
     let count = instructions_in_loop(&program[start..]);
@@ -137,9 +152,11 @@ fn instructions_in_loop(code: &[u8]) -> u64 {
 fn main() {
     let features = FeatureSet::<ZArch>::default().build().expect("the features are valid");
     let instructions = Arc::new(features);
-    println!("{:<26} {:>12} {:>24}", "loop", "nanoseconds", "million instructions/s");
+    println!("{:<26} {:>12} {:>12} {:>24}", "loop", "ns", "ns, DAT", "million instructions/s");
     for test in &LOOPS {
-        let (time, count) = measure(&instructions, test);
-        println!("{:<26} {time:>12.1} {:>24.0}", test.name, count as f64 * 1e3 / time);
+        let (time, count) = measure(&instructions, test, 0);
+        let (translated, _) = measure(&instructions, test, TRANSLATION);
+        let speed = count as f64 * 1e3 / time;
+        println!("{:<26} {time:>12.1} {translated:>12.1} {speed:>24.0}", test.name);
     }
 }

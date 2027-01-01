@@ -15,8 +15,9 @@ use super::handlers::{
     branch_on_count, branch_on_count_register, branch_on_index, compare_and_swap,
     compare_characters_under_mask, convert_to_binary, convert_to_decimal, divide_logical,
     divide_single, fetch_multiple, insert_characters_under_mask, load_control, load_multiple,
-    load_reversed, multiply_logical, multiply_single, rotate, shift, shift_signed, store,
-    store_characters_under_mask, store_control, store_multiple, store_reversed,
+    load_real_address, load_reversed, multiply_logical, multiply_single, rotate, shift,
+    shift_signed, store, store_characters_under_mask, store_control, store_multiple,
+    store_reversed,
 };
 use super::relative_immediate::{
     branch_relative_on_count, branch_relative_on_index, test_register_under_mask,
@@ -25,7 +26,7 @@ use crate::access::Access;
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{Ri, Rre, Rs, Rsy, Rxy, S, SsE};
+use crate::format::{Ri, Rre, Rs, Rsy, Rxy, S, SsE, Sse};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{Nibble, One, Six, Two};
 use crate::operand::HighWord;
@@ -174,11 +175,26 @@ impl Feature<ZArch> for ZArchitecture {
         set.add(Six(0xEC, 0x45), "BRXLG", branch_relative_on_index::<A, u64, false>);
 
         // Program status.
+        set.add(Six(0xE3, 0x03), "LRAG", load_real_address::<A, true, true>);
+        set.add(Two(0xE502), "STRAG", store_real_address);
         set.add(Two(0xB905), "LURAG", load_using_real_address::<A, u64>);
         set.add(Two(0xB925), "STURG", store_using_real_address::<A, u64>);
         set.add(Two(0x010E), "SAM64", set_addressing_mode::<A, 64>);
         set.add(Two(0xB2B2), "LPSWE", load_program_status_word_extended);
     }
+}
+
+/// `STRAG`: stores the real address that the translation tables give for a virtual
+/// address.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+fn store_real_address(cpu: &mut Cpu<ZArch>, op: Sse) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let (target, at) = (cpu.operand(op.a1), cpu.operand(op.a2));
+    cpu.require_alignment(target.address, 8)?;
+    let mapping = cpu.map(at).map_err(|fault| cpu.translation_exception(fault, at, None))?;
+    cpu.store(target, mapping.real)
 }
 
 /// `LPSWE`: replaces the PSW with a 16-byte PSW.
@@ -187,10 +203,10 @@ impl Feature<ZArch> for ZArchitecture {
 /// - `op`: the operand.
 fn load_program_status_word_extended(cpu: &mut Cpu<ZArch>, op: S) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.address(op.a2);
-    cpu.require_alignment(address, 8)?;
+    let at = cpu.operand(op.a2);
+    cpu.require_alignment(at.address, 8)?;
     let mut bytes = [0; 16];
-    cpu.fetch_bytes(address, &mut bytes)?;
+    cpu.fetch_bytes(at, &mut bytes)?;
     cpu.load_psw(ZArch::decode_psw(&bytes))
 }
 
@@ -253,7 +269,7 @@ fn load_multiple_disjoint(cpu: &mut Cpu<ZArch>, op: SsE) -> Result<(), Trap> {
 fn compare_double_and_swap_long(cpu: &mut Cpu<ZArch>, op: Rsy) -> Result<(), Trap> {
     cpu.require_even(op.r1)?;
     cpu.require_even(op.r3)?;
-    let absolute = cpu.quadword(cpu.address(op.a2), Access::Store)?;
+    let absolute = cpu.quadword(cpu.operand(op.a2), Access::Store)?;
     let expected = cpu.quadword_register(op.r1);
     let new = cpu.quadword_register(op.r3);
     let old = cpu.storage().compare_and_swap(absolute, expected, new)?;
@@ -270,7 +286,7 @@ fn compare_double_and_swap_long(cpu: &mut Cpu<ZArch>, op: Rsy) -> Result<(), Tra
 /// - `op`: the operands.
 fn load_pair_from_quadword(cpu: &mut Cpu<ZArch>, op: Rxy) -> Result<(), Trap> {
     cpu.require_even(op.r1)?;
-    let absolute = cpu.quadword(cpu.address(op.a2), Access::Fetch)?;
+    let absolute = cpu.quadword(cpu.operand(op.a2), Access::Fetch)?;
     let value = cpu.storage().load(absolute)?;
     cpu.set_quadword_register(op.r1, value);
     Ok(())
@@ -282,6 +298,6 @@ fn load_pair_from_quadword(cpu: &mut Cpu<ZArch>, op: Rxy) -> Result<(), Trap> {
 /// - `op`: the operands.
 fn store_pair_to_quadword(cpu: &mut Cpu<ZArch>, op: Rxy) -> Result<(), Trap> {
     cpu.require_even(op.r1)?;
-    let absolute = cpu.quadword(cpu.address(op.a2), Access::Store)?;
+    let absolute = cpu.quadword(cpu.operand(op.a2), Access::Store)?;
     Ok(cpu.storage().store(absolute, cpu.quadword_register(op.r1))?)
 }

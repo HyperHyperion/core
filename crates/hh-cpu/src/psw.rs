@@ -81,6 +81,14 @@ pub struct InvalidPsw;
 impl Psw {
     /// The DAT bit in the system mask.
     pub const DAT: u8 = 0x04;
+    /// The value of [`Psw::space`] for the primary-space mode.
+    pub const PRIMARY_SPACE_MODE: u8 = 0x00;
+    /// The value of [`Psw::space`] for the access-register mode.
+    pub const ACCESS_REGISTER_MODE: u8 = 0x40;
+    /// The value of [`Psw::space`] for the secondary-space mode.
+    pub const SECONDARY_SPACE_MODE: u8 = 0x80;
+    /// The value of [`Psw::space`] for the home-space mode.
+    pub const HOME_SPACE_MODE: u8 = 0xC0;
     /// The EC-mode bit in the state. In z/Architecture it must be zero.
     pub const EXTENDED_CONTROL: u8 = 0x08;
     /// The machine-check mask in the state.

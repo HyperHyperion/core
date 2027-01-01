@@ -9,9 +9,10 @@
 
 //! Storage accesses of the CPU: prefixing, protection, and operand access.
 //!
-//! An instruction gives a logical address. While address translation is off, the
-//! logical address is a real address. Prefixing changes the real address into an
-//! absolute address. This version does not contain address translation.
+//! An instruction gives a logical address and its address space: a [`Location`]. While
+//! address translation is off, the logical address is a real address. Otherwise, the
+//! module [`translation`](crate::translation) changes it into a real address. Prefixing
+//! then changes the real address into an absolute address.
 
 use std::ops::Range;
 
@@ -22,6 +23,8 @@ use crate::cpu::Cpu;
 use crate::format::Instruction;
 use crate::operand::{Operand, Word};
 use crate::program::{ProgramCode, Trap};
+use crate::space::{Location, Space};
+use crate::translation::Mapping;
 
 /// What the CPU does with a storage operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +43,11 @@ impl From<Addressing> for Trap {
         ProgramCode::ADDRESSING.into()
     }
 }
+
+/// The translation tables or the access list did not permit the store.
+const TRANSLATION_PROTECTION: u64 = 0x04;
+/// The access list did not permit the store (z/Architecture only).
+const ACCESS_LIST_PROTECTION: u64 = 0x08;
 
 /// The absolute addresses of an operand that the CPU is permitted to access.
 ///
@@ -77,6 +85,85 @@ impl Span {
     }
 }
 
+impl Span {
+    /// Returns true if two operands contain the same byte of main storage.
+    ///
+    /// - `length`: the number of bytes in this operand.
+    /// - `other`: the other operand.
+    /// - `other_length`: the number of bytes in the other operand.
+    pub fn intersects(&self, length: u64, other: &Self, other_length: u64) -> bool {
+        self.parts(length as usize).into_iter().any(|(start, offsets)| {
+            let end = start + offsets.len() as u64;
+            other
+                .parts(other_length as usize)
+                .into_iter()
+                .any(|(other, offsets)| start.max(other) < end.min(other + offsets.len() as u64))
+        })
+    }
+}
+
+/// Tells if an instruction that stores bytes from left to right changes source bytes
+/// that it did not read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Overlap {
+    /// The stores do not change such bytes.
+    None,
+    /// The target starts this number of bytes after the start of the source.
+    Distance(u64),
+    /// The stores change such bytes, but the distance is not the same for all of them.
+    /// This is possible only if two logical addresses select the same block.
+    Irregular,
+}
+
+impl Overlap {
+    /// Compares the places of two operands in main storage.
+    ///
+    /// - `target`, `source`: the operands.
+    /// - `length`: the number of bytes in each operand.
+    #[inline(always)]
+    pub fn new(target: &Span, source: &Span, length: u64) -> Self {
+        if length <= target.first_length.min(source.first_length) {
+            let distance = target.first.wrapping_sub(source.first);
+            return if (1..length).contains(&distance) {
+                Self::Distance(distance)
+            } else {
+                Self::None
+            };
+        }
+        Self::of_parts(target, source, length)
+    }
+
+    /// Does the function of [`Overlap::new`] if an operand is in two blocks.
+    ///
+    /// - `target`, `source`, `length`: see [`Overlap::new`].
+    fn of_parts(target: &Span, source: &Span, length: u64) -> Self {
+        let parts = |span: &Span| {
+            span.parts(length as usize).map(|(address, offsets)| {
+                (address as i64, offsets.start as i64, offsets.len() as i64)
+            })
+        };
+        let mut result = None;
+        for (target, target_offset, target_length) in parts(target) {
+            for (source, source_offset, source_length) in parts(source) {
+                let is_apart = target + target_length <= source || source + source_length <= target;
+                if is_apart || target_length == 0 || source_length == 0 {
+                    continue;
+                }
+                // The instruction reads a common byte this number of bytes after its store.
+                let distance = (target - target_offset) - (source - source_offset);
+                if result.is_some_and(|other| other != distance) {
+                    return Self::Irregular;
+                }
+                result = Some(distance);
+            }
+        }
+        match result {
+            Some(distance @ 1..) => Self::Distance(distance as u64),
+            _ => Self::None,
+        }
+    }
+}
+
 /// The blocks that one instruction accessed.
 ///
 /// An instruction that accesses the same blocks many times examines access to each of
@@ -87,6 +174,7 @@ impl Span {
 #[derive(Clone, Copy, Debug)]
 pub struct Blocks<const COUNT: usize> {
     access: Access,
+    space: Space,
     /// The logical address and the absolute address of each block.
     blocks: [(u64, u64); COUNT],
 }
@@ -95,9 +183,10 @@ impl<const COUNT: usize> Blocks<COUNT> {
     /// Makes an empty list.
     ///
     /// - `access`: the type of access to all blocks.
-    pub fn new(access: Access) -> Self {
+    /// - `space`: the address space of all blocks.
+    pub fn new(access: Access, space: Space) -> Self {
         // No block has an odd address.
-        Self { access, blocks: [(1, 0); COUNT] }
+        Self { access, space, blocks: [(1, 0); COUNT] }
     }
 
     /// Changes a logical address into an absolute address. It examines access if the
@@ -109,13 +198,13 @@ impl<const COUNT: usize> Blocks<COUNT> {
     pub fn absolute<A: Arch>(&mut self, cpu: &mut Cpu<A>, address: u64) -> Result<u64, Trap> {
         // Some protection rules apply to only a part of the first two blocks.
         if address < 0x2000 {
-            return cpu.translate(address, self.access);
+            return cpu.translate(self.space.at(address), self.access);
         }
         let offset = cpu.block_offset(address);
         let block = address - offset;
         let known = &mut self.blocks[(block / Cpu::<A>::BLOCK_SIZE) as usize % COUNT];
         if known.0 != block {
-            *known = (block, cpu.translate(block, self.access)?);
+            *known = (block, cpu.translate(self.space.at(block), self.access)?);
         }
         Ok(known.1 + offset)
     }
@@ -123,7 +212,7 @@ impl<const COUNT: usize> Blocks<COUNT> {
 
 impl<A: Arch> Cpu<A> {
     /// The number of bytes in the block that one storage key controls.
-    const BLOCK_SIZE: u64 = match A::KEY_BLOCK {
+    pub(crate) const BLOCK_SIZE: u64 = match A::KEY_BLOCK {
         KeyBlock::TwoK => 0x800,
         KeyBlock::FourK => 0x1000,
     };
@@ -156,20 +245,33 @@ impl<A: Arch> Cpu<A> {
     /// Returns true if low-address protection prevents a store.
     ///
     /// - `address`: the logical address.
+    /// - `mapping`: the result of address translation.
     #[inline(always)]
-    fn is_low_address_protected(&self, address: u64) -> bool {
-        address & !A::LOW_ADDRESSES == 0 && self.protection_control(Cr0::LOW_ADDRESS)
+    fn is_low_address_protected(&self, address: u64, mapping: &Mapping) -> bool {
+        address & !A::LOW_ADDRESSES == 0
+            && self.protection_control(Cr0::LOW_ADDRESS)
+            && !mapping.is_private
     }
 
     /// Returns true if the CPU is permitted to access a block.
     ///
     /// - `address`: the logical address.
+    /// - `mapping`: the result of address translation.
     /// - `absolute`: the absolute address.
     /// - `psw_key`: the access key, in the high four bits.
     /// - `access`: the type of access.
     #[inline(always)]
-    fn is_permitted(&self, address: u64, absolute: u64, psw_key: u8, access: Access) -> bool {
-        if access == Access::Store && self.is_low_address_protected(address) {
+    fn is_permitted(
+        &self,
+        address: u64,
+        mapping: &Mapping,
+        absolute: u64,
+        psw_key: u8,
+        access: Access,
+    ) -> bool {
+        if access == Access::Store
+            && (mapping.is_protected() || self.is_low_address_protected(address, mapping))
+        {
             return false;
         }
         if psw_key == 0 {
@@ -183,26 +285,86 @@ impl<A: Arch> Cpu<A> {
         }
         access == Access::Fetch
             && (!key.is_fetch_protected()
-                || address < 0x800 && self.protection_control(Cr0::FETCH_OVERRIDE))
+                || address < 0x800
+                    && self.protection_control(Cr0::FETCH_OVERRIDE)
+                    && !mapping.is_private)
     }
 
     /// Changes a logical address into an absolute address. It examines
     /// protection, and records the access in the storage key.
     ///
-    /// - `address`: the logical address.
+    /// - `at`: the logical address.
     /// - `access`: the type of access.
     #[inline(always)]
-    fn translate(&mut self, address: u64, access: Access) -> Result<u64, Trap> {
-        let absolute = self.absolute(address);
+    fn translate(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
+        if at.space != Space::REAL && A::translates(&self.psw) {
+            // The CPU fetches each instruction. Thus make that path the fastest.
+            if at.space == Space::INSTRUCTION {
+                return self.translate_inline(at, access);
+            }
+            return self.translate_virtual(at, access);
+        }
+        // The compiler removes the rules that do not apply to a real address.
+        self.examine(at, &Mapping::of_real(at.address), access)
+    }
+
+    /// Does the function of [`Cpu::translate`] for a virtual address.
+    ///
+    /// - `at`, `access`: see [`Cpu::translate`].
+    fn translate_virtual(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
+        self.translate_inline(at, access)
+    }
+
+    /// Does the function of [`Cpu::translate_virtual`] in the code of the caller.
+    ///
+    /// - `at`, `access`: see [`Cpu::translate`].
+    #[inline(always)]
+    fn translate_inline(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
+        match self.map(at) {
+            Ok(mapping) => self.examine(at, &mapping, access),
+            Err(fault) => Err(self.translation_exception(fault, at, Some(access))),
+        }
+    }
+
+    /// Applies prefixing and protection, and records the access in the storage key.
+    /// Returns the absolute address.
+    ///
+    /// - `at`: the logical address.
+    /// - `mapping`: the result of address translation.
+    /// - `access`: the type of access.
+    #[inline(always)]
+    fn examine(&mut self, at: Location, mapping: &Mapping, access: Access) -> Result<u64, Trap> {
+        let absolute = self.absolute(mapping.real);
         if absolute >= self.storage.size() {
             return Err(ProgramCode::ADDRESSING.into());
         }
-        if !self.is_permitted(address, absolute, self.psw.key, access) {
-            self.protected_address = address & !(Self::BLOCK_SIZE - 1);
-            return Err(ProgramCode::PROTECTION.into());
+        if !self.is_permitted(at.address, mapping, absolute, self.psw.key, access) {
+            return Err(self.protection_exception(at, mapping, access));
         }
         self.storage.keys().record_access(absolute, A::KEY_BLOCK, access == Access::Store);
         Ok(absolute)
+    }
+
+    /// Records the data about a protection exception for the interruption.
+    ///
+    /// - `at`: the logical address.
+    /// - `mapping`: the result of address translation.
+    /// - `access`: the type of access.
+    #[cold]
+    fn protection_exception(&mut self, at: Location, mapping: &Mapping, access: Access) -> Trap {
+        self.access_identification = self.access_identification_of(at.space);
+        let mut address = at.address & !(Self::BLOCK_SIZE - 1);
+        if access == Access::Store && mapping.is_protected() {
+            address |= TRANSLATION_PROTECTION;
+            if A::PSW_SIZE == 16 && mapping.is_list_protected {
+                address |= ACCESS_LIST_PROTECTION;
+            }
+        }
+        if at.space != Space::REAL && A::translates(&self.psw) {
+            address |= self.space_identification(at.space);
+        }
+        self.translation_address = address;
+        ProgramCode::PROTECTION.into()
     }
 
     /// Changes a real address into an absolute address. An address that main storage
@@ -217,14 +379,21 @@ impl<A: Arch> Cpu<A> {
         Ok(absolute)
     }
 
-    /// Tells which accesses to an address an access key permits.
+    /// Tells if an access key permits an access.
     ///
     /// - `address`: the logical address.
+    /// - `mapping`: the result of address translation.
     /// - `key`: the access key, in the high four bits.
     /// - `access`: the type of access.
-    pub fn permits(&self, address: u64, key: u8, access: Access) -> Result<bool, Trap> {
-        let absolute = self.absolute_in_storage(address)?;
-        Ok(self.is_permitted(address, absolute, key, access))
+    pub fn permits(
+        &self,
+        address: u64,
+        mapping: &Mapping,
+        key: u8,
+        access: Access,
+    ) -> Result<bool, Trap> {
+        let absolute = self.absolute_in_storage(mapping.real)?;
+        Ok(self.is_permitted(address, mapping, absolute, key, access))
     }
 
     /// Writes zeros to a 4K block. Only low-address protection applies.
@@ -233,9 +402,9 @@ impl<A: Arch> Cpu<A> {
     pub fn clear_block(&mut self, real: u64) -> Result<(), Trap> {
         let block = real & !0xFFF;
         let absolute = self.absolute_in_storage(block)?;
-        if self.is_low_address_protected(block) {
-            self.protected_address = block;
-            return Err(ProgramCode::PROTECTION.into());
+        let mapping = Mapping::of_real(block);
+        if self.is_low_address_protected(block, &mapping) {
+            return Err(self.protection_exception(Space::REAL.at(block), &mapping, Access::Store));
         }
         Ok(self.storage.write(absolute, &[0; 0x1000])?)
     }
@@ -243,17 +412,16 @@ impl<A: Arch> Cpu<A> {
     /// Finds the absolute addresses of an operand, and examines access to all of
     /// it. Thus an instruction can find each exception before it changes storage.
     ///
-    /// - `address`: the logical address of the first byte.
+    /// - `at`: the place of the first byte.
     /// - `length`: the number of bytes, 1 to 256.
     /// - `access`: the type of access.
     #[inline]
-    pub fn span(&mut self, address: u64, length: u64, access: Access) -> Result<Span, Trap> {
+    pub fn span(&mut self, at: Location, length: u64, access: Access) -> Result<Span, Trap> {
         debug_assert!((1..=256).contains(&length));
-        let first = self.translate(address, access)?;
-        let first_length = self.block_remainder(address);
+        let first = self.translate(at, access)?;
+        let first_length = self.block_remainder(at.address);
         let second = if length > first_length {
-            let next = address.wrapping_add(first_length) & self.psw.address_mask;
-            self.translate(next, access)?
+            self.translate(self.after(at, first_length), access)?
         } else {
             first
         };
@@ -288,46 +456,46 @@ impl<A: Arch> Cpu<A> {
     /// Reads a storage operand.
     ///
     /// - `M`: the type of the operand.
-    /// - `address`: the logical address of the first byte.
+    /// - `at`: the place of the operand.
     #[inline(always)]
-    pub fn fetch<M: Operand>(&mut self, address: u64) -> Result<M, Trap> {
-        if Self::is_in_one_block(address, M::SIZE) {
-            let absolute = self.translate(address, Access::Fetch)?;
+    pub fn fetch<M: Operand>(&mut self, at: Location) -> Result<M, Trap> {
+        if Self::is_in_one_block(at.address, M::SIZE) {
+            let absolute = self.translate(at, Access::Fetch)?;
             return Ok(M::load(&self.storage, absolute)?);
         }
         let mut bytes = [0; 8];
-        self.fetch_bytes(address, &mut bytes[8 - M::SIZE as usize..])?;
+        self.fetch_bytes(at, &mut bytes[8 - M::SIZE as usize..])?;
         Ok(M::from_bits(u64::from_be_bytes(bytes)))
     }
 
     /// Writes a storage operand.
     ///
-    /// - `address`: the logical address of the first byte.
+    /// - `at`: the place of the operand.
     /// - `value`: the operand.
     #[inline(always)]
-    pub fn store<M: Operand>(&mut self, address: u64, value: M) -> Result<(), Trap> {
-        if Self::is_in_one_block(address, M::SIZE) {
-            let absolute = self.translate(address, Access::Store)?;
+    pub fn store<M: Operand>(&mut self, at: Location, value: M) -> Result<(), Trap> {
+        if Self::is_in_one_block(at.address, M::SIZE) {
+            let absolute = self.translate(at, Access::Store)?;
             return Ok(value.store(&self.storage, absolute)?);
         }
-        self.store_bytes(address, &value.to_bits().to_be_bytes()[8 - M::SIZE as usize..])
+        self.store_bytes(at, &value.to_bits().to_be_bytes()[8 - M::SIZE as usize..])
     }
 
     /// Reads bytes from storage.
     ///
-    /// - `address`: the logical address of the first byte.
+    /// - `at`: the place of the operand.
     /// - `into`: the buffer to fill, 1 to 256 bytes.
-    pub fn fetch_bytes(&mut self, address: u64, into: &mut [u8]) -> Result<(), Trap> {
-        let span = self.span(address, into.len() as u64, Access::Fetch)?;
+    pub fn fetch_bytes(&mut self, at: Location, into: &mut [u8]) -> Result<(), Trap> {
+        let span = self.span(at, into.len() as u64, Access::Fetch)?;
         self.read_span(span, into)
     }
 
     /// Writes bytes to storage. If it causes an exception, it writes nothing.
     ///
-    /// - `address`: the logical address of the first byte.
+    /// - `at`: the place of the operand.
     /// - `from`: the bytes, 1 to 256.
-    pub fn store_bytes(&mut self, address: u64, from: &[u8]) -> Result<(), Trap> {
-        let span = self.span(address, from.len() as u64, Access::Store)?;
+    pub fn store_bytes(&mut self, at: Location, from: &[u8]) -> Result<(), Trap> {
+        let span = self.span(at, from.len() as u64, Access::Store)?;
         self.write_span(span, from)
     }
 
@@ -362,33 +530,33 @@ impl<A: Arch> Cpu<A> {
     /// Replaces a storage operand if it is equal to an expected value, as one
     /// interlocked operation. It returns the operand before the change.
     ///
-    /// - `address`: the logical address. It must be a multiple of the size.
+    /// - `at`: the place of the operand. It must be a multiple of the size.
     /// - `expected`: the value that the operand must have.
     /// - `new`: the new value.
     pub fn compare_and_swap<W: Word>(
         &mut self,
-        address: u64,
+        at: Location,
         expected: W,
         new: W,
     ) -> Result<W, Trap> {
-        self.require_alignment(address, W::SIZE)?;
-        let absolute = self.translate(address, Access::Store)?;
+        self.require_alignment(at.address, W::SIZE)?;
+        let absolute = self.translate(at, Access::Store)?;
         Ok(expected.compare_and_swap(new, &self.storage, absolute)?)
     }
 
     /// Changes a storage operand, and returns the operand before the change. If the
     /// address is a multiple of the size, this is one interlocked operation.
     ///
-    /// - `address`: the logical address.
+    /// - `at`: the place of the operand.
     /// - `change`: calculates the new operand from the old operand. It can run more
     ///   than once if other CPUs change the same operand.
-    pub fn change<W: Word>(&mut self, address: u64, change: impl Fn(W) -> W) -> Result<W, Trap> {
-        if !address.is_multiple_of(W::SIZE) {
-            let old = self.fetch(address)?;
-            self.store(address, change(old))?;
+    pub fn change<W: Word>(&mut self, at: Location, change: impl Fn(W) -> W) -> Result<W, Trap> {
+        if !at.address.is_multiple_of(W::SIZE) {
+            let old = self.fetch(at)?;
+            self.store(at, change(old))?;
             return Ok(old);
         }
-        let absolute = self.translate(address, Access::Store)?;
+        let absolute = self.translate(at, Access::Store)?;
         let mut old = W::load(&self.storage, absolute)?;
         loop {
             let current = old.compare_and_swap(change(old), &self.storage, absolute)?;
@@ -402,21 +570,21 @@ impl<A: Arch> Cpu<A> {
     /// Returns the absolute address of an operand of 16 bytes. Its address must be a
     /// multiple of 16. Use it with the `u128` operations of [`Cpu::storage`].
     ///
-    /// - `address`: the logical address.
+    /// - `at`: the place of the operand.
     /// - `access`: the type of access.
-    pub fn quadword(&mut self, address: u64, access: Access) -> Result<u64, Trap> {
-        self.require_alignment(address, 16)?;
-        self.translate(address, access)
+    pub fn quadword(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
+        self.require_alignment(at.address, 16)?;
+        self.translate(at, access)
     }
 
     /// Changes one byte in storage as one interlocked operation, and returns the
     /// byte before the change.
     ///
-    /// - `address`: the logical address of the byte.
+    /// - `at`: the place of the byte.
     /// - `change`: calculates the new byte from the old byte.
     #[inline(always)]
-    pub fn update(&mut self, address: u64, change: impl Fn(u8) -> u8) -> Result<u8, Trap> {
-        let absolute = self.translate(address, Access::Store)?;
+    pub fn update(&mut self, at: Location, change: impl Fn(u8) -> u8) -> Result<u8, Trap> {
+        let absolute = self.translate(at, Access::Store)?;
         Ok(self.storage.update(absolute, change)?)
     }
 
@@ -426,15 +594,15 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub(crate) fn fetch_instruction(&mut self, address: u64) -> Result<Instruction, Trap> {
         self.require_alignment(address, 2)?;
+        let at = Space::INSTRUCTION.at(address);
         if Self::is_in_one_block(address, 6) {
-            let absolute = self.translate(address, Access::Fetch)?;
+            let absolute = self.translate(at, Access::Fetch)?;
             let storage = &*self.storage;
             return Self::assemble(|offset| Ok(storage.load(absolute + offset)?));
         }
         // The instruction can continue in the next block. Thus examine each
         // halfword, but only if the instruction contains it.
-        let mask = self.psw.address_mask;
-        Self::assemble(|offset| self.fetch(address.wrapping_add(offset) & mask))
+        Self::assemble(|offset| self.fetch(self.after(at, offset)))
     }
 
     /// Makes an instruction from its halfwords.

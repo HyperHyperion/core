@@ -14,8 +14,8 @@ use super::access_registers::{load_access_multiple, load_address_extended, store
 use super::handlers::{
     change_byte, compare_and_swap, compare_characters_under_mask, compare_double_and_swap,
     compare_immediate, convert_to_binary, convert_to_decimal, insert_byte,
-    insert_characters_under_mask, load_address, load_multiple, move_immediate, multiply_single,
-    store, store_characters_under_mask, store_multiple, test_under_mask,
+    insert_characters_under_mask, load_address, load_multiple, load_real_address, move_immediate,
+    multiply_single, store, store_characters_under_mask, store_multiple, test_under_mask,
 };
 use crate::arch::ZArch;
 use crate::feature::Feature;
@@ -48,6 +48,7 @@ impl Feature<ZArch> for LongDisplacement {
         set.add(Six(0xE3, 0x77), "LGB", load::<A, Rxy, u64, i8>());
         set.add(Six(0xE3, 0x73), "ICY", replace::<A, Rxy, u32, u8>(insert_byte));
         set.add(Six(0xE3, 0x71), "LAY", load_address::<A, true>);
+        set.add(Six(0xE3, 0x13), "LRAY", load_real_address::<A, true, false>);
         set.add(Six(0xE3, 0x50), "STY", store::<A, u32, true>);
         set.add(Six(0xE3, 0x70), "STHY", store::<A, u16, true>);
         set.add(Six(0xE3, 0x72), "STCY", store::<A, u8, true>);

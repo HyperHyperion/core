@@ -8,6 +8,8 @@
 //! [`handlers`] and in [`operation`](crate::operation).
 
 pub mod access_registers;
+pub mod address_space_control;
+pub mod address_translation;
 pub mod bimodal_addressing;
 pub mod checksum;
 pub mod clock;
@@ -36,11 +38,17 @@ pub mod perform_locked_operation;
 pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
+pub mod translation_enhancement;
 pub mod z_architecture;
 
 use crate::arch::{Arch, DefaultFeature, Esa390, S370, ZArch};
 
 pub use access_registers::AccessRegisters;
+pub use address_space_control::{AddressSpaceControl, AddressSpaceControlFast};
+pub use address_translation::{
+    ACCESS_INDICATION, AddressTranslation, BroadcastPurging, FacilityOption, IPTE_RANGE,
+    LOCAL_PURGING,
+};
 pub use bimodal_addressing::BimodalAddressing;
 pub use checksum::Checksum;
 pub use clock::{ExtendedClock, StoreClockFast, Timing};
@@ -71,8 +79,11 @@ pub use n3_instructions::N3Instructions;
 pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
 pub use relative_immediate::RelativeImmediate;
-pub use storage_key::{StorageKey2K, StorageKeyExtended};
+pub use storage_key::{ConditionalStorageKey, StorageKey2K, StorageKeyExtended};
 pub use string_instruction::StringInstruction;
+pub use translation_enhancement::{
+    EnhancedTranslation1, TranslationEnhancement1, TranslationEnhancement2,
+};
 pub use z_architecture::ZArchitecture;
 
 /// Returns the features for S/370. The real machines did not have the features
@@ -81,6 +92,8 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
     vec![
         (&General, true),
         (&Control, true),
+        (&AddressTranslation, true),
+        (&AddressSpaceControl, true),
         (&Timing, true),
         (&StorageKey2K, true),
         (&StorageKeyExtended, false),
@@ -104,6 +117,10 @@ fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
     vec![
         (&General, true),
         (&Control, true),
+        (&AddressTranslation, true),
+        (&BroadcastPurging, true),
+        (&AddressSpaceControl, true),
+        (&AddressSpaceControlFast, true),
         (&Timing, true),
         (&ExtendedClock, true),
         (&RealAddressAccess, true),
@@ -143,6 +160,13 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
     features.extend([
         (&ZArchitecture as _, true),
         (&PerformLockedOperation::<true> as _, true),
+        (&TranslationEnhancement1 as _, true),
+        (&TranslationEnhancement2 as _, true),
+        (&EnhancedTranslation1 as _, true),
+        (&ConditionalStorageKey as _, true),
+        (&IPTE_RANGE as _, true),
+        (&LOCAL_PURGING as _, true),
+        (&ACCESS_INDICATION as _, true),
         (&CompareSwapStore as _, true),
         (&CompareSwapStore2 as _, true),
         (&LongDisplacement as _, true),

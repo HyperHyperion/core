@@ -81,13 +81,6 @@ fn basic_control_old_psw_contains_length_and_code() {
 }
 
 #[test]
-fn translation_is_not_silent() {
-    let mut machine = Machine::<ZArch>::new();
-    machine.write_hex(0x300, "0400 0001 8000 0000 0000 0000 0000 0400");
-    assert!(matches!(machine.run("B2B2 0300"), Exit::Unsupported(_)));
-}
-
-#[test]
 fn prefixing_exchanges_two_areas() {
     let mut machine = Machine::<ZArch>::new();
     machine.write(0x4000, &machine.read(0, 0x200));

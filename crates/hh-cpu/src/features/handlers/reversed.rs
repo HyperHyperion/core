@@ -45,5 +45,5 @@ pub fn load_reversed<A: Arch, F: SecondOperand, M: Operand>(
 /// - `op`: the operands.
 pub fn store_reversed<A: Arch, M: Operand>(cpu: &mut Cpu<A>, op: Rxy) -> Result<(), Trap> {
     let value = reverse(cpu.register::<M>(op.r1));
-    cpu.store(cpu.address(op.a2), M::from_bits(value))
+    cpu.store(cpu.operand(op.a2), M::from_bits(value))
 }

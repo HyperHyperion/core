@@ -12,8 +12,8 @@
 
 //! The instructions for access registers.
 //!
-//! An access register selects the address space of an operand. This version does
-//! not use them for that purpose, because it does not translate addresses.
+//! In the access-register mode, an access register selects the address space of an
+//! operand. See [`translation`](crate::translation).
 
 use super::handlers::{fetch_multiple, put_multiple};
 use crate::arch::Arch;
@@ -22,7 +22,8 @@ use crate::feature::Feature;
 use crate::format::{Rre, Rs, Rx};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{One, Two};
-use crate::program::Trap;
+use crate::program::{ProgramCode, Trap};
+use crate::translation::{Fault, PRIMARY_LIST, Place};
 
 /// The instructions for access registers.
 #[derive(Clone, Copy, Debug)]
@@ -49,7 +50,42 @@ impl<A: Arch> Feature<A> for AccessRegisters {
             cpu.set_register(op.r1, cpu.access_register(op.r2));
             Ok(())
         });
+        set.add(Two(0xB24C), "TAR", test_access);
+        set.add(Two(0xB248), "PALB", |cpu: &mut Cpu<A>, _op: Rre| {
+            cpu.require_supervisor()?;
+            cpu.purge_access_list();
+            Ok(())
+        });
     }
+}
+
+/// `TAR`: tells if a program with a different authority can use the address space that an
+/// access register selects.
+///
+/// The condition code is 0 for the primary space. It is 1 if the access list of the program
+/// contains the address space, and 2 if the access list of the primary space contains it.
+/// It is 3 for the secondary space, and if the program cannot use the address space.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r1` is the access register. The general register `r2` contains
+///   the authorization index.
+fn test_access<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
+    if !A::has_access_register_mode(cpu.control[0]) {
+        return Err(ProgramCode::SPECIAL_OPERATION.into());
+    }
+    let token = cpu.access_register(op.r1);
+    let index = (cpu.register::<u32>(op.r2) >> 16) as u16;
+    cpu.psw.condition = match token {
+        0 => 0,
+        1 => 3,
+        _ => match cpu.find_address_space(token, Some(index)) {
+            Ok(_) if token & PRIMARY_LIST != 0 => 2,
+            Ok(_) => 1,
+            Err(Fault { code, place: Place::Error }) => return Err(code.into()),
+            Err(_) => 3,
+        },
+    };
+    Ok(())
 }
 
 /// `LAE`, `LAEY`: writes the operand address to a general register, and its

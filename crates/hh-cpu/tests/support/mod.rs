@@ -83,8 +83,18 @@ impl<A: Arch> Machine<A> {
     ///
     /// - `program`: the instructions, as hexadecimal digits.
     pub fn run(&mut self, program: &str) -> Exit {
+        self.run_with(program, |_| {})
+    }
+
+    /// Runs a program as [`Machine::run`] does, but with a different PSW.
+    ///
+    /// - `program`: the instructions, as hexadecimal digits.
+    /// - `change`: changes the PSW that starts the program.
+    pub fn run_with(&mut self, program: &str, change: impl FnOnce(&mut [u8])) -> Exit {
         self.write_hex(START, program);
-        self.write(A::RESTART.new, &running_psw::<A>(START));
+        let mut psw = running_psw::<A>(START);
+        change(&mut psw);
+        self.write(A::RESTART.new, &psw);
         self.cpu.restart();
         self.cpu.run(100_000)
     }

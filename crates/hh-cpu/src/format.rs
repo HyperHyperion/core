@@ -502,12 +502,12 @@ second_operand! {
     RrfA: r2 => r1, |op, cpu| Ok(cpu.register(op.r3));
 
     // The second operand is in storage.
-    Rx<LONG>: r1, |op, cpu| cpu.fetch(cpu.address(op.a2));
-    Rs<LONG>: r1, |op, cpu| cpu.fetch(cpu.address(op.a2));
+    Rx<LONG>: r1, |op, cpu| cpu.fetch(cpu.operand(op.a2));
+    Rs<LONG>: r1, |op, cpu| cpu.fetch(cpu.operand(op.a2));
     RilB: r1, |op, cpu| {
-        let address = cpu.relative_address(op.i2);
-        cpu.require_alignment(address, M::SIZE)?;
-        cpu.fetch(address)
+        let at = cpu.relative_operand(op.i2);
+        cpu.require_alignment(at.address, M::SIZE)?;
+        cpu.fetch(at)
     };
 
     // The second operand is in the instruction.

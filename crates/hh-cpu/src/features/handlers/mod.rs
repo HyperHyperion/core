@@ -19,7 +19,9 @@ mod bits;
 mod conditional;
 mod double;
 mod long;
+mod real_address;
 mod reversed;
+mod storage_key;
 mod translation;
 
 use crate::arch::Arch;
@@ -41,7 +43,9 @@ pub use double::{
     multiply_registers,
 };
 pub use long::{compare_long_extended, move_long_extended};
+pub use real_address::{compare_and_swap_and_purge, load_real_address};
 pub use reversed::{load_reversed, store_reversed};
+pub use storage_key::{CONDITIONAL_KEY, KEY_MULTIPLE, update_key};
 pub use translation::{
     convert_characters, find_function, translate_and_test, translate_characters,
 };
@@ -64,7 +68,7 @@ pub fn store<A: Arch, M: Operand, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rx<LONG>,
 ) -> Result<(), Trap> {
-    cpu.store(cpu.address(op.a2), cpu.register::<M>(op.r1))
+    cpu.store(cpu.operand(op.a2), cpu.register::<M>(op.r1))
 }
 
 /// `STRL`, `STHRL`, `STGRL`: stores the low part of a register at a relative
@@ -74,9 +78,9 @@ pub fn store<A: Arch, M: Operand, const LONG: bool>(
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 pub fn store_relative<A: Arch, M: Operand>(cpu: &mut Cpu<A>, op: RilB) -> Result<(), Trap> {
-    let address = cpu.relative_address(op.i2);
-    cpu.require_alignment(address, M::SIZE)?;
-    cpu.store(address, cpu.register::<M>(op.r1))
+    let at = cpu.relative_operand(op.i2);
+    cpu.require_alignment(at.address, M::SIZE)?;
+    cpu.store(at, cpu.register::<M>(op.r1))
 }
 
 /// Does nothing. Some instructions only tell the CPU what the program does next. This
@@ -113,7 +117,7 @@ pub fn fetch_multiple<A: Arch, W: Word, const LONG: bool>(
     let mut bytes = [0; 16 * 8];
     let size = W::SIZE as usize;
     let length = registers(op.r1, op.r3).count() * size;
-    cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length])?;
+    cpu.fetch_bytes(cpu.operand(op.a2), &mut bytes[..length])?;
     let mut values: Multiple<W> = [W::default(); 16];
     for (value, part) in values.iter_mut().zip(bytes[..length].chunks_exact(size)) {
         *value = W::from_bits(part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte)));
@@ -139,7 +143,7 @@ pub fn put_multiple<A: Arch, W: Word, const LONG: bool>(
         part.copy_from_slice(&read(cpu, register).to_bits().to_be_bytes()[8 - size..]);
         length += size;
     }
-    cpu.store_bytes(cpu.address(op.a2), &bytes[..length])
+    cpu.store_bytes(cpu.operand(op.a2), &bytes[..length])
 }
 
 /// `LM`, `LMG` and others: loads registers from consecutive storage.
@@ -214,7 +218,7 @@ pub fn insert_characters_under_mask<A: Arch, const LONG: bool, const HIGH: bool>
     let mut bytes = [0; 4];
     let length = selected_shifts::<HIGH>(op.r3).count();
     // If the mask is zero, the CPU examines access to one byte.
-    cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length.max(1)])?;
+    cpu.fetch_bytes(cpu.operand(op.a2), &mut bytes[..length.max(1)])?;
     bytes[length..].fill(0);
 
     let mut value: u64 = cpu.register(op.r1);
@@ -239,7 +243,7 @@ pub fn store_characters_under_mask<A: Arch, const LONG: bool, const HIGH: bool>(
     if length == 0 {
         return Ok(());
     }
-    cpu.store_bytes(cpu.address(op.a2), &bytes[..length])
+    cpu.store_bytes(cpu.operand(op.a2), &bytes[..length])
 }
 
 /// `CLM`, `CLMY`, `CLMH`: compares the register bytes that the mask selects with
@@ -255,7 +259,7 @@ pub fn compare_characters_under_mask<A: Arch, const LONG: bool, const HIGH: bool
     let (first, length) = selected_bytes::<A, HIGH>(cpu, op.r1, op.r3);
     let mut second = [0; 4];
     // If the mask is zero, the CPU examines access to one byte.
-    cpu.fetch_bytes(cpu.address(op.a2), &mut second[..length.max(1)])?;
+    cpu.fetch_bytes(cpu.operand(op.a2), &mut second[..length.max(1)])?;
     cpu.psw.condition = compare_logical(&first[..length], &second[..length]);
     Ok(())
 }
@@ -271,7 +275,7 @@ pub fn compare_and_swap<A: Arch, W: Word, const LONG: bool>(
     op: Rs<LONG>,
 ) -> Result<(), Trap> {
     let expected: W = cpu.register(op.r1);
-    let old = cpu.compare_and_swap(cpu.address(op.a2), expected, cpu.register(op.r3))?;
+    let old = cpu.compare_and_swap(cpu.operand(op.a2), expected, cpu.register(op.r3))?;
     cpu.psw.condition = u8::from(old != expected);
     if old != expected {
         cpu.set_register(op.r1, old);
@@ -290,7 +294,7 @@ pub fn compare_double_and_swap<A: Arch, const LONG: bool>(
     cpu.require_even(op.r1)?;
     cpu.require_even(op.r3)?;
     let expected = cpu.pair(op.r1);
-    let old = cpu.compare_and_swap(cpu.address(op.a2), expected, cpu.pair(op.r3))?;
+    let old = cpu.compare_and_swap(cpu.operand(op.a2), expected, cpu.pair(op.r3))?;
     cpu.psw.condition = u8::from(old != expected);
     if old != expected {
         cpu.set_pair(op.r1, old);
@@ -311,7 +315,7 @@ where
 {
     move |cpu: &mut Cpu<A>, op: Siy| {
         let second = (op.i2 as i8).extend();
-        let old = cpu.change(cpu.address(op.a1), |old| operation(old, second).value)?;
+        let old = cpu.change(cpu.operand(op.a1), |old| operation(old, second).value)?;
         cpu.complete(operation(old, second))
     }
 }
@@ -326,10 +330,10 @@ pub fn load_and_change<A: Arch, W: Word>(
     operation: impl Fn(W, W) -> Outcome<W> + Copy + 'static,
 ) -> impl crate::Handler<A, Rsy> {
     move |cpu: &mut Cpu<A>, op: Rsy| {
-        let address = cpu.address(op.a2);
-        cpu.require_alignment(address, W::SIZE)?;
+        let at = cpu.operand(op.a2);
+        cpu.require_alignment(at.address, W::SIZE)?;
         let third: W = cpu.register(op.r3);
-        let old = cpu.change(address, |old| operation(old, third).value)?;
+        let old = cpu.change(at, |old| operation(old, third).value)?;
         cpu.set_register(op.r1, old);
         cpu.complete(operation(old, third))
     }
@@ -346,7 +350,7 @@ pub fn convert_to_binary<A: Arch, W: Word, const LONG: bool>(
 ) -> Result<(), Trap> {
     let mut bytes = [0; 16];
     let bytes = &mut bytes[..2 * W::SIZE as usize];
-    cpu.fetch_bytes(cpu.address(op.a2), bytes)?;
+    cpu.fetch_bytes(cpu.operand(op.a2), bytes)?;
     let exact = packed::to_integer(bytes)?;
     let value = W::from_bits(exact as u64);
     let fits = i128::from(value.to_signed()) == exact;
@@ -369,7 +373,7 @@ pub fn convert_to_decimal<A: Arch, W: Word, const LONG: bool>(
     let mut bytes = [0; 16];
     let bytes = &mut bytes[..2 * W::SIZE as usize];
     packed::from_integer(cpu.register::<W>(op.r1).to_signed().into(), bytes);
-    cpu.store_bytes(cpu.address(op.a2), bytes)
+    cpu.store_bytes(cpu.operand(op.a2), bytes)
 }
 
 /// Adds an increment to an index register. It returns true if the sum is high.
@@ -534,7 +538,7 @@ pub fn change_byte<A: Arch, const LONG: bool>(
     change: impl Fn(u8, u8) -> u8 + Copy + 'static,
 ) -> impl crate::Handler<A, Si<LONG>> {
     move |cpu: &mut Cpu<A>, op: Si<LONG>| {
-        let old = cpu.update(cpu.address(op.a1), |byte| change(byte, op.i2))?;
+        let old = cpu.update(cpu.operand(op.a1), |byte| change(byte, op.i2))?;
         cpu.psw.condition = u8::from(change(old, op.i2) != 0);
         Ok(())
     }
@@ -548,7 +552,7 @@ pub fn move_immediate<A: Arch, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Si<LONG>,
 ) -> Result<(), Trap> {
-    cpu.store(cpu.address(op.a1), op.i2)
+    cpu.store(cpu.operand(op.a1), op.i2)
 }
 
 /// `CLI`, `CLIY`: compares a byte in storage with the immediate byte.
@@ -559,7 +563,7 @@ pub fn compare_immediate<A: Arch, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Si<LONG>,
 ) -> Result<(), Trap> {
-    let byte = cpu.fetch::<u8>(cpu.address(op.a1))?;
+    let byte = cpu.fetch::<u8>(cpu.operand(op.a1))?;
     cpu.psw.condition = compare_logical(byte, op.i2);
     Ok(())
 }
@@ -572,7 +576,7 @@ pub fn test_under_mask<A: Arch, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Si<LONG>,
 ) -> Result<(), Trap> {
-    let selected = cpu.fetch::<u8>(cpu.address(op.a1))? & op.i2;
+    let selected = cpu.fetch::<u8>(cpu.operand(op.a1))? & op.i2;
     // Zero comes first: if the mask is zero, the condition code is zero.
     cpu.psw.condition = match selected {
         0 => 0,

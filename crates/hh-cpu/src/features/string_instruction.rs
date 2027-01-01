@@ -21,6 +21,7 @@ use crate::instruction_set::Opcode::Two;
 use crate::operation::compare_logical;
 use crate::program::{ProgramCode, Trap};
 use crate::search::{find, find_pair};
+use crate::space::Space;
 
 /// Instructions for strings that end with a special byte.
 #[derive(Clone, Copy, Debug)]
@@ -92,7 +93,7 @@ fn search_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         let length = cpu.wrap(end.wrapping_sub(address)).min(remaining);
         let part = string_part(cpu, address).min(length);
         let bytes = &mut buffer[..part as usize];
-        cpu.fetch_bytes(address, bytes)?;
+        cpu.fetch_bytes(Space::from(op.r2).at(address), bytes)?;
         if let Some(offset) = find(bytes, |byte| byte == special) {
             cpu.set_address_register(op.r1, address + offset as u64);
             cpu.psw.condition = 1;
@@ -113,33 +114,36 @@ fn search_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
 /// - `op`: the operands.
 fn compare_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     let special = special_byte(cpu)?;
-    let (mut first, mut second) = (cpu.address_register(op.r1), cpu.address_register(op.r2));
+    let (mut first, mut second) = (cpu.register_operand(op.r1), cpu.register_operand(op.r2));
     let mut buffers = [[0; 256]; 2];
-    let mut remaining = amount([first, second], MINIMUM_AMOUNT);
-    cpu.psw.condition = 3;
+    let mut remaining = amount([first.address, second.address], MINIMUM_AMOUNT);
+    let mut condition = 3;
     while remaining > 0 {
-        let part = string_part(cpu, first).min(string_part(cpu, second)).min(remaining);
+        let part =
+            string_part(cpu, first.address).min(string_part(cpu, second.address)).min(remaining);
         let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
         cpu.fetch_bytes(first, a)?;
         cpu.fetch_bytes(second, b)?;
         let end = find_pair(a, b, |a, b| (a != b) | (a == special));
         let count = end.map_or(part, |offset| offset as u64);
-        first = cpu.wrap(first.wrapping_add(count));
-        second = cpu.wrap(second.wrapping_add(count));
+        first = cpu.after(first, count);
+        second = cpu.after(second, count);
         if let Some(offset) = end {
             // The special byte is lower than all other bytes.
             let order = |byte: u8| (byte != special, byte);
-            cpu.psw.condition = compare_logical(order(a[offset]), order(b[offset]));
-            if cpu.psw.condition == 0 {
+            condition = compare_logical(order(a[offset]), order(b[offset]));
+            if condition == 0 {
                 // The registers do not change if the strings are equal.
+                cpu.psw.condition = 0;
                 return Ok(());
             }
             break;
         }
         remaining -= part;
     }
-    cpu.set_address_register(op.r1, first);
-    cpu.set_address_register(op.r2, second);
+    cpu.set_address_register(op.r1, first.address);
+    cpu.set_address_register(op.r2, second.address);
+    cpu.psw.condition = condition;
     Ok(())
 }
 
@@ -149,26 +153,27 @@ fn compare_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
 /// - `op`: the operands.
 fn move_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     let special = special_byte(cpu)?;
-    let (mut target, mut source) = (cpu.address_register(op.r1), cpu.address_register(op.r2));
+    let (mut target, mut source) = (cpu.register_operand(op.r1), cpu.register_operand(op.r2));
     let mut buffer = [0; 256];
-    let mut remaining = amount([target, source], 1);
+    let mut remaining = amount([target.address, source.address], 1);
     while remaining > 0 {
-        let part = string_part(cpu, target).min(string_part(cpu, source)).min(remaining);
+        let part =
+            string_part(cpu, target.address).min(string_part(cpu, source.address)).min(remaining);
         let bytes = &mut buffer[..part as usize];
         cpu.fetch_bytes(source, bytes)?;
         if let Some(offset) = find(bytes, |byte| byte == special) {
             cpu.store_bytes(target, &bytes[..=offset])?;
-            cpu.set_address_register(op.r1, target + offset as u64);
+            cpu.set_address_register(op.r1, target.address + offset as u64);
             cpu.psw.condition = 1;
             return Ok(());
         }
         cpu.store_bytes(target, bytes)?;
-        target = cpu.wrap(target.wrapping_add(part));
-        source = cpu.wrap(source.wrapping_add(part));
+        target = cpu.after(target, part);
+        source = cpu.after(source, part);
         remaining -= part;
     }
-    cpu.set_address_register(op.r1, target);
-    cpu.set_address_register(op.r2, source);
+    cpu.set_address_register(op.r1, target.address);
+    cpu.set_address_register(op.r2, source.address);
     cpu.psw.condition = 3;
     Ok(())
 }
