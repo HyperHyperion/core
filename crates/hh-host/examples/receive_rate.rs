@@ -19,15 +19,20 @@ const DATA: [u8; 1472] = [0; 1472];
 /// - `network`: the third byte of the network address.
 fn measure(layer: Layer, network: u8) -> std::io::Result<()> {
     let mut config = AdapterConfig::new(layer);
-    config.addresses.push((Ipv4Addr::new(10, 214, network, 1).into(), 24));
+    let host = Ipv4Addr::new(10, 214, network, 1);
+    config.addresses.push((host.into(), 24));
     let adapter = Adapter::open(&config)?;
     // The host sends a broadcast without an ARP request.
     let guest = (Ipv4Addr::new(10, 214, network, 255), 9);
-    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    // Windows needs some seconds until the address is ready. Before that, the data
+    // goes to a different adapter.
+    let socket = loop {
+        match UdpSocket::bind((host, 0)) {
+            Ok(socket) => break socket,
+            Err(_) => thread::sleep(Duration::from_millis(100)),
+        }
+    };
     socket.set_broadcast(true)?;
-    while socket.send_to(&DATA, guest).is_err() {
-        thread::sleep(Duration::from_millis(100));
-    }
 
     let packets = thread::scope(|scope| {
         let receiver = scope.spawn(|| {
