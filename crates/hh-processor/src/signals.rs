@@ -4,6 +4,8 @@
 //              (C) and others 2013-2024
 // EXTERNAL.C   (C) Copyright Roger Bowler, 1999-2012
 //              (C) and others 2013-2024
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // Translated to Rust from control.c and external.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
@@ -225,6 +227,11 @@ impl SignalGroup {
     /// Returns the mailboxes.
     fn lock(&self) -> MutexGuard<'_, BTreeMap<u16, Arc<Mailbox>>> {
         self.mailboxes.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Returns the addresses of the CPUs, in ascending sequence.
+    pub fn addresses(&self) -> Vec<u16> {
+        self.lock().keys().copied().collect()
     }
 
     /// Returns true if a CPU did not acknowledge its last signal.

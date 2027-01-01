@@ -4,11 +4,12 @@
 
 mod support;
 
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_cpu::{Arch, Esa390, FeatureSet, S370, ZArch};
-use hh_processor::{Clock, CpuIdentity, Event, Exit, Observer, Processor, code_page};
+use hh_processor::{Clock, Event, Exit, Observer, Processor, code_page};
 use hh_storage::{KeyBlock, StorageKey};
 use support::{DONE, Machine, hex, running_psw, wait_psw};
 
@@ -157,12 +158,12 @@ fn prefix_must_be_in_storage() {
 #[test]
 fn cpu_identification() {
     let mut machine = Machine::<ZArch>::new();
-    machine.cpu.set_identity(CpuIdentity { address: 3, ..CpuIdentity::default() });
+    machine.cpu.connect(&Arc::default(), 3);
     // STIDP 0x800; STAP 0x808; STIDP 0x804
     machine.run("B202 0800 B212 0808 B202 0804");
     assert_eq!(machine.take_codes(), [6]);
-    let id = machine.cpu.identity().id();
-    assert_eq!(machine.read(0x800, 8), id.to_be_bytes());
+    // The partition has the number 1.
+    assert_eq!(machine.read(0x800, 8), hex("0031 0001 0586 0000"));
     assert_eq!(machine.read(0x808, 2), hex("0003"));
 }
 

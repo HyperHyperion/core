@@ -5,6 +5,7 @@
 // GENERAL2.C   (C) Copyright Roger Bowler, 1994-2012
 //              (C) Copyright Jan Jaeger, 1999-2012
 //              (C) and others 2013-2022
+// UPT & CFC                (C) Copyright Peter Kuschnerus, 1999-2009
 // Translated to Rust from plo.c and general2.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 

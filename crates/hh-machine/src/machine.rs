@@ -3,6 +3,8 @@
 //              (C) and others 2013-2024
 // ARCHLVL.C    (C) Copyright Jan Jaeger,   2010-2012
 //              (C) Copyright "Fish" (David B. Trout), 2018-2019
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // Translated to Rust from ipl.c and archlvl.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
@@ -14,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hh_cpu::{Esa390, FeatureError, FeatureSet, S370, ZArch};
-use hh_processor::signals::SignalGroup;
+use hh_processor::system::{Identity, MAX_CPUS, System};
 use hh_processor::{Clock, Exit, Observer, Processor};
 use hh_storage::MainStorage;
 
@@ -24,8 +26,6 @@ use crate::run::run;
 
 /// The size of main storage in a new machine, in bytes.
 const DEFAULT_STORAGE_SIZE: u64 = 2 << 20;
-/// The largest number of CPUs.
-const MAX_CPUS: usize = 128;
 
 /// The operator requested a configuration that is not possible.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,8 +65,8 @@ pub struct Machine {
     clock: Arc<Clock>,
     /// The CPUs. The number of an element is the address of the CPU. There is always one.
     cpus: Vec<Box<dyn Processor>>,
-    /// Connects the CPUs.
-    signals: Arc<SignalGroup>,
+    /// The data that the CPUs share.
+    system: Arc<System>,
     observer: Arc<Mutex<dyn Observer>>,
 }
 
@@ -83,8 +83,8 @@ impl Machine {
         ];
         let storage = new_storage(DEFAULT_STORAGE_SIZE)?;
         let clock = Arc::new(Clock::default());
-        let (cpus, signals) = (Vec::new(), Arc::default());
-        let mut machine = Self { architecture, models, storage, clock, cpus, signals, observer };
+        let (cpus, system) = (Vec::new(), Arc::default());
+        let mut machine = Self { architecture, models, storage, clock, cpus, system, observer };
         machine.set_cpu_count(1)?;
         Ok(machine)
     }
@@ -120,7 +120,19 @@ impl Machine {
     ///
     /// - `limit`: the time limit.
     pub fn run(&mut self, limit: Duration) -> Vec<Exit> {
-        run(&mut self.cpus, &self.signals, limit)
+        run(&mut self.cpus, &self.system.signals, limit)
+    }
+
+    /// Returns the data that identifies the machine to the guest.
+    pub fn identity(&self) -> Arc<Identity> {
+        self.system.identity()
+    }
+
+    /// Changes the data that identifies the machine to the guest.
+    ///
+    /// - `identity`: the new data.
+    pub fn set_identity(&mut self, identity: Identity) {
+        self.system.set_identity(identity);
     }
 
     /// Changes the number of CPUs. This does an initial CPU reset of each CPU. The general
@@ -128,7 +140,7 @@ impl Machine {
     ///
     /// - `count`: the number of CPUs.
     pub fn set_cpu_count(&mut self, count: usize) -> Result<(), MachineError> {
-        if !(1..=MAX_CPUS).contains(&count) {
+        if !(1..=MAX_CPUS.into()).contains(&count) {
             return Err(MachineError::CpuCount(count));
         }
         self.replace_cpus(count, self.architecture, Arc::clone(&self.storage))
@@ -170,6 +182,8 @@ impl Machine {
     /// Does a system reset. It stops and resets all CPUs. A z/Architecture machine changes to
     /// ESA/390.
     pub fn reset(&mut self) -> Result<(), MachineError> {
+        self.system.topology.polarize(false);
+        self.system.topology.take_change();
         if self.architecture == Architecture::ZArch {
             return self.set_architecture(Architecture::Esa390);
         }
@@ -206,7 +220,7 @@ impl Machine {
         let mut cpus = model.build(count, &storage, &self.clock)?;
         // The addresses agree with `MAX_CPUS`.
         for (address, cpu) in (0..).zip(&mut cpus) {
-            cpu.connect(SignalGroup::join(&self.signals, address));
+            cpu.connect(&self.system, address);
             cpu.observe(Box::new(Arc::clone(&self.observer)));
         }
         for (new, old) in cpus.iter_mut().zip(&self.cpus) {
