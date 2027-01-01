@@ -51,5 +51,7 @@ that has the same processor type and operating system.
 
 ## Third-party libraries
 
-The workspace has no third-party libraries. Before you add one, make sure that
-the archive includes its license text if the license makes this necessary.
+The crates `hh-storage` and `hh-host` use third-party libraries. Their licenses
+permit use in this project, but some of them make it necessary to include the
+license text. Before the first program for users, change `package.py` to add
+these texts to the archive.

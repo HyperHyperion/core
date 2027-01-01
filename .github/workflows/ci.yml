@@ -17,6 +17,8 @@ jobs:
     name: Test
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      packages: ${{ steps.select.outputs.packages }}
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -55,6 +57,13 @@ jobs:
         if: steps.select.outputs.packages != ''
         run: cargo test --profile ci --locked ${{ steps.select.outputs.packages }}
 
+      # These tests open network adapters. Thus they need administrator rights.
+      - name: Test the network adapters
+        if: contains(steps.select.outputs.packages, 'hh-host') || steps.select.outputs.packages == '--workspace'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
+        run: cargo test --profile ci --locked -p hh-host --test network -- --ignored
+
       # `hh-qa` depends on all guest crates. Thus each change to them selects it.
       - name: Get the Hyperion test scripts
         if: contains(steps.select.outputs.packages, 'hh-qa') || steps.select.outputs.packages == '--workspace'
@@ -73,6 +82,50 @@ jobs:
       - name: Run the Hyperion test scripts
         if: contains(steps.select.outputs.packages, 'hh-qa') || steps.select.outputs.packages == '--workspace'
         run: cargo run --profile ci --locked -p hh-qa -- --expect crates/hh-qa/passing.txt hyperion/tests
+
+  windows:
+    name: Test (Windows)
+    # Only `hh-host` has code for Windows.
+    needs: test
+    if: contains(needs.test.outputs.packages, 'hh-host') || needs.test.outputs.packages == '--workspace'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      WINTUN_SHA256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
+      TAP_SHA256: 1c44e77ab148ddfb174de8041100efc38c4f23500183faff88f9badac5782e3c
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Lint
+        run: cargo clippy --profile ci --locked -p hh-host --all-targets -- -D warnings
+
+      - name: Install the network drivers
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -sSfL --retry 3 -o wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
+          curl -sSfL --retry 3 -o tap.exe https://build.openvpn.net/downloads/releases/tap-windows-9.24.7-I601-Win10.exe
+          echo "$WINTUN_SHA256 *wintun.zip" | sha256sum -c
+          echo "$TAP_SHA256 *tap.exe" | sha256sum -c
+          unzip -q wintun.zip
+          MSYS2_ARG_CONV_EXCL='*' ./tap.exe /S
+
+      - name: Test
+        run: |
+          cargo test --profile ci --locked -p hh-host
+          # Wintun must be adjacent to the program that uses it.
+          find target/ci -name 'network-*.exe' -printf '%h\0' | xargs -0 -n 1 cp "$RUNNER_TEMP/wintun/bin/amd64/wintun.dll"
+          cargo test --profile ci --locked -p hh-host --test network -- --ignored
 
   package:
     name: Package (${{ matrix.target }})
