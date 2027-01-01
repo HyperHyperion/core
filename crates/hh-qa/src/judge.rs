@@ -12,7 +12,9 @@
 
 use std::fmt;
 
-use crate::{Unsupported, hex_bytes, without_comment};
+use hh_text::operand::{hex_bytes, without_comment};
+
+use crate::Unsupported;
 
 /// A wait-state PSW with this value in its last two bytes tells that the guest
 /// program did not complete correctly.

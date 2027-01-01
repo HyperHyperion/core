@@ -9,6 +9,7 @@
 //! The guest uses EBCDIC, and the host uses an ASCII character set with one byte for each
 //! character.
 
+pub mod operand;
 pub mod symbols;
 mod tables;
 

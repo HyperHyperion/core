@@ -404,6 +404,7 @@ dependencies = [
  "hh-machine",
  "hh-processor",
  "hh-storage",
+ "hh-text",
 ]
 
 [[package]]
@@ -417,7 +418,11 @@ dependencies = [
 name = "hh-system"
 version = "0.1.0"
 dependencies = [
+ "hh-channel",
+ "hh-controllers",
  "hh-machine",
+ "hh-processor",
+ "hh-storage",
  "hh-text",
  "jiff",
  "serde",
