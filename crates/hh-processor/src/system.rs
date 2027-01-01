@@ -173,6 +173,8 @@ pub struct System {
     pub topology: Topology,
     /// Runs the channel programs. It wakes all CPUs when there is a new interruption.
     pub channels: ChannelSubsystem,
+    /// The operator pressed the interrupt key, and no CPU accepted the interruption.
+    interrupt_key: AtomicBool,
     identity: RwLock<Arc<Identity>>,
     wrapping_keys: RwLock<Arc<WrappingKeys>>,
     expanded_storage: RwLock<Option<Arc<ExpandedStorage>>>,
@@ -193,10 +195,30 @@ impl System {
             signals,
             channels,
             topology: Topology::default(),
+            interrupt_key: AtomicBool::new(false),
             wrapping_keys: RwLock::new(Arc::new(identity.make_wrapping_keys())),
             identity: RwLock::new(Arc::new(identity)),
             expanded_storage: RwLock::default(),
         }
+    }
+
+    /// Makes an external interruption pending. The first CPU that permits it accepts it. This
+    /// is the function of the interrupt key of the operator.
+    pub fn press_interrupt_key(&self) {
+        self.interrupt_key.store(true, Ordering::Release);
+        self.signals.wake_all();
+    }
+
+    /// Returns true if an interruption from the interrupt key is pending.
+    #[inline]
+    pub fn has_interrupt_key(&self) -> bool {
+        self.interrupt_key.load(Ordering::Acquire)
+    }
+
+    /// Removes the pending interruption from the interrupt key. It returns false if there was
+    /// none, for example because a different CPU accepted it.
+    pub fn take_interrupt_key(&self) -> bool {
+        self.interrupt_key.swap(false, Ordering::AcqRel)
     }
 
     /// Returns the data that identifies the machine.

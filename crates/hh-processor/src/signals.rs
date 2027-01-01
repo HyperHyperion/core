@@ -246,6 +246,29 @@ impl SignalGroup {
         }
     }
 
+    /// Sends an order from the operator.
+    ///
+    /// - `to`: the address of the CPU that must receive it.
+    /// - `order`: the order. Its parameters must be correct.
+    pub fn order(&self, to: u16, order: Order) -> Response {
+        self.send(to, order.is_reset(), |mailbox, contents| {
+            if order.requires_stopped_cpu() && contents.is_operating {
+                return Response::Status(status::INCORRECT_STATE);
+            }
+            contents.order = Some(order);
+            mailbox.announce(contents, flag::ORDER);
+            Response::Accepted
+        })
+    }
+
+    /// Returns true if a CPU is in the operating state. The result is `None` if the CPU does
+    /// not exist.
+    ///
+    /// - `address`: the address of the CPU.
+    pub fn is_operating(&self, address: u16) -> Option<bool> {
+        self.lock().get(&address).map(|mailbox| mailbox.lock().is_operating)
+    }
+
     /// Does a function with the mailbox of a CPU. The response is different if the CPU does
     /// not exist, or if it did not complete an order.
     ///
@@ -341,14 +364,7 @@ impl Port {
     /// - `to`: see above.
     /// - `order`: the order. Its parameters must be correct.
     pub fn order(&self, to: u16, order: Order) -> Response {
-        self.group.send(to, order.is_reset(), |mailbox, contents| {
-            if order.requires_stopped_cpu() && contents.is_operating {
-                return Response::Status(status::INCORRECT_STATE);
-            }
-            contents.order = Some(order);
-            mailbox.announce(contents, flag::ORDER);
-            Response::Accepted
-        })
+        self.group.order(to, order)
     }
 }
 

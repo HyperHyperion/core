@@ -23,6 +23,8 @@ use crate::cpu::Cpu;
 
 /// The interruption code of an emergency signal.
 const EMERGENCY_SIGNAL: u16 = 0x1201;
+/// The external interruption code of the interrupt key.
+const INTERRUPT_KEY: u16 = 0x0040;
 /// The interruption code of an external call.
 const EXTERNAL_CALL: u16 = 0x1202;
 /// The interruption code of the interval timer.
@@ -100,6 +102,7 @@ impl<A: Arch> Cpu<A> {
         // A signal that a different CPU sent causes an interruption immediately.
         let signal =
             |is_pending: bool, code, mask| is_pending.then_some(Source { code, mask, delay: 0 });
+        let key = signal(self.system.has_interrupt_key(), INTERRUPT_KEY, Cr0::INTERRUPT_KEY);
         let emergency = signal(self.port.has_emergency(), EMERGENCY_SIGNAL, Cr0::EMERGENCY_SIGNAL);
         let call = signal(self.port.has_external_call(), EXTERNAL_CALL, Cr0::EXTERNAL_CALL);
         let comparator = Source {
@@ -122,7 +125,7 @@ impl<A: Arch> Cpu<A> {
             delay: self.interval_delay(),
         });
         let permitted = self.control[0];
-        [emergency, call, Some(comparator), Some(timer), interval]
+        [key, emergency, call, Some(comparator), Some(timer), interval]
             .into_iter()
             .flatten()
             .filter(move |source| permitted & source.mask != 0)
@@ -151,6 +154,8 @@ impl<A: Arch> Cpu<A> {
         let mut sender = None;
         match code {
             INTERVAL_TIMER_CODE => self.timers.interval_pending = false,
+            // A different CPU can accept this interruption first.
+            INTERRUPT_KEY if !self.system.take_interrupt_key() => return false,
             EMERGENCY_SIGNAL => sender = self.port.take_emergency(),
             EXTERNAL_CALL => sender = self.port.take_external_call(),
             _ => {}

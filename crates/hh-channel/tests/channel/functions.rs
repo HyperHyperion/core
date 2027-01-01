@@ -215,6 +215,36 @@ fn many_devices_operate_at_the_same_time() {
     assert_eq!(SubchannelId::from_word(5), None);
 }
 
+#[test]
+fn the_operator_can_exchange_the_medium_of_an_idle_device() {
+    let bench = Bench::new(ChannelMode::ZArchitecture);
+    let exchange = |device| {
+        bench.channels.exchange(0, device, &DeviceLine::default(), |unit| {
+            unit.replace(Box::new(Quick::default())).is_some()
+        })
+    };
+    assert_eq!(exchange(DEVICE + 1), None);
+    assert_eq!(exchange(DEVICE), Some(true));
+    // The program does not enable the subchannel again.
+    bench.program(&[(code::WAIT, 0, 1, 0x3000)]);
+    assert_eq!(bench.start(RequestFlags(0)), Outcome::Accepted);
+    bench.interruption();
+    // The program did not test the subchannel.
+    assert_eq!(exchange(DEVICE), None);
+    assert_eq!(bench.subchannel.test().0, Outcome::Accepted);
+    // The host thread of the channel program can need some more time to end.
+    let end = Instant::now() + Duration::from_secs(20);
+    while exchange(DEVICE).is_none() {
+        assert!(Instant::now() < end, "the device stays busy");
+        std::thread::yield_now();
+    }
+
+    let bench = waiting();
+    let line = DeviceLine::default();
+    assert_eq!(bench.channels.exchange(0, DEVICE, &line, |_| ()), None);
+    bench.subchannel.halt();
+}
+
 /// A device that completes each command.
 struct Quick(hh_channel::Sense);
 

@@ -77,6 +77,13 @@ pub trait Observer: Send {
     fn command(&mut self, _command: &str) -> Option<String> {
         None
     }
+
+    /// Receives the news that a CPU cannot continue, and that no interruption can change this.
+    ///
+    /// - `_cpu`: the address of the CPU.
+    /// - `_reason`: the reason.
+    /// - `_psw`: the PSW in its storage format.
+    fn halted(&mut self, _cpu: u16, _reason: Exit, _psw: &[u8]) {}
 }
 
 /// An [`Observer`] that ignores all events.
@@ -105,6 +112,13 @@ impl<O: Observer + ?Sized> Observer for Arc<Mutex<O>> {
     fn command(&mut self, command: &str) -> Option<String> {
         self.lock().unwrap_or_else(PoisonError::into_inner).command(command)
     }
+
+    /// Gives the news to the shared observer.
+    ///
+    /// - `cpu`, `reason`, `psw`: see [`Observer::halted`].
+    fn halted(&mut self, cpu: u16, reason: Exit, psw: &[u8]) {
+        self.lock().unwrap_or_else(PoisonError::into_inner).halted(cpu, reason, psw);
+    }
 }
 
 /// One guest CPU.
@@ -125,6 +139,11 @@ pub trait Processor: Send {
 
     /// Starts a stopped CPU at the address in the current PSW.
     fn start(&mut self);
+
+    /// Loads the PSW from the real address zero and starts the CPU. This is the last step of an
+    /// initial program load. It returns false if the PSW is not valid. The CPU then stays in
+    /// the stopped state.
+    fn load_initial_psw(&mut self) -> bool;
 
     /// Runs instructions until the budget ends or the CPU cannot continue.
     ///
@@ -178,6 +197,16 @@ pub trait Processor: Send {
     /// - `register`: the register number, 0 to 15.
     /// - `value`: the new value.
     fn change_control_register(&mut self, register: usize, value: u64);
+
+    /// Returns an access register. In S/370, it is always zero.
+    ///
+    /// - `register`: the register number, 0 to 15.
+    fn access_register(&self, register: usize) -> u32;
+
+    /// Returns a floating-point register.
+    ///
+    /// - `register`: the register number, 0 to 15.
+    fn float_register(&self, register: usize) -> u64;
 
     /// Changes a real address into an absolute address.
     ///

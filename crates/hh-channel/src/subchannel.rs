@@ -17,7 +17,7 @@
 mod system370;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
 use crate::command::{Direction, Program};
@@ -394,6 +394,32 @@ impl Subchannel {
         if let Some(path) = path {
             self.lock().path = path;
         }
+    }
+
+    /// Exchanges the control unit, but keeps the state that the program sees. The operator thus
+    /// puts a different medium into the device. The function returns `None`, and does not call
+    /// `exchange`, if a channel program runs or if the program did not accept an interruption.
+    ///
+    /// - `exchange`: removes the old control unit and puts a new one in its place. No channel
+    ///   program can use the device during this call.
+    pub(crate) fn exchange_unit<T>(
+        &self,
+        exchange: impl FnOnce(&mut Option<Box<dyn ControlUnit>>) -> T,
+    ) -> Option<T> {
+        // A channel program holds the lock until it ends. If one starts after this line, it
+        // waits for the lock.
+        let mut unit = match self.unit.try_lock() {
+            Ok(unit) => unit,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        {
+            let state = self.lock();
+            if state.phase != Phase::Idle || state.is_pending() {
+                return None;
+            }
+        }
+        Some(exchange(&mut unit))
     }
 
     /// Ends all functions, and sets the state to its initial value.

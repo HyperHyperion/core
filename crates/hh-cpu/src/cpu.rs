@@ -756,6 +756,19 @@ impl<A: Arch> Processor for Cpu<A> {
         self.halt = self.halt_reason();
     }
 
+    fn load_initial_psw(&mut self) -> bool {
+        let mut bytes = [0; 16];
+        if self.storage.read(self.prefix, &mut bytes[..A::PSW_SIZE]).is_err()
+            || self.load_psw(A::decode_psw(&bytes)).is_err()
+        {
+            self.enter_stopped_state();
+            return false;
+        }
+        self.psw.interruption_code = 0;
+        self.start();
+        true
+    }
+
     fn run(&mut self, budget: u64) -> Exit {
         if self.member.enter() {
             self.purge_after_request();
@@ -811,6 +824,15 @@ impl<A: Arch> Processor for Cpu<A> {
         self.control[register] = value;
         self.purge_after_request();
         self.attention = true;
+    }
+
+    fn access_register(&self, register: usize) -> u32 {
+        self.access[register]
+    }
+
+    fn float_register(&self, register: usize) -> u64 {
+        // The left half of each of the first 16 vector registers is a floating-point register.
+        self.vector[register].element(0)
     }
 
     fn absolute_address(&self, real: u64) -> u64 {
