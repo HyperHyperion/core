@@ -34,6 +34,7 @@ pub mod operation;
 pub mod packed;
 mod program;
 mod psw;
+pub mod search;
 mod timer;
 
 pub use arch::{Arch, Cr0, Esa390, PswSlots, S370, ZArch};

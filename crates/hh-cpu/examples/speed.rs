@@ -1,45 +1,116 @@
 // SPDX-License-Identifier: QPL-1.0
 
-//! Measures the speed of the interpreter with a small loop.
+//! Measures the speed of the interpreter with small loops.
 //!
-//! Run it with `cargo run --release -p hh-cpu --example speed`. The loop uses
-//! registers, storage and a branch. It does not represent a real workload.
+//! Run it with `cargo run --release -p hh-cpu --example speed`. Each loop
+//! exercises one group of instructions. The loops do not represent a real
+//! workload.
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use hh_cpu::{Cpu, FeatureSet, ZArch};
+use hh_cpu::{Cpu, FeatureSet, InstructionSet, ZArch};
 use hh_processor::Processor;
 use hh_storage::MainStorage;
 
-/// The number of instructions in one measurement.
-const INSTRUCTIONS: u64 = 100_000_000;
+/// The time of one measurement. The result is the best of several measurements.
+const TIME: Duration = Duration::from_millis(100);
+/// The number of measurements for each loop.
+const MEASUREMENTS: usize = 5;
+/// The number of instructions between two reads of the host clock.
+const BUDGET: u64 = 100_000;
 
-/// The program: `L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2;
-/// BRC 15,loop`.
-const LOOP: [u8; 24] = [
-    0x58, 0x10, 0x08, 0x00, 0xA7, 0x1A, 0x00, 0x01, 0x50, 0x10, 0x08, 0x00, 0x18, 0x21, 0x14, 0x23,
-    0x12, 0x22, 0xA7, 0xF4, 0xFF, 0xF7, 0x00, 0x00,
-];
-
-/// The PSW that starts the loop.
+/// The PSW that starts each loop.
 const PSW: [u8; 16] = [0, 0, 0, 1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0];
 
-/// Runs the loop and prints the speed.
-fn main() {
+/// One loop.
+struct Loop {
+    name: &'static str,
+    /// The instructions, as hexadecimal digits. A branch to the start follows them.
+    /// Register 4 contains 4000, and register 6 contains 6000.
+    code: &'static str,
+}
+
+/// The loops. The storage at 4000 and 6000 contains zeros.
+const LOOPS: [Loop; 11] = [
+    // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
+    Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
+    Loop { name: "MVC, 8 bytes", code: "D20740006000" },
+    Loop { name: "MVC, 256 bytes", code: "D2FF40006000" },
+    Loop { name: "MVC, 256 bytes, fill", code: "D2FF40014000" },
+    Loop { name: "XC, 256 bytes", code: "D7FF40006000" },
+    Loop { name: "CLC, 256 bytes", code: "D5FF40006000" },
+    Loop { name: "TR, 256 bytes", code: "DCFF40006000" },
+    Loop { name: "STM and LM, 15 registers", code: "90E04000 98E04000" },
+    // LR 8,4; LA 9,4095; LR 10,6; LR 11,9; MVCL 8,10
+    Loop { name: "MVCL, 4095 bytes", code: "1884 41900FFF 18A6 18B9 0E8A" },
+    // The same operands for CLCL.
+    Loop { name: "CLCL, 4095 bytes", code: "1884 41900FFF 18A6 18B9 0F8A" },
+    // LA 0,1; LR 8,4; LA 9,4095(4); SRST 9,8
+    Loop { name: "SRST, 4095 bytes", code: "41000001 1884 41904FFF B25E0098" },
+];
+
+/// Changes hexadecimal digits into bytes. It ignores spaces.
+///
+/// - `digits`: the digits.
+fn bytes(digits: &str) -> Vec<u8> {
+    let digits: Vec<u8> =
+        digits.chars().filter_map(|digit| digit.to_digit(16)).map(|digit| digit as u8).collect();
+    digits.chunks(2).map(|pair| pair[0] << 4 | pair[1]).collect()
+}
+
+/// Returns the number of nanoseconds for one pass through a loop.
+///
+/// - `instructions`: the instruction set of the CPU.
+/// - `test`: the loop.
+fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop) -> (f64, u64) {
     let storage = Arc::new(MainStorage::new(0x1_0000).expect("the size is valid"));
+    // LHI 4,0x4000; LHI 6,0x6000
+    let mut program = bytes("A7484000 A7686000");
+    let start = program.len();
+    program.extend(bytes(test.code));
+    // BRC 15,start
+    let distance = (start as i16 - program.len() as i16) / 2;
+    program.extend([0xA7, 0xF4]);
+    program.extend(distance.to_be_bytes());
     storage.write(0x1A0, &PSW).expect("the address is valid");
-    storage.write(0x200, &LOOP).expect("the address is valid");
-    let features = FeatureSet::<ZArch>::default().build().expect("the features are valid");
-    let mut cpu = Cpu::new(storage, Arc::default(), Arc::new(features));
+    storage.write(0x200, &program).expect("the address is valid");
+    let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));
     cpu.restart();
-    for _ in 0..3 {
-        let start = Instant::now();
-        let exit = cpu.run(INSTRUCTIONS);
-        let seconds = start.elapsed().as_secs_f64();
-        println!(
-            "{:.0} million instructions per second ({exit:?})",
-            INSTRUCTIONS as f64 / seconds / 1e6
-        );
+
+    let count = instructions_in_loop(&program[start..]);
+    let mut best = f64::MAX;
+    for _ in 0..MEASUREMENTS {
+        let (begin, mut executed) = (Instant::now(), 0);
+        while begin.elapsed() < TIME {
+            cpu.run(BUDGET);
+            executed += BUDGET;
+        }
+        best = best.min(begin.elapsed().as_secs_f64() * 1e9 / (executed as f64 / count as f64));
+    }
+    (best, count)
+}
+
+/// Returns the number of instructions in a loop.
+///
+/// - `code`: the instructions.
+fn instructions_in_loop(code: &[u8]) -> u64 {
+    let mut count = 0;
+    let mut offset = 0;
+    while offset < code.len() {
+        offset += usize::from(hh_cpu::format::Instruction::length_of(code[offset]));
+        count += 1;
+    }
+    count
+}
+
+/// Measures each loop and prints the results.
+fn main() {
+    let features = FeatureSet::<ZArch>::default().build().expect("the features are valid");
+    let instructions = Arc::new(features);
+    println!("{:<26} {:>12} {:>24}", "loop", "nanoseconds", "million instructions/s");
+    for test in &LOOPS {
+        let (time, count) = measure(&instructions, test);
+        println!("{:<26} {time:>12.1} {:>24.0}", test.name, count as f64 * 1e3 / time);
     }
 }

@@ -246,3 +246,51 @@ fn long_translation_stops_at_the_special_byte() {
     assert_eq!(machine.read(0x800, 5), hex("FEFD FC80 01"));
     assert_eq!((machine.gr(2), machine.gr(3), machine.gr(5) >> 28), (0x803, 5, 1));
 }
+
+#[test]
+fn operands_that_overlap_change_one_byte_at_a_time() {
+    /// An instruction for two operands of the same length, and its operation.
+    type Case = (&'static str, fn(u8, u8) -> u8);
+    let cases: [Case; 4] = [
+        ("D2", |_, second| second),
+        ("D6", |first, second| first | second),
+        ("D7", |first, second| first ^ second),
+        ("D1", |first, second| first & 0xF0 | second & 0x0F),
+    ];
+    let initial: Vec<u8> = (0..0x400u32).map(|number| (number * 37 % 251) as u8).collect();
+    for (code, change) in cases {
+        for length in [1, 2, 8, 33, 256] {
+            // The second operand is at 0xF00. The first operand starts before it, at
+            // the same address, in it, or after it. Both can go across a page.
+            for first in [0xE80, 0xEFF, 0xF00, 0xF01, 0xF02, 0xF07, 0xF20, 0xFFF, 0x1000] {
+                let mut machine = Machine::<ZArch>::new();
+                machine.write(0xE00, &initial);
+                machine.write_hex(0x300, &format!("0000 0F00 {first:08X}"));
+                // LM 1,2,0x300; then the instruction with the operands 0(2) and 0(1).
+                machine.run(&format!("9812 0300 {code}{:02X} 2000 1000", length - 1));
+
+                let mut expected = initial.clone();
+                for offset in 0..length {
+                    let (target, source) = (first - 0xE00 + offset, 0x100 + offset);
+                    expected[target] = change(expected[target], expected[source]);
+                }
+                assert_eq!(machine.read(0xE00, 0x400), expected, "{code} {length} {first:X}");
+            }
+        }
+    }
+}
+
+#[test]
+fn translate_can_change_its_own_table() {
+    for (operand, table) in [(0x800usize, 0x900usize), (0x800, 0x840), (0x840, 0x800)] {
+        let mut machine = Machine::<ZArch>::new();
+        let mut expected: Vec<u8> = (0..0x200u32).map(|number| (number * 7 % 64) as u8).collect();
+        machine.write(0x800, &expected);
+        machine.run(&format!("DC7F 0{operand:X} 0{table:X}"));
+        for offset in 0..0x80 {
+            let byte = usize::from(expected[operand - 0x800 + offset]);
+            expected[operand - 0x800 + offset] = expected[table - 0x800 + byte];
+        }
+        assert_eq!(machine.read(0x800, 0x200), expected, "{operand:X} {table:X}");
+    }
+}

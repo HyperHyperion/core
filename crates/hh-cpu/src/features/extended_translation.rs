@@ -23,6 +23,7 @@ use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::long_operand::{AMOUNT, LengthSize, LongOperand};
 use crate::program::Trap;
+use crate::search::find;
 
 /// Translation of long operands.
 #[derive(Clone, Copy, Debug)]
@@ -63,7 +64,7 @@ fn translate_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         }
         let bytes = &mut buffer[..operand.part() as usize];
         cpu.fetch_bytes(operand.address, bytes)?;
-        let count = bytes.iter().position(|&byte| byte == stop).unwrap_or(bytes.len());
+        let count = find(bytes, |byte| byte == stop).unwrap_or(bytes.len());
         for byte in &mut bytes[..count] {
             *byte = table[usize::from(*byte)];
         }

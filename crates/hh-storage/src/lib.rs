@@ -11,6 +11,7 @@
 //! This crate does not know about prefixing, address translation or protection.
 //! The CPU and the channels apply those rules before they use this crate.
 
+mod block;
 mod keys;
 mod main_storage;
 

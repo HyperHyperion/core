@@ -104,6 +104,17 @@ Thus the registers are always correct when an exception occurs, and an interrupt
 
 The string instructions (`MVST`, `CLST` and `SRST`) stop at the end of a page, as in Hyperion, because Hyperion's tests examine the number of bytes.
 
+## Host vector instructions
+
+Instructions with storage operands use the vector instructions of the host where possible. Obey these rules when you write such an instruction:
+
+- Examine access with `Cpu::span`. Then read and write the full operand with `Cpu::read_span` and `Cpu::write_span`, or with `fetch_bytes` and `store_bytes`. Do not access one byte at a time.
+- Do the calculation on buffers in local variables, in a loop without branches. The compiler then makes vector instructions.
+- To find a byte, use the functions in `search.rs`. A loop that stops at the first match does not become vector instructions.
+- If the operands can overlap, make sure that the result is the same as for one byte at a time.
+
+`hh-storage` contains the vector copy. On x86-64 hosts it uses SSE2, AVX if the host has it, and `REP MOVSB` for long blocks. On other hosts it uses atomic integers of 64 bits. Other CPUs can change storage at the same time, so a plain vector access is not permitted in Rust. See `block.rs`.
+
 ## Clock, timers and external interruptions
 
 All CPUs of a machine share one time-of-day clock, `Clock` in `hh-processor`. Each CPU has its own clock comparator and CPU timer. An S/370 CPU also has the interval timer.
@@ -127,7 +138,7 @@ When the CPU is in a wait state that an interruption can end, `Processor::run` r
 
 ## Speed
 
-Use this command to measure the interpreter with a small loop:
+Use this command to measure the interpreter with small loops. Each loop exercises one group of instructions:
 
 ```sh
 cargo run --release -p hh-cpu --example speed
