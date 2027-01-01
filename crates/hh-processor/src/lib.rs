@@ -12,6 +12,7 @@
 mod clock;
 pub mod code_page;
 pub mod signals;
+mod state;
 mod steering;
 pub mod system;
 
@@ -20,6 +21,7 @@ use std::time::Duration;
 
 pub use clock::{Clock, ClockState};
 use signals::Port;
+pub use state::{CapturedState, CpuState, ModeChange};
 pub use steering::{Episode, Steering};
 use system::System;
 
@@ -39,6 +41,9 @@ pub enum Exit {
     /// Each program interruption causes a new program interruption. The CPU
     /// cannot continue.
     ProgramLoop,
+    /// The guest requested a change of the architecture. The machine must replace its CPUs.
+    /// See [`Processor::into_state`].
+    ChangeMode(ModeChange),
     /// The guest used a function that this version does not contain.
     Unsupported(&'static str),
 }
@@ -135,6 +140,14 @@ pub trait Processor: Send {
     /// - `system`: the data that all CPUs of the machine share.
     /// - `address`: the address of the CPU.
     fn connect(&mut self, system: &Arc<System>, address: u16);
+
+    /// Returns the state of the CPU, and removes the CPU.
+    fn into_state(self: Box<Self>) -> CpuState;
+
+    /// Replaces the state of the CPU.
+    ///
+    /// - `state`: the state of a CPU of any architecture, except S/370.
+    fn set_state(&mut self, state: CpuState);
 
     /// Returns the connection to the other CPUs. Use [`Port::wait`] when the CPU cannot
     /// continue.

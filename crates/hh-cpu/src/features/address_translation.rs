@@ -60,7 +60,7 @@ impl<A: Arch> Feature<A> for BroadcastPurging {
 ///
 /// - `BIT`: the facility bit.
 #[derive(Clone, Copy, Debug)]
-pub struct FacilityOption<const BIT: u16>(&'static str);
+pub struct FacilityOption<const BIT: u16>(pub(super) &'static str);
 
 /// `IPTE` can change more than one entry.
 pub const IPTE_RANGE: FacilityOption<RANGE> = FacilityOption("ipte-range");

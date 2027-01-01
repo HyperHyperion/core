@@ -10,17 +10,23 @@
 //! The `SIGP` instruction, which sends signals to other CPUs.
 
 use hh_processor::signals::{Order, Response, status};
+use hh_processor::{Exit, ModeChange};
 
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
+use crate::features::FacilityOption;
 use crate::format::{Register, Rs};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::One;
 use crate::program::Trap;
 
+/// The facility for the order that changes the architecture.
+const Z_INSTALLED: u16 = 1;
 /// The facility for the order that examines if a CPU executes instructions.
 const RUNNING_STATUS: u16 = 9;
+/// The order that changes the architecture.
+const SET_ARCHITECTURE: u8 = 0x12;
 /// The facility that has the vector registers.
 const VECTOR: u16 = 129;
 
@@ -58,6 +64,9 @@ impl Feature<ZArch> for SenseRunningStatus {
     fn install(&self, _set: &mut Installer<ZArch>) {}
 }
 
+/// The facility of an ESA/390 machine that can change to z/Architecture.
+pub const Z_ARCHITECTURE_MODE: FacilityOption<Z_INSTALLED> = FacilityOption("z-architecture-mode");
+
 /// `SIGP`: sends a signal to a CPU.
 ///
 /// - `cpu`: the CPU that executes the instruction.
@@ -68,7 +77,11 @@ fn signal_processor<A: Arch>(cpu: &mut Cpu<A>, op: Rs) -> Result<(), Trap> {
     cpu.require_supervisor()?;
     let code = cpu.address(op.a2) as u8;
     let parameter: u64 = cpu.register(Register::new(op.r1.number() | 1));
-    let response = send(cpu, code, cpu.register(op.r3), parameter);
+    let response = if code == SET_ARCHITECTURE && cpu.instructions().has_facility(Z_INSTALLED) {
+        change_mode(cpu, parameter as u8)
+    } else {
+        send(cpu, code, cpu.register(op.r3), parameter)
+    };
     cpu.psw.condition = match response {
         Response::Accepted => 0,
         Response::Status(bits) => {
@@ -81,6 +94,22 @@ fn signal_processor<A: Arch>(cpu: &mut Cpu<A>, op: Rs) -> Result<(), Trap> {
     // The signal can be for this CPU.
     cpu.examine_timers();
     Ok(())
+}
+
+/// Requests that the machine changes the architecture of all CPUs, and returns the response.
+///
+/// - `cpu`: the CPU that sends the signal.
+/// - `code`: the code of the change.
+fn change_mode<A: Arch>(cpu: &mut Cpu<A>, code: u8) -> Response {
+    let change = match (code, A::PSW_SIZE) {
+        _ if !cpu.port.is_alone() => return Response::Status(status::INCORRECT_STATE),
+        (0, 16) => ModeChange::ToEsa390,
+        (1, 8) => ModeChange::ToZArchitecture,
+        (2, 8) => ModeChange::ToZArchitectureAgain,
+        _ => return Response::Status(status::INVALID_PARAMETER),
+    };
+    cpu.stop(Exit::ChangeMode(change));
+    Response::Accepted
 }
 
 /// Sends a signal, and returns the response.

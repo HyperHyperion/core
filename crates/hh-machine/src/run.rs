@@ -30,6 +30,14 @@ impl Run<'_> {
         self.active.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Ends the run for all CPUs.
+    ///
+    /// - `active`: the number of CPUs that can continue.
+    fn end(&self, active: &mut Option<usize>) {
+        *active = None;
+        self.signals.wake_all();
+    }
+
     /// Runs one CPU until the end of the run.
     ///
     /// - `cpu`: the CPU.
@@ -45,6 +53,10 @@ impl Run<'_> {
                 Exit::Budget => {}
                 Exit::Wait { interruptible: true } if let Some(time) = cpu.wait_time() => {
                     cpu.port().wait(time.min(remaining));
+                }
+                Exit::ChangeMode(_) => {
+                    self.end(&mut self.active());
+                    return exit;
                 }
                 // Only a signal can start this CPU.
                 _ if !self.wait_for_signal(cpu, remaining) => return exit,
@@ -65,8 +77,7 @@ impl Run<'_> {
             // A CPU becomes active before it acknowledges a signal, and it needs the lock to
             // become active. Thus the result of `has_news` stays correct.
             if *active == Some(0) && !self.signals.has_news() {
-                *active = None;
-                self.signals.wake_all();
+                self.end(&mut active);
             }
             if active.is_none() {
                 return false;

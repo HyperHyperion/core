@@ -446,6 +446,16 @@ impl Port {
         self.mailbox.lock().has_news = false;
     }
 
+    /// Returns true if all other CPUs of the machine are in the stopped state.
+    pub fn is_alone(&self) -> bool {
+        let others = self.group.lock();
+        let mut others = others.values().filter(|other| !Arc::ptr_eq(other, &self.mailbox));
+        others.all(|other| {
+            let contents = other.lock();
+            !contents.is_operating && contents.order.is_none() && !contents.is_busy
+        })
+    }
+
     /// Waits until a signal arrives, or until the time limit. It returns immediately if a
     /// signal came after the last call of [`Port::acknowledge`].
     ///

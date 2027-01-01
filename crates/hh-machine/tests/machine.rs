@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hh_machine::{Architecture, Machine, MachineError};
+use hh_processor::signals::{Order, Response, SignalGroup};
 use hh_processor::{Event, Exit, IgnoreEvents, Observer};
 
 /// Makes a machine that ignores all events.
@@ -127,4 +128,85 @@ fn a_run_ends_at_the_time_limit() {
     // BC 15,200
     let mut machine = two_cpus([0, 8, 0, 0, 0x80, 0, 2, 0], &[0x47, 0xF0, 0x02, 0x00]);
     assert_eq!(machine.run(Duration::from_millis(1)), [Exit::Budget, Exit::Stopped]);
+}
+
+/// Makes a machine with two CPUs. The second CPU is stopped.
+///
+/// - `architecture`: the architecture.
+/// - `program`: the contents of main storage at the address X'200'.
+fn mode_machine(architecture: Architecture, program: &[u8]) -> Machine {
+    let mut machine = machine();
+    machine.set_architecture(architecture).unwrap();
+    machine.set_cpu_count(2).unwrap();
+    let storage = machine.storage();
+    storage.write(0x200, program).unwrap();
+    // The restart new PSW and the program new PSW of the two architectures
+    storage.write(0x1A0, &[0, 0, 0, 1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0]).unwrap();
+    storage.write(0x1D0, &[0, 2, 0, 1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x64]).unwrap();
+    storage.write(0, &[0, 8, 0, 0, 0x80, 0, 2, 0]).unwrap();
+    storage.write(0x68, &[0, 0x0A, 0, 0, 0x80, 0, 0, 0x39]).unwrap();
+    machine
+}
+
+#[test]
+fn a_program_changes_the_architecture() {
+    // SIGP 0,2,18; LGR 4,1; and an instruction that does not exist
+    let program = [0xAE, 0x02, 0, 0x12, 0xB9, 0x04, 0, 0x41, 0, 0];
+    let mut machine = mode_machine(Architecture::Esa390, &program);
+    machine.cpu_mut().set_general_register(1, 0x1234_5678_0000_0001);
+    machine.cpu_mut().restart();
+    let exits = machine.run(LONG);
+    assert_eq!(exits, [Exit::Wait { interruptible: false }, Exit::Stopped]);
+    assert_eq!(machine.architecture(), Architecture::ZArch);
+    assert_eq!(machine.cpus()[1].architecture(), "z/Arch");
+    assert_eq!(machine.cpu().general_register(4), 0x1234_5678_0000_0001);
+    // The PSW has 31-bit addresses, and the last instruction has two bytes.
+    let old = machine.storage().load::<u128>(0x150).unwrap();
+    assert_eq!(old, 0x0000_0000_8000_0000_0000_0000_0000_020A);
+    assert_eq!(machine.cpu().psw()[15], 0x64);
+}
+
+#[test]
+fn a_change_has_conditions() {
+    // SIGP 0,2,18. The register 1 contains zero. This is the current architecture.
+    let program = [0xAE, 0x02, 0, 0x12, 0, 0];
+    let mut machine = mode_machine(Architecture::Esa390, &program);
+    machine.cpu_mut().restart();
+    machine.run(LONG);
+    assert_eq!(machine.architecture(), Architecture::Esa390);
+    assert_eq!(machine.cpu().general_register(0), 0x100);
+    // The second CPU is not stopped.
+    let mut machine = mode_machine(Architecture::Esa390, &program);
+    machine.cpu_mut().set_general_register(1, 1);
+    let sender = SignalGroup::join(&machine.system().signals, 9);
+    assert_eq!(sender.order(1, Order::Restart), Response::Accepted);
+    machine.cpu_mut().restart();
+    machine.run(LONG);
+    assert_eq!(machine.architecture(), Architecture::Esa390);
+}
+
+#[test]
+fn a_cpu_keeps_its_state_in_esa390() {
+    // SIGP 0,2,18; LA 3,2; LR 1,3; SIGP 0,2,18; and an instruction that does not exist
+    let program = [0xAE, 0x02, 0, 0x12, 0x41, 0x30, 0, 2, 0x18, 0x13, 0xAE, 0x02, 0, 0x12, 0, 0];
+    let mut machine = mode_machine(Architecture::ZArch, &program);
+    // The restart PSW has 64-bit addresses. ESA/390 does not have them. Thus use 31 bits.
+    machine.storage().write(0x1A3, &[0]).unwrap();
+    machine.cpu_mut().change_control_register(9, 0x9999_9999_1111_1111);
+    machine.cpu_mut().restart();
+    machine.run(LONG);
+    assert_eq!(machine.architecture(), Architecture::ZArch);
+    assert_eq!(machine.cpu().general_register(0), 0);
+    // The CPU that sends the signal does not get its state again.
+    assert_eq!(machine.cpu().control_register(9), 0x1111_1111);
+}
+
+#[test]
+fn a_psw_with_64_bit_addresses_is_not_valid_in_esa390() {
+    let mut machine = mode_machine(Architecture::ZArch, &[0xAE, 0x02, 0, 0x12]);
+    machine.cpu_mut().restart();
+    assert_eq!(machine.run(LONG)[0], Exit::Wait { interruptible: false });
+    // A specification exception with the instruction length zero
+    assert_eq!(machine.storage().load::<u32>(0x8C), Ok(6));
+    assert_eq!(machine.cpu().psw()[7], 0x39);
 }

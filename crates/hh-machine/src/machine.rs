@@ -11,13 +11,13 @@
 //! The machine and the functions of the operator.
 
 use std::error::Error;
-use std::fmt;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use std::{fmt, mem};
 
 use hh_cpu::{Esa390, FeatureError, FeatureSet, S370, ZArch};
 use hh_processor::system::{Identity, MAX_CPUS, System};
-use hh_processor::{Clock, Exit, Observer, Processor};
+use hh_processor::{Clock, Exit, ModeChange, Observer, Processor};
 use hh_storage::MainStorage;
 
 use crate::architecture::Architecture;
@@ -120,7 +120,68 @@ impl Machine {
     ///
     /// - `limit`: the time limit.
     pub fn run(&mut self, limit: Duration) -> Vec<Exit> {
-        run(&mut self.cpus, &self.system.signals, limit)
+        let begin = Instant::now();
+        loop {
+            let remaining = limit.saturating_sub(begin.elapsed());
+            let mut exits = run(&mut self.cpus, &self.system.signals, remaining);
+            let request = exits.iter().enumerate().find_map(|(index, exit)| match exit {
+                Exit::ChangeMode(change) => Some((index, *change)),
+                _ => None,
+            });
+            let Some((sender, change)) = request else { return exits };
+            if self.change_mode(change, sender).is_err() {
+                exits[sender] = Exit::Unsupported("the CPU features of the new architecture");
+                return exits;
+            }
+            if begin.elapsed() >= limit {
+                exits[sender] = Exit::Budget;
+                return exits;
+            }
+        }
+    }
+
+    /// Changes the architecture while a program runs. Main storage does not change, and the
+    /// CPUs keep their state.
+    ///
+    /// - `change`: the change that the program requested.
+    /// - `sender`: the address of the CPU that requested it.
+    fn change_mode(&mut self, change: ModeChange, sender: usize) -> Result<(), MachineError> {
+        let architecture = match change {
+            ModeChange::ToEsa390 => Architecture::Esa390,
+            _ => Architecture::ZArch,
+        };
+        let new = self.build_cpus(self.cpus.len(), architecture, &self.storage)?;
+        let old = mem::replace(&mut self.cpus, new);
+        for (address, (new, old)) in self.cpus.iter_mut().zip(old).enumerate() {
+            let mut state = old.into_state();
+            state.change_mode(change, address == sender);
+            new.set_state(state);
+        }
+        self.architecture = architecture;
+        Ok(())
+    }
+
+    /// Makes CPUs that give their events to the observer.
+    ///
+    /// - `count`: the number of CPUs.
+    /// - `architecture`: the architecture.
+    /// - `storage`: the main storage.
+    fn build_cpus(
+        &self,
+        count: usize,
+        architecture: Architecture,
+        storage: &Arc<MainStorage>,
+    ) -> Result<Vec<Box<dyn Processor>>, MachineError> {
+        let mut cpus = self.models[architecture as usize].build(count, storage, &self.clock)?;
+        for cpu in &mut cpus {
+            cpu.observe(Box::new(Arc::clone(&self.observer)));
+        }
+        Ok(cpus)
+    }
+
+    /// Returns the data that all CPUs share.
+    pub fn system(&self) -> &System {
+        &self.system
     }
 
     /// Returns the data that identifies the machine to the guest.
@@ -216,12 +277,10 @@ impl Machine {
         architecture: Architecture,
         storage: Arc<MainStorage>,
     ) -> Result<(), MachineError> {
-        let model = &self.models[architecture as usize];
-        let mut cpus = model.build(count, &storage, &self.clock)?;
+        let mut cpus = self.build_cpus(count, architecture, &storage)?;
         // The addresses agree with `MAX_CPUS`.
         for (address, cpu) in (0..).zip(&mut cpus) {
             cpu.connect(&self.system, address);
-            cpu.observe(Box::new(Arc::clone(&self.observer)));
         }
         for (new, old) in cpus.iter_mut().zip(&self.cpus) {
             for register in 0..16 {

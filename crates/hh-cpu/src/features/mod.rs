@@ -116,7 +116,7 @@ pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
 pub use program_status::{BreakingEventAddress, ProgramParameter};
 pub use relative_immediate::RelativeImmediate;
-pub use signal_processor::{SenseRunningStatus, SignalProcessor};
+pub use signal_processor::{SenseRunningStatus, SignalProcessor, Z_ARCHITECTURE_MODE};
 pub use storage_key::{
     ConditionalStorageKey, InsertReferenceBitsMultiple, ResetReferenceBitsMultiple, StorageKey2K,
     StorageKeyExtended,
@@ -232,7 +232,8 @@ fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
 /// Returns the features for ESA/390.
 pub(crate) fn esa390() -> Vec<DefaultFeature<Esa390>> {
     let mut features = modern(false);
-    features.push((&PerformLockedOperation::<false>, true));
+    features
+        .extend([(&PerformLockedOperation::<false> as _, true), (&Z_ARCHITECTURE_MODE as _, true)]);
     features
 }
 
