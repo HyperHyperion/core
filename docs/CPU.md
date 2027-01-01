@@ -9,6 +9,7 @@ This document tells you how the CPU interpreter operates and how to add a CPU fe
 | `hh-processor` | The `Processor` trait. The machine uses a CPU only through this trait. |
 | `hh-cpu` | The interpreter core, the architectures and the CPU features. |
 | `hh-storage` | Main storage and storage keys. All CPUs and channels share them. |
+| `hh-machine` | The guest machine. It selects the architecture and makes the CPU. |
 
 ## Parts of the interpreter
 

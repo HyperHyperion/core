@@ -9,6 +9,8 @@
 //! The machine calls [`Processor::run`] with a large budget. Thus the dynamic
 //! call occurs once for many instructions, and not once for each instruction.
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 /// The reason why [`Processor::run`] returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
@@ -60,6 +62,16 @@ impl Observer for IgnoreEvents {
     fn event(&mut self, _event: Event) {}
 }
 
+impl<O: Observer + ?Sized> Observer for Arc<Mutex<O>> {
+    /// Gives the event to the shared observer. Thus many CPUs can use one
+    /// observer.
+    ///
+    /// - `event`: what occurred.
+    fn event(&mut self, event: Event) {
+        self.lock().unwrap_or_else(PoisonError::into_inner).event(event);
+    }
+}
+
 /// One guest CPU.
 pub trait Processor: Send {
     /// Returns the name of the architecture, for example `z/Arch`.
@@ -71,6 +83,9 @@ pub trait Processor: Send {
 
     /// Does a restart interruption. The CPU can then run again.
     fn restart(&mut self);
+
+    /// Starts a stopped CPU at the address in the current PSW.
+    fn start(&mut self);
 
     /// Runs instructions until the budget ends or the CPU cannot continue.
     ///
@@ -90,6 +105,11 @@ pub trait Processor: Send {
     /// - `register`: the register number, 0 to 15.
     /// - `value`: the new value.
     fn set_general_register(&mut self, register: usize, value: u64);
+
+    /// Changes a real address into an absolute address.
+    ///
+    /// - `real`: the real address.
+    fn absolute_address(&self, real: u64) -> u64;
 
     /// Changes the absolute address of the prefix area. The CPU ignores the
     /// bits that are smaller than one prefix area.
