@@ -103,12 +103,17 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `load-store-on-condition-2` | 53 |
 | `access-indication` | 75 |
 | `decimal-float-packed` | 80 |
+| `vector-enhancements-3` | 198 |
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
 The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
+
+The features `vector`, `vector-enhancements-1` and `vector-enhancements-2` do not report the facility bits 129, 135 and 148 at this time, because they do not contain the floating-point instructions. But a program can use the other instructions.
+
+The `diagnose` feature contains `DIAGNOSE`. Its only function at this time is function 8, which gives an operator command to `Observer::command`. The machine tells if the guest is permitted to use commands.
 
 Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and `float-support-enhancement`. The last of these features needs the other two and `decimal-float`, and reports the bit. Thus the guest sees the bit only if all of them are on.
 
@@ -248,6 +253,52 @@ These instructions follow the architecture, and thus the results are different f
 | `TDCET`, `TDCDT`, `TDCXT` | Report a normal number with many digits as a number below the smallest normal number. |
 | `CPDT`, `CZDT` and others | Do not cause the decimal-overflow interruption. |
 | `CPDT`, `CZDT` and others | Do not change the sign if only the digits that are in the result are zero. Thus the script `dfp-080-to-packed` does not pass. |
+
+## Vector registers
+
+The module `vector` contains the type `Vector`, and the operations on all of its elements. The left half of the vector registers 0 to 15 is also a floating-point register, so the CPU has one array for both.
+
+The trait `Element` is for the integers that can be an element: `u8` to `u128` and `i8` to `i128`. Each operation of `Element` is for one element. The methods `Vector::map`, `zip` and `zip3` apply it to all elements. The compiler then makes one or a small number of vector instructions of the host.
+
+The lists in `features/vector/mod.rs` contain one line for each instruction that does the same operation on all elements:
+
+```rust
+0xE7F3 "VA" [u8 u16 u32 u64 u128] |a, b| a.wrapping_add(b);
+0xE7FC "VMNL" [u8 u16 u32 u64; 198: u128] |a, b| a.min(b);
+```
+
+The line contains the operation code, the mnemonic, the types of the elements and the operation. A type after a facility number needs this facility. A different element size causes a specification exception.
+
+| File | Instructions |
+| --- | --- |
+| `mod.rs` | The lists of operations on all elements. |
+| `integer.rs` | Sums, products and divisions that are not the same for all elements. |
+| `permute.rs` | Instructions that move elements. |
+| `shift.rs` | Shifts of the full vector, and bit operations. |
+| `storage.rs` | Loads and stores. |
+| `string.rs` | Searches for characters and strings. |
+
+Obey these rules:
+
+- Use `VectorInstaller::add`. It examines the bits in control register 0 that permit vector instructions.
+- Do not keep a vector in an `u128` for a calculation with elements. The compiler then does not make vector instructions. Use `Vector::bits` only for an operation on the full vector.
+- If the compiler does not find the correct instruction of the host, put a function in `vector/host.rs`. It examines the host when the program runs, and has a version for all hosts. `VGFM` uses such a function.
+
+### Differences from Hyperion
+
+These instructions follow the architecture, and thus the results are different from Hyperion:
+
+| Instruction | Hyperion |
+| --- | --- |
+| `VMH`, `VMLH`, `VMAH` and `VMALH` with quadwords | Lose a carry in the product for some operands. |
+| `VAVG` with words | Gives an incorrect sign if the sum does not fit in a word. |
+| `VAVG` with quadwords | Gives an incorrect sign if the operands have different signs. |
+| `VAVG`, `VAVGL` with quadwords | Operate without facility 198. |
+| `VPOPCT` with elements larger than a byte, `VLLEZ` with `M3` = 6 | Operate without facility 135. |
+| `VLLEZ` | Sets the register to zero before an access exception. |
+| `VLM`, `VSTM` | Can change some registers or storage before an access exception. |
+
+Three Hyperion scripts contain the incorrect results, and thus do not pass: `zvector-e7-01-MinMaxAvg`, `zvector-e7-09-multiply` and `zvector-e7-10-multiplyAdd`.
 
 ## Address translation
 

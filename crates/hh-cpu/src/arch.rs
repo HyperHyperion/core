@@ -229,6 +229,8 @@ impl Cr0 {
     pub const SPACE_NUMBER_REUSE: u64 = 0x0008_0000;
     /// The program can use all 16 floating-point registers.
     pub const ALL_FLOAT_REGISTERS: u64 = 0x0004_0000;
+    /// The program can use the vector registers (z/Architecture only).
+    pub const VECTOR: u64 = 0x0002_0000;
     /// Access lists and the linkage stack. In z/Architecture they are always on.
     pub const ADDRESS_SPACE_FUNCTION: u64 = 0x0001_0000;
 }

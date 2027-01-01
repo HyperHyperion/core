@@ -8,8 +8,8 @@
 //!
 //! - `psw` is the byte with the condition code and the program mask.
 //! - A value is `r1=number` for a general register, `f1=number` for a floating-point
-//!   register, `fpc=number` for the floating-point-control register, or `address=bytes` for a
-//!   doubleword in storage. All others are zero before the instruction.
+//!   register, `v1=number` for a vector register, `fpc=number` for the
+//!   floating-point-control register, or `address=bytes` for a doubleword in storage. All others are zero before the instruction.
 //! - After the arrow are the results. A value that is not there did not change.
 //! - `branch` is there if the instruction branched. The target of each branch is 6
 //!   bytes after the next instruction.
@@ -20,7 +20,8 @@ mod support;
 use std::collections::BTreeMap;
 
 use hh_cpu::float::FloatControl;
-use hh_cpu::format::Register;
+use hh_cpu::format::{Register, VectorRegister};
+use hh_cpu::vector::Vector;
 use hh_cpu::{Arch, Cr0, FeatureSet, ZArch};
 use hh_processor::Processor;
 use support::{Machine, hex, running_psw};
@@ -30,6 +31,7 @@ use support::{Machine, hex, running_psw};
 enum Place {
     Register(u8),
     Float(u8),
+    Vector(u8),
     FloatControl,
     Storage(u64),
 }
@@ -38,7 +40,7 @@ enum Place {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct State {
     fields: BTreeMap<String, u64>,
-    values: BTreeMap<Place, u64>,
+    values: BTreeMap<Place, u128>,
 }
 
 impl State {
@@ -49,17 +51,19 @@ impl State {
         let mut state = Self::default();
         for item in text {
             let (name, number) = item.split_once('=').unwrap_or((item, "1"));
-            let number = u64::from_str_radix(number, 16).unwrap();
+            let number = u128::from_str_radix(number, 16).unwrap();
             if name == "fpc" {
                 state.values.insert(Place::FloatControl, number);
             } else if let Some(register) = name.strip_prefix('r') {
                 state.values.insert(Place::Register(register.parse().unwrap()), number);
             } else if let Some(register) = name.strip_prefix('f') {
                 state.values.insert(Place::Float(register.parse().unwrap()), number);
+            } else if let Some(register) = name.strip_prefix('v') {
+                state.values.insert(Place::Vector(register.parse().unwrap()), number);
             } else if let Ok(address) = u64::from_str_radix(name, 16) {
                 state.values.insert(Place::Storage(address), number);
             } else {
-                state.fields.insert(name.to_owned(), number);
+                state.fields.insert(name.to_owned(), number as u64);
             }
         }
         state
@@ -67,13 +71,20 @@ impl State {
 }
 
 /// Writes values to the machine.
-fn write(machine: &mut Machine<ZArch>, values: impl Iterator<Item = (Place, u64)>) {
+fn write(machine: &mut Machine<ZArch>, values: impl Iterator<Item = (Place, u128)>) {
     for (place, value) in values {
         match place {
-            Place::Register(number) => machine.cpu.set_register(Register::new(number), value),
-            Place::Float(number) => machine.cpu.set_float_register(Register::new(number), value),
+            Place::Register(number) => {
+                machine.cpu.set_register(Register::new(number), value as u64)
+            }
+            Place::Float(number) => {
+                machine.cpu.set_float_register(Register::new(number), value as u64);
+            }
+            Place::Vector(number) => {
+                machine.cpu.set_vector(VectorRegister::new(number), Vector::from_bits(value));
+            }
             Place::FloatControl => machine.cpu.float_control = FloatControl(value as u32),
-            Place::Storage(address) => machine.write(address, &value.to_be_bytes()),
+            Place::Storage(address) => machine.write(address, &(value as u64).to_be_bytes()),
         }
     }
 }
@@ -121,11 +132,12 @@ fn execute(
     }
     for &place in area {
         let value = match place {
-            Place::Register(number) => machine.cpu.register(Register::new(number)),
-            Place::Float(number) => machine.cpu.float_register(Register::new(number)),
+            Place::Register(number) => machine.cpu.general_register(number.into()).into(),
+            Place::Float(number) => machine.cpu.float_register(Register::new(number)).into(),
+            Place::Vector(number) => machine.cpu.vector(VectorRegister::new(number)).bits(),
             Place::FloatControl => machine.cpu.float_control.0.into(),
             Place::Storage(address) => {
-                u64::from_be_bytes(machine.read(address, 8).try_into().unwrap())
+                u64::from_be_bytes(machine.read(address, 8).try_into().unwrap()).into()
             }
         };
         if value != before.values.get(&place).copied().unwrap_or(0) {
@@ -150,16 +162,18 @@ fn check(data: &str, control: u64) {
         let before = State::parse(items);
         let wanted = State::parse(after.split(' '));
 
-        // Examine all registers, and the 256 bytes that contain the operand.
-        let mut area: Vec<_> = (0..16)
-            .map(Place::Register)
-            .chain((0..16).map(Place::Float))
-            .chain([Place::FloatControl])
-            .collect();
+        // Examine all registers, and the 512 bytes that contain the operand. The vector
+        // registers contain the floating-point registers.
+        let mut area: Vec<_> = (0..16).map(Place::Register).chain([Place::FloatControl]).collect();
+        if control & Cr0::VECTOR != 0 {
+            area.extend((0..32).map(Place::Vector));
+        } else {
+            area.extend((0..16).map(Place::Float));
+        }
         if let Some(address) = before.values.keys().chain(wanted.values.keys()).find_map(|place| {
-            if let Place::Storage(address) = place { Some(address & !0xFF) } else { None }
+            if let Place::Storage(address) = place { Some(address & !0x1FF) } else { None }
         }) {
-            area.extend((0..32).map(|index| Place::Storage(address + 8 * index)));
+            area.extend((0..64).map(|index| Place::Storage(address + 8 * index)));
         }
         let actual = execute(&mut machine, &instruction, &before, &area);
         if actual != wanted {
@@ -213,4 +227,9 @@ fn decimal_float_instructions_agree_with_hyperion() {
 #[test]
 fn decimal_float_instructions_agree_with_exact_calculations() {
     check(include_str!("data/decimal_rules.txt"), Cr0::ALL_FLOAT_REGISTERS);
+}
+
+#[test]
+fn vector_instructions_agree_with_hyperion() {
+    check(include_str!("data/vector.txt"), Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR);
 }

@@ -505,6 +505,42 @@ impl<A: Arch> Cpu<A> {
         self.write_span(span, from)
     }
 
+    /// Reads a small number of bytes that the compiler knows. This is faster than
+    /// [`Cpu::fetch_bytes`].
+    ///
+    /// - `at`: the place of the operand.
+    /// - `into`: the buffer to fill.
+    #[inline]
+    pub fn fetch_array<const N: usize>(
+        &mut self,
+        at: Location,
+        into: &mut [u8; N],
+    ) -> Result<(), Trap> {
+        if Self::is_in_one_block(at.address, N as u64) {
+            let absolute = self.translate(at, Access::Fetch)?;
+            return Ok(self.storage.read(absolute, into)?);
+        }
+        self.fetch_bytes(at, into)
+    }
+
+    /// Writes a small number of bytes that the compiler knows. This is faster than
+    /// [`Cpu::store_bytes`]. If it causes an exception, it writes nothing.
+    ///
+    /// - `at`: the place of the operand.
+    /// - `from`: the bytes.
+    #[inline]
+    pub fn store_array<const N: usize>(
+        &mut self,
+        at: Location,
+        from: &[u8; N],
+    ) -> Result<(), Trap> {
+        if Self::is_in_one_block(at.address, N as u64) {
+            let absolute = self.translate(at, Access::Store)?;
+            return Ok(self.storage.write(absolute, from)?);
+        }
+        self.store_bytes(at, from)
+    }
+
     /// Reads an operand after the CPU examined access to it.
     ///
     /// - `span`: the absolute addresses of the operand.

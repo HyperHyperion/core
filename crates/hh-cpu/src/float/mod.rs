@@ -159,16 +159,18 @@ impl<A: Arch> Cpu<A> {
     /// - `register`: the register.
     #[inline(always)]
     pub fn float_register(&self, register: Register) -> u64 {
-        self.float[register.index()]
+        self.vector[register.index()].element(0)
     }
 
-    /// Writes a floating-point register.
+    /// Writes a floating-point register. The right half of the vector register does not
+    /// change.
     ///
     /// - `register`: the register.
     /// - `value`: the new value.
     #[inline(always)]
     pub fn set_float_register(&mut self, register: Register, value: u64) {
-        self.float[register.index()] = value;
+        let vector = &mut self.vector[register.index()];
+        *vector = vector.with_element(0, value);
     }
 
     /// Returns true if the program can use all 16 floating-point registers.

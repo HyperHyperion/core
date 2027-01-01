@@ -105,6 +105,8 @@ The command shows one of these results for each script:
 | `FAIL` | A result is not correct. Frequently, the cause is an instruction that is missing. |
 | `UNSUPPORTED` | The script uses a command or a function that is missing. |
 
+If the guest program sends messages to the operator, the next failure shows them. Some programs send a message and do no tests if a facility is missing. This is a failure.
+
 ## The list of scripts that must pass
 
 The file `crates/hh-qa/passing.txt` contains the scripts that must pass. CI runs all scripts and compares the results with this list. CI fails in these conditions:

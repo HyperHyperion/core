@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 40] = [
+const LOOPS: [Loop; 46] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -121,6 +121,18 @@ const LOOPS: [Loop; 40] = [
     Loop { name: "LD and CDTR", code: "68200A60 68400A68 B3E40024" },
     // CDPT 0,A00(8),8; CPDT 0,900(8),8
     Loop { name: "CDPT and CPDT", code: "ED070A0008AE ED07090008AC" },
+    // VL 1,0(4); VST 1,0(6)
+    Loop { name: "VL and VST", code: "E71040000006 E7106000000E" },
+    // VLM 16,31,0(4); VSTM 16,31,0(6)
+    Loop { name: "VLM and VSTM, 16 registers", code: "E70F40000C36 E70F60000C3E" },
+    // VAF 1,2,3
+    Loop { name: "VAF", code: "E712300020F3" },
+    // VPERM 1,2,3,4
+    Loop { name: "VPERM", code: "E7123000408C" },
+    // VGFMG 1,2,3
+    Loop { name: "VGFMG", code: "E712300030B4" },
+    // VL 1,0(8); VFEEZBS 2,1,3
+    Loop { name: "VL and VFEEZBS", code: "E71080000006 E72130300080" },
 ];
 
 /// The decimal operands, and their address: two numbers of 8 bytes, an edit pattern, and a
@@ -175,7 +187,7 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> 
         storage.store(TABLES + 0x1000 + 8 * page, page << 12).expect("the address is valid");
     }
     let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));
-    cpu.set_control_register(Register::new(0), Cr0::ALL_FLOAT_REGISTERS);
+    cpu.set_control_register(Register::new(0), Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR);
     cpu.set_control_register(Register::new(1), TABLES);
     cpu.restart();
 
