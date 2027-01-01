@@ -17,7 +17,8 @@ The project is in early development. **There is no program to download yet, and 
 | Channels | Work |
 | Card devices, printers, consoles and 3270 terminals | Work |
 | Disks | Work with normal and compressed disk images, and with shadow files |
-| Configuration files, operator commands and the emulator program | Planned |
+| Configuration files | Hyperion, TOML, YAML and JSON files can be read |
+| Operator commands and the emulator program | Planned |
 | Tapes and network devices | Planned |
 
 The next goal is to start MVS 3.8j and run a batch job.
@@ -27,6 +28,7 @@ The next goal is to start MVS 3.8j and run a batch job.
 For users:
 
 - [Website](https://hyperhyperion.github.io): the user documentation
+- [Configuration](docs/CONFIGURATION.md): the configuration files, and an example in each format
 - [Devices](docs/DEVICES.md): the devices and their options
 - [Network](docs/NETWORK.md): how to connect a guest to the network
 

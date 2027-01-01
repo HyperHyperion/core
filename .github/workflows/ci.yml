@@ -85,15 +85,17 @@ jobs:
 
   windows:
     name: Test (Windows)
-    # Only `hh-host` has code for Windows.
+    # Only these crates use the files and the network of the host.
     needs: test
-    if: contains(needs.test.outputs.packages, 'hh-host') || needs.test.outputs.packages == '--workspace'
+    if: contains(needs.test.outputs.packages, 'hh-devices') || contains(needs.test.outputs.packages, 'hh-system') || needs.test.outputs.packages == '--workspace'
     runs-on: windows-latest
     timeout-minutes: 30
     env:
       CARGO_TERM_COLOR: always
       WINTUN_SHA256: 07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51
       TAP_SHA256: 1c44e77ab148ddfb174de8041100efc38c4f23500183faff88f9badac5782e3c
+      # A change to `hh-host` also selects the crates that use it.
+      TESTS_NETWORK: ${{ contains(needs.test.outputs.packages, 'hh-host') || needs.test.outputs.packages == '--workspace' }}
     defaults:
       run:
         shell: bash
@@ -107,10 +109,25 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Select the crates
+        id: select
+        env:
+          SELECTED: ${{ needs.test.outputs.packages }}
+        run: |
+          packages=
+          for crate in hh-host hh-devices hh-system; do
+            case " $SELECTED " in *" $crate "*|*--workspace*) packages="$packages -p $crate" ;; esac
+          done
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+
       - name: Lint
-        run: cargo clippy --profile ci --locked -p hh-host --all-targets -- -D warnings
+        run: cargo clippy --profile ci --locked ${{ steps.select.outputs.packages }} --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --profile ci --locked ${{ steps.select.outputs.packages }}
 
       - name: Install the network drivers
+        if: env.TESTS_NETWORK == 'true'
         working-directory: ${{ runner.temp }}
         run: |
           curl -sSfL --retry 3 -o wintun.zip https://www.wintun.net/builds/wintun-0.14.1.zip
@@ -120,9 +137,10 @@ jobs:
           7z x wintun.zip > /dev/null
           MSYS2_ARG_CONV_EXCL='*' ./tap.exe /S
 
-      - name: Test
+      - name: Test the network adapters
+        if: env.TESTS_NETWORK == 'true'
         run: |
-          cargo test --profile ci --locked -p hh-host
+          cargo test --profile ci --locked -p hh-host --no-run
           # Wintun must be adjacent to the program that uses it.
           find target/ci -name 'network-*.exe' -printf '%h\0' | xargs -0 -n 1 cp "$RUNNER_TEMP/wintun/bin/amd64/wintun.dll"
           cargo test --profile ci --locked -p hh-host --test network -- --ignored
