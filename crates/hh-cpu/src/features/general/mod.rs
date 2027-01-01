@@ -4,7 +4,7 @@
 // GENERAL2.C   (C) Copyright Roger Bowler, 1994-2012
 //              (C) Copyright Jan Jaeger, 1999-2012
 //              (C) and others 2013-2022
-// UPT \& CFC                (C) Copyright Peter Kuschnerus, 1999-2009
+// UPT & CFC                (C) Copyright Peter Kuschnerus, 1999-2009
 // Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
 // z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // CONTROL.C    (C) Copyright Roger Bowler, 1994-2012
@@ -25,9 +25,8 @@ mod numbers;
 use super::handlers::{
     branch_on_count, branch_on_index, change_byte, compare_and_swap, compare_characters_under_mask,
     compare_double_and_swap, compare_immediate, count_down, insert_byte,
-    insert_characters_under_mask, is_selected, load_address, load_control, load_multiple,
-    move_immediate, save_return_address, store, store_characters_under_mask, store_control,
-    store_multiple, test_under_mask,
+    insert_characters_under_mask, is_selected, load_address, load_multiple, move_immediate,
+    save_return_address, store, store_characters_under_mask, store_multiple, test_under_mask,
 };
 use crate::arch::Arch;
 use crate::cpu::Cpu;
@@ -145,10 +144,6 @@ impl<A: Arch> Feature<A> for General {
         set.add(One(0x0A), "SVC", |cpu: &mut Cpu<A>, op: I| cpu.supervisor_call(op.i));
         set.add(One(0x82), "LPSW", load_program_status_word);
         set.add(One(0xAF), "MC", monitor_call);
-
-        // Control registers.
-        set.add(One(0xB7), "LCTL", load_control::<A, u32, false>);
-        set.add(One(0xB6), "STCTL", store_control::<A, u32, false>);
 
         characters::install(set);
         long::install(set);

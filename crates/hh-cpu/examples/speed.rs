@@ -31,7 +31,7 @@ fn main() {
     storage.write(0x1A0, &PSW).expect("the address is valid");
     storage.write(0x200, &LOOP).expect("the address is valid");
     let features = FeatureSet::<ZArch>::default().build().expect("the features are valid");
-    let mut cpu = Cpu::new(storage, Arc::new(features));
+    let mut cpu = Cpu::new(storage, Arc::default(), Arc::new(features));
     cpu.restart();
     for _ in 0..3 {
         let start = Instant::now();

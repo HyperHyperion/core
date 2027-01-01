@@ -50,6 +50,10 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     const SUPERVISOR_CALL: PswSlots;
     /// The PSWs of the program interruption.
     const PROGRAM: PswSlots;
+    /// The PSWs of the external interruption.
+    const EXTERNAL: PswSlots;
+    /// True if the architecture has the interval timer.
+    const HAS_INTERVAL_TIMER: bool = false;
     /// The place where `MONITOR CALL` stores the monitor code.
     const MONITOR_CODE: u64;
     /// The place where a protection exception stores the address, if the
@@ -124,6 +128,16 @@ const RESET_CR14: (usize, u64) = (14, 0xC200_0000);
 pub struct Cr0;
 
 impl Cr0 {
+    /// The `SSM` instruction is not permitted.
+    pub const SSM_SUPPRESSION: u64 = 0x4000_0000;
+    /// A program in the problem state can read the PSW key.
+    pub const EXTRACTION_AUTHORITY: u64 = 0x0800_0000;
+    /// The mask for the clock-comparator interruption.
+    pub const CLOCK_COMPARATOR: u64 = 0x0800;
+    /// The mask for the CPU-timer interruption.
+    pub const CPU_TIMER: u64 = 0x0400;
+    /// The mask for the interval-timer interruption.
+    pub const INTERVAL_TIMER: u64 = 0x0080;
     /// Low-address protection.
     pub const LOW_ADDRESS: u64 = 0x1000_0000;
     /// Fetch-protection override.
@@ -152,6 +166,8 @@ impl Arch for S370 {
     const RESTART: PswSlots = PswSlots { old: 0x08, new: 0x00 };
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x20, new: 0x60 };
     const PROGRAM: PswSlots = PswSlots { old: 0x28, new: 0x68 };
+    const EXTERNAL: PswSlots = PswSlots { old: 0x18, new: 0x58 };
+    const HAS_INTERVAL_TIMER: bool = true;
     const MONITOR_CODE: u64 = 0x9C;
     const PROTECTED_ADDRESS: Option<u64> = None;
     const BREAKING_EVENT: Option<u64> = None;
@@ -208,6 +224,7 @@ impl Arch for Esa390 {
     const RESTART: PswSlots = S370::RESTART;
     const SUPERVISOR_CALL: PswSlots = S370::SUPERVISOR_CALL;
     const PROGRAM: PswSlots = S370::PROGRAM;
+    const EXTERNAL: PswSlots = S370::EXTERNAL;
     const MONITOR_CODE: u64 = S370::MONITOR_CODE;
     const PROTECTED_ADDRESS: Option<u64> = Some(0x90);
     const BREAKING_EVENT: Option<u64> = None;
@@ -238,6 +255,7 @@ impl Arch for ZArch {
     const RESTART: PswSlots = PswSlots { old: 0x120, new: 0x1A0 };
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x140, new: 0x1C0 };
     const PROGRAM: PswSlots = PswSlots { old: 0x150, new: 0x1D0 };
+    const EXTERNAL: PswSlots = PswSlots { old: 0x130, new: 0x1B0 };
     const MONITOR_CODE: u64 = 0xB0;
     const PROTECTED_ADDRESS: Option<u64> = Some(0xA8);
     const BREAKING_EVENT: Option<u64> = Some(0x110);

@@ -4,7 +4,7 @@
 // GENERAL2.C   (C) Copyright Roger Bowler, 1994-2012
 //              (C) Copyright Jan Jaeger, 1999-2012
 //              (C) and others 2013-2022
-// UPT \& CFC                (C) Copyright Peter Kuschnerus, 1999-2009
+// UPT & CFC                (C) Copyright Peter Kuschnerus, 1999-2009
 // Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
 // z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
 // Translated to Rust from general1.c and general2.c, Hyperion commit
@@ -18,7 +18,6 @@ use crate::feature::Feature;
 use crate::format::{Register, Rre};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
-use crate::long_operand::AMOUNT;
 use crate::operation::compare_logical;
 use crate::program::{ProgramCode, Trap};
 
@@ -47,6 +46,22 @@ fn special_byte<A: Arch>(cpu: &Cpu<A>) -> Result<u8, Trap> {
     u8::try_from(bits).map_err(|_| ProgramCode::SPECIFICATION.into())
 }
 
+/// The size of a page. An instruction usually stops at the end of a page.
+const PAGE_SIZE: u64 = 0x1000;
+/// The smallest number of bytes that `SRST` and `CLST` process before they stop.
+const MINIMUM_AMOUNT: u64 = 256;
+
+/// Returns the number of bytes that an instruction processes before it stops with
+/// condition code 3. It is the distance to the nearest end of a page. Hyperion uses
+/// the same number, and its tests examine it.
+///
+/// - `addresses`: the start addresses of the strings.
+/// - `minimum`: the smallest permitted number.
+fn amount<const N: usize>(addresses: [u64; N], minimum: u64) -> u64 {
+    let distances = addresses.map(|address| PAGE_SIZE - address % PAGE_SIZE);
+    distances.into_iter().fold(PAGE_SIZE, u64::min).max(minimum)
+}
+
 /// Returns the length of the next part of a string, 1 to 256 bytes. The part does
 /// not go across the end of a storage block. Thus the CPU does not access a block
 /// that comes after the end of the string.
@@ -66,14 +81,15 @@ fn search_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     let special = special_byte(cpu)?;
     let (end, mut address) = (cpu.address_register(op.r1), cpu.address_register(op.r2));
     let mut buffer = [0; 256];
-    let mut processed = 0;
-    while processed < AMOUNT {
+    let mut remaining = amount([address], MINIMUM_AMOUNT);
+    while remaining > 0 {
         if address == end {
             cpu.psw.condition = 2;
             return Ok(());
         }
         // The end can have a lower address. The string then wraps to address zero.
-        let part = string_part(cpu, address).min(cpu.wrap(end.wrapping_sub(address)));
+        let length = cpu.wrap(end.wrapping_sub(address)).min(remaining);
+        let part = string_part(cpu, address).min(length);
         let bytes = &mut buffer[..part as usize];
         cpu.fetch_bytes(address, bytes)?;
         if let Some(offset) = bytes.iter().position(|&byte| byte == special) {
@@ -82,7 +98,7 @@ fn search_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
             return Ok(());
         }
         address = cpu.wrap(address.wrapping_add(part));
-        processed += part;
+        remaining -= part;
     }
     cpu.set_address_register(op.r2, address);
     cpu.psw.condition = 3;
@@ -98,10 +114,10 @@ fn compare_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     let special = special_byte(cpu)?;
     let (mut first, mut second) = (cpu.address_register(op.r1), cpu.address_register(op.r2));
     let mut buffers = [[0; 256]; 2];
-    let mut processed = 0;
+    let mut remaining = amount([first, second], MINIMUM_AMOUNT);
     cpu.psw.condition = 3;
-    while processed < AMOUNT {
-        let part = string_part(cpu, first).min(string_part(cpu, second));
+    while remaining > 0 {
+        let part = string_part(cpu, first).min(string_part(cpu, second)).min(remaining);
         let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
         cpu.fetch_bytes(first, a)?;
         cpu.fetch_bytes(second, b)?;
@@ -119,7 +135,7 @@ fn compare_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
             }
             break;
         }
-        processed += part;
+        remaining -= part;
     }
     cpu.set_address_register(op.r1, first);
     cpu.set_address_register(op.r2, second);
@@ -134,9 +150,9 @@ fn move_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     let special = special_byte(cpu)?;
     let (mut target, mut source) = (cpu.address_register(op.r1), cpu.address_register(op.r2));
     let mut buffer = [0; 256];
-    let mut processed = 0;
-    while processed < AMOUNT {
-        let part = string_part(cpu, target).min(string_part(cpu, source));
+    let mut remaining = amount([target, source], 1);
+    while remaining > 0 {
+        let part = string_part(cpu, target).min(string_part(cpu, source)).min(remaining);
         let bytes = &mut buffer[..part as usize];
         cpu.fetch_bytes(source, bytes)?;
         if let Some(offset) = bytes.iter().position(|&byte| byte == special) {
@@ -148,7 +164,7 @@ fn move_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         cpu.store_bytes(target, bytes)?;
         target = cpu.wrap(target.wrapping_add(part));
         source = cpu.wrap(source.wrapping_add(part));
-        processed += part;
+        remaining -= part;
     }
     cpu.set_address_register(op.r1, target);
     cpu.set_address_register(op.r2, source);

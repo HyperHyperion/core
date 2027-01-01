@@ -17,8 +17,13 @@ invpsw
 logicimm
 mhi
 mvcle
+privop
 problem
+semipriv
 str-001-cksm
+str-001-clst
+str-001-mvst
+str-001-srst
 timeout
 wild
 zvector-e7-99-performance

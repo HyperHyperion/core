@@ -13,8 +13,9 @@
 
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
-use hh_processor::{Exit, IgnoreEvents, Observer, Processor};
+use hh_processor::{Clock, CpuIdentity, Exit, IgnoreEvents, Observer, Processor};
 use hh_storage::MainStorage;
 
 use crate::arch::Arch;
@@ -24,6 +25,10 @@ use crate::operand::{Operand, Word};
 use crate::operation::Outcome;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{AddressMode, Psw};
+use crate::timer::Timers;
+
+/// The number of instructions after which the CPU examines its timers.
+const POLL_INTERVAL: u64 = 1024;
 
 /// One guest CPU that uses the interpreter.
 ///
@@ -54,7 +59,13 @@ pub struct Cpu<A: Arch> {
     pub(crate) protected_address: u64,
     /// The reason why the CPU cannot execute instructions.
     pub(crate) halt: Option<Exit>,
+    /// The run loop must examine the CPU state before the next instruction. Set
+    /// this after a change that can stop the CPU or permit an interruption.
+    pub(crate) attention: bool,
     count: u64,
+    pub(crate) timers: Timers,
+    pub(crate) clock: Arc<Clock>,
+    identity: CpuIdentity,
     pub(crate) storage: Arc<MainStorage>,
     instructions: Arc<InstructionSet<A>>,
     pub(crate) observer: Box<dyn Observer>,
@@ -64,8 +75,13 @@ impl<A: Arch> Cpu<A> {
     /// Makes a CPU and does an initial reset.
     ///
     /// - `storage`: the main storage that all CPUs share.
+    /// - `clock`: the time-of-day clock that all CPUs share.
     /// - `instructions`: the instructions of the features that are on.
-    pub fn new(storage: Arc<MainStorage>, instructions: Arc<InstructionSet<A>>) -> Self {
+    pub fn new(
+        storage: Arc<MainStorage>,
+        clock: Arc<Clock>,
+        instructions: Arc<InstructionSet<A>>,
+    ) -> Self {
         let mut cpu = Self {
             general: [0; 16],
             control: [0; 16],
@@ -77,7 +93,11 @@ impl<A: Arch> Cpu<A> {
             prefix: 0,
             protected_address: 0,
             halt: None,
+            attention: true,
             count: 0,
+            timers: Timers::default(),
+            clock,
+            identity: CpuIdentity::default(),
             storage,
             instructions,
             observer: Box::new(IgnoreEvents),
@@ -96,6 +116,22 @@ impl<A: Arch> Cpu<A> {
     /// - `instructions`: the new instructions.
     pub fn set_instructions(&mut self, instructions: Arc<InstructionSet<A>>) {
         self.instructions = instructions;
+    }
+
+    /// Returns the time-of-day clock.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
+    }
+
+    /// Examines the timers again before the next instruction, for example because
+    /// a program changed the clock.
+    pub fn examine_timers(&mut self) {
+        self.attention = true;
+    }
+
+    /// Returns the data that identifies the CPU.
+    pub fn identity(&self) -> CpuIdentity {
+        self.identity
     }
 
     /// Returns main storage.
@@ -158,6 +194,8 @@ impl<A: Arch> Cpu<A> {
     pub fn set_control_register<W: Word>(&mut self, register: Register, value: W) {
         let whole = &mut self.control[register.index()];
         *whole = value.into_register(*whole);
+        // The register can contain interruption masks.
+        self.attention = true;
     }
 
     /// Reads an access register.
@@ -233,6 +271,11 @@ impl<A: Arch> Cpu<A> {
             .wrapping_add(part(operand.index))
             .wrapping_add(operand.displacement as u64)
             & self.psw.address_mask
+    }
+
+    /// Returns the prefix register.
+    pub fn prefix(&self) -> u64 {
+        self.prefix
     }
 
     /// Returns the address of the current instruction. If it is the target of an
@@ -403,6 +446,7 @@ impl<A: Arch> Processor for Cpu<A> {
         for &(register, value) in A::RESET_CONTROLS {
             self.control[register] = value;
         }
+        self.reset_timers();
     }
 
     fn restart(&mut self) {
@@ -420,13 +464,39 @@ impl<A: Arch> Processor for Cpu<A> {
 
     fn run(&mut self, budget: u64) -> Exit {
         let instructions = Arc::clone(&self.instructions);
-        for _ in 0..budget {
-            if let Some(exit) = self.halt {
+        let mut remaining = budget;
+        while remaining > 0 {
+            // Examine the state at the start, after an instruction that changed it,
+            // and after each interval.
+            self.attention = false;
+            if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
                 return exit;
             }
-            self.step(&instructions);
+            if self.take_external() {
+                // The new PSW can also be a wait state, or permit an interruption.
+                remaining -= 1;
+                continue;
+            }
+            if let Some(wait) = self.halt {
+                return wait;
+            }
+            for _ in 0..remaining.min(POLL_INTERVAL) {
+                self.step(&instructions);
+                remaining -= 1;
+                if self.attention {
+                    break;
+                }
+            }
         }
         self.halt.unwrap_or(Exit::Budget)
+    }
+
+    fn wait_time(&self) -> Option<Duration> {
+        self.time_to_interruption()
+    }
+
+    fn set_identity(&mut self, identity: CpuIdentity) {
+        self.identity = identity;
     }
 
     fn instruction_count(&self) -> u64 {

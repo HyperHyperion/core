@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use hh_cpu::{Arch, Cpu, FeatureError, FeatureSet};
-use hh_processor::Processor;
+use hh_processor::{Clock, Processor};
 use hh_storage::MainStorage;
 
 /// Makes CPUs of one architecture.
@@ -23,7 +23,12 @@ pub trait Model: Send {
     /// Makes a CPU. The CPU is in the state after an initial reset.
     ///
     /// - `storage`: the main storage that the CPU uses.
-    fn build(&self, storage: Arc<MainStorage>) -> Result<Box<dyn Processor>, FeatureError>;
+    /// - `clock`: the time-of-day clock that the CPU uses.
+    fn build(
+        &self,
+        storage: Arc<MainStorage>,
+        clock: Arc<Clock>,
+    ) -> Result<Box<dyn Processor>, FeatureError>;
 }
 
 impl<A: Arch> Model for FeatureSet<A> {
@@ -31,7 +36,11 @@ impl<A: Arch> Model for FeatureSet<A> {
         self.set(name, on)
     }
 
-    fn build(&self, storage: Arc<MainStorage>) -> Result<Box<dyn Processor>, FeatureError> {
-        Ok(Box::new(Cpu::<A>::new(storage, Arc::new(FeatureSet::build(self)?))))
+    fn build(
+        &self,
+        storage: Arc<MainStorage>,
+        clock: Arc<Clock>,
+    ) -> Result<Box<dyn Processor>, FeatureError> {
+        Ok(Box::new(Cpu::<A>::new(storage, clock, Arc::new(FeatureSet::build(self)?))))
     }
 }

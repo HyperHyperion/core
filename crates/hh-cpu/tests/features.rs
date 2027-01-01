@@ -44,11 +44,11 @@ fn a_new_feature_needs_no_change_to_the_cpu() {
     // LA 1,1; LA 2,2; XCHG 1,2; LA 0,3; STFLE 0x800; IPM 3
     machine.run("4110 0001 4120 0002 0112 4100 0003 B2B0 0800 B222 0030");
     assert_eq!((machine.gr(1), machine.gr(2)), (2, 1));
-    // Facility 200 is in the fourth doubleword. Facilities 1, 2, 7, 35 and 52
+    // Facility 200 is in the fourth doubleword. Facilities 1, 2, 7, 25, 35 and 52
     // are in the first.
     assert_eq!(
         machine.read(0x800, 32),
-        hex("6100 0000 1000 0800 0000 0000 0000 0000 0000 0000 0000 0000 0080 0000 0000 0000")
+        hex("6100 0040 1000 0800 0000 0000 0000 0000 0000 0000 0000 0000 0080 0000 0000 0000")
     );
     assert_eq!((machine.gr(0), machine.gr(3) >> 28), (3, 0));
 }

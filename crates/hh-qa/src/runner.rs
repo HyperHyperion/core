@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_machine::{Architecture, Machine};
@@ -303,8 +304,16 @@ impl Runner {
         let begin = Instant::now();
         let exit = loop {
             let exit = self.machine.cpu_mut().run(BUDGET);
-            if exit != Exit::Budget || begin.elapsed() >= limit {
-                break exit;
+            let remaining = limit.saturating_sub(begin.elapsed());
+            match exit {
+                _ if remaining.is_zero() => break exit,
+                Exit::Budget => {}
+                Exit::Wait { interruptible: true } => match self.machine.cpu().wait_time() {
+                    Some(time) => thread::sleep(time.min(remaining)),
+                    // Nothing can end the wait, so do not use the full time limit.
+                    None => break exit,
+                },
+                _ => break exit,
             }
         };
 
@@ -318,7 +327,6 @@ impl Runner {
                 self.judge.wait_state(&self.machine.cpu().psw());
             }
             Exit::ProgramLoop => self.judge.program_loop(),
-            // Nothing causes an interruption at this time, so the wait does not end.
             Exit::Budget | Exit::Wait { interruptible: true } => self.judge.timeout(),
             Exit::Unsupported(function) => return Err(Unsupported(function.to_owned())),
         }
