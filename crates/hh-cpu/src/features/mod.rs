@@ -21,6 +21,7 @@ pub mod compression;
 pub mod control;
 pub mod cross_memory;
 pub mod decimal;
+pub mod decimal_float;
 pub mod execute_extensions;
 pub mod extended_immediate;
 pub mod extended_translation;
@@ -70,6 +71,10 @@ pub use cross_memory::{
     MoveWithOptionalSpecifications, SpaceNumberReuse, SubspaceGroup,
 };
 pub use decimal::Decimal;
+pub use decimal_float::{
+    DecimalFloat, DecimalFloatIntegers, DecimalFloatPacked, DecimalFloatZoned,
+    FloatSupportEnhancement,
+};
 pub use execute_extensions::ExecuteExtensions;
 pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
@@ -219,6 +224,11 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&FloatRegisterTransfer as _, true),
         (&BinaryFloatIntegers as _, true),
         (&FloatExtension as _, true),
+        (&DecimalFloat as _, true),
+        (&DecimalFloatIntegers as _, true),
+        (&DecimalFloatZoned as _, true),
+        (&DecimalFloatPacked as _, true),
+        (&FloatSupportEnhancement as _, true),
         (&StoreClockFast as _, true),
         (&ExtendedImmediate as _, true),
         (&GeneralInstructionsExtension as _, true),

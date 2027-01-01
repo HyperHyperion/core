@@ -204,3 +204,13 @@ fn locked_operations_agree_with_hyperion() {
 fn sort_instructions_agree_with_hyperion() {
     check(include_str!("data/sort.txt"), 0);
 }
+
+#[test]
+fn decimal_float_instructions_agree_with_hyperion() {
+    check(include_str!("data/decimal_float.txt"), Cr0::ALL_FLOAT_REGISTERS);
+}
+
+#[test]
+fn decimal_float_instructions_agree_with_exact_calculations() {
+    check(include_str!("data/decimal_rules.txt"), Cr0::ALL_FLOAT_REGISTERS);
+}

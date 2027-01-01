@@ -23,11 +23,14 @@ The directory `crates/hh-cpu/tests/data` contains instructions with random opera
 | --- | --- |
 | `decimal.txt` | Approximately 360 decimal instructions. |
 | `binary_float.txt` | Approximately 640 binary floating-point instructions. |
+| `decimal_float.txt` | Approximately 420 decimal floating-point instructions. |
 | `hexadecimal_float.txt` | Approximately 470 hexadecimal floating-point instructions. |
 | `integer.txt` | Approximately 970 integer instructions. |
 | `characters.txt` | Approximately 220 instructions that convert, move, compare and pack characters. |
 | `locked.txt` | 100 `PLO` and `CSST` instructions. |
 | `sort.txt` | 50 `CFC` and `UPT` instructions. |
+
+The file `decimal_rules.txt` in the same directory is different. It contains 200 decimal floating-point instructions with random masks. Hyperion ignores some of these masks. Thus a separate program calculated each result with exact fractions, as the Principles of Operation tells, and confirmed it.
 
 The files do not include instructions that need a special test program or a large table in storage. The test `hyperion.rs` executes each instruction and compares the registers, the condition code, the storage and the exceptions.
 

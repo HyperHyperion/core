@@ -46,6 +46,8 @@ bfp-020-multlonger
 bfp-021-multadd
 bfp-022-multsub
 bim-001-add-sub
+csxtr
+dfp-080-from-packed
 invpsw
 logicimm
 mhi

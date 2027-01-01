@@ -16,6 +16,7 @@
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
 
+use crate::float::wide::Wide;
 use crate::program::{ProgramCode, Trap};
 
 /// The signs of a number that is zero or more.
@@ -25,7 +26,7 @@ pub const MINUS_SIGNS: [u8; 2] = [0x0B, 0x0D];
 /// The sign that the CPU writes for a number that is zero or more.
 pub const PLUS: u8 = 0x0C;
 /// The sign that the CPU writes for a number that is less than zero.
-const MINUS: u8 = 0x0D;
+pub const MINUS: u8 = 0x0D;
 
 /// The maximum number of bytes in a number.
 pub const MAXIMUM_LENGTH: usize = 16;
@@ -41,6 +42,10 @@ const SIXES: u128 = (ONES * 6) >> 4;
 const CARRIES: u128 = ONES << 4;
 /// 10 to the power of 16: one more than the largest number of 16 digits.
 const SIXTEEN_DIGITS: u128 = 10_000_000_000_000_000;
+/// One more than the largest number of 32 digits.
+const THIRTY_TWO_DIGITS: u128 = SIXTEEN_DIGITS * SIXTEEN_DIGITS;
+/// The number 1 in each byte.
+const BYTES: u128 = u128::MAX / 0xFF;
 
 /// A packed decimal number.
 ///
@@ -248,6 +253,58 @@ impl From<Packed> for i128 {
         let magnitude = to_binary(packed.digits) as Self;
         if packed.negative { -magnitude } else { magnitude }
     }
+}
+
+/// Changes 64 decimal digits into a binary integer. A digit that is not valid causes a data
+/// exception. A number that has too many digits also causes a data exception.
+///
+/// - `digits`: the digits, with four bits for each.
+/// - `maximum`: the maximum number of digits without the zeros on the left, 1 to 38.
+pub fn integer_of_digits(digits: Wide, maximum: u32) -> Result<u128, Trap> {
+    // A digit is more than 9 if its high bit is one and one of the next two bits is one.
+    let has_invalid_digit = |half: u128| half >> 3 & (half >> 2 | half >> 1) & ONES != 0;
+    let has_overflow = match maximum.checked_sub(32) {
+        Some(count) => digits.high >> (4 * count) != 0,
+        None => digits.high != 0 || digits.low >> (4 * maximum) != 0,
+    };
+    if has_overflow || has_invalid_digit(digits.high) || has_invalid_digit(digits.low) {
+        return Err(ProgramCode::DATA.into());
+    }
+    Ok(to_binary(digits.high) * THIRTY_TWO_DIGITS + to_binary(digits.low))
+}
+
+/// Changes a binary integer into 64 decimal digits.
+///
+/// - `value`: the integer.
+pub fn digits_of_integer(value: u128) -> Wide {
+    Wide {
+        high: from_binary(value / THIRTY_TWO_DIGITS),
+        low: from_binary(value % THIRTY_TWO_DIGITS),
+    }
+}
+
+/// Removes the zones from 16 zoned digits.
+///
+/// - `zoned`: the digits, with eight bits for each.
+pub const fn without_zones(zoned: u128) -> u64 {
+    // Each step joins two adjacent groups of digits.
+    let digits = zoned & (BYTES * 0x0F);
+    let pairs = (digits | digits >> 4) & (u128::MAX / 0x101);
+    let fours = (pairs | pairs >> 8) & (u128::MAX / 0x1_0001);
+    let eights = (fours | fours >> 16) & (u128::MAX / 0x1_0000_0001);
+    (eights | eights >> 32) as u64
+}
+
+/// Changes 16 digits into zoned digits. The zones are zero.
+///
+/// - `digits`: the digits, with four bits for each.
+pub const fn with_empty_zones(digits: u64) -> u128 {
+    // This is the opposite of `without_zones`.
+    let all = digits as u128;
+    let eights = (all | all << 32) & (u128::MAX / 0x1_0000_0001);
+    let fours = (eights | eights << 16) & (u128::MAX / 0x1_0001);
+    let pairs = (fours | fours << 8) & (u128::MAX / 0x101);
+    (pairs | pairs << 4) & (BYTES * 0x0F)
 }
 
 /// Adds the digits of two numbers.

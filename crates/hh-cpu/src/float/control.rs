@@ -27,6 +27,8 @@ pub enum FloatException {
     Underflow = 0x10,
     /// The CPU rounded the result.
     Inexact = 0x08,
+    /// The exponent of a decimal result is not the preferred one.
+    Quantum = 0x04,
 }
 
 /// The value of the floating-point-control register.
@@ -39,6 +41,10 @@ pub struct FloatControl(pub u32);
 impl FloatControl {
     /// The bits of the binary rounding mode.
     pub const BINARY_ROUNDING: u32 = 7;
+    /// The bits of the decimal rounding mode.
+    const DECIMAL_ROUNDING: u32 = 0x70;
+    /// The flags.
+    const FLAGS: u32 = 0x00FF_0000;
     /// The bits that are always zero, when the CPU has the floating-point-extension facility.
     const RESERVED_WITH_EXTENSION: u32 = 0x0303_0088;
     /// The bits that are always zero, when the CPU does not have that facility.
@@ -78,6 +84,43 @@ impl FloatControl {
         }
     }
 
+    /// Changes the decimal rounding mode.
+    ///
+    /// - `mode`: the mode, 0 to 7.
+    pub const fn with_decimal_rounding(self, mode: u32) -> Self {
+        Self(self.0 & !Self::DECIMAL_ROUNDING | mode << 4)
+    }
+
+    /// Returns the decimal rounding method.
+    #[inline(always)]
+    pub const fn decimal_rounding(self) -> Rounding {
+        Rounding::of_decimal_mode((self.0 >> 4) as u8 & 7)
+    }
+
+    /// Replaces the register at the end of a program that simulates an IEEE operation. The
+    /// flags that are set stay set. If the new masks permit an interruption for one of these
+    /// flags, the function returns it.
+    ///
+    /// - `new`: the new value of the register.
+    pub fn replace_and_signal(&mut self, new: Self) -> Result<(), Trap> {
+        use FloatException::{Inexact, Invalid, Overflow, Quantum, Underflow, ZeroDivide};
+
+        /// The bits of the data-exception code that show a simulated exception.
+        const SIMULATED: u8 = 3;
+        let signals = *self;
+        *self = Self(new.0 | signals.0 & Self::FLAGS);
+        // The first exception in this list has priority.
+        let Some(exception) = [Invalid, ZeroDivide, Overflow, Underflow, Inexact, Quantum]
+            .into_iter()
+            .find(|&exception| signals.has_flag(exception) && new.traps(exception))
+        else {
+            return Ok(());
+        };
+        let has_loss = matches!(exception, Overflow | Underflow) && signals.has_flag(Inexact);
+        let loss = if has_loss { Inexact as u8 } else { 0 };
+        Err(Trap::data(exception as u8 | loss | SIMULATED))
+    }
+
     /// Returns true if an exception causes a program interruption.
     ///
     /// - `exception`: the exception.
@@ -108,7 +151,7 @@ impl FloatControl {
     #[inline(always)]
     pub fn signal(&mut self, exception: FloatException) -> Result<(), Trap> {
         if self.traps(exception) {
-            return Err(Trap { code: ProgramCode::DATA, data: exception as u8 });
+            return Err(Trap::data(exception as u8));
         }
         self.set_flag(exception);
         Ok(())

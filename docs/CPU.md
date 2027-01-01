@@ -93,18 +93,24 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `compare-and-swap-and-store`, `compare-and-swap-and-store-2` | 32 and 33 |
 | `general-instructions-extension` | 34 |
 | `float-extension` | 37 |
+| `float-support-enhancement` | 41 |
+| `decimal-float` | 42 and 43 |
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
 | `compression-enhancement` | 47 |
+| `decimal-float-zoned` | 48 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
 | `local-purging` | 51 |
 | `load-store-on-condition-2` | 53 |
 | `access-indication` | 75 |
+| `decimal-float-packed` | 80 |
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
 The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
-The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers` and `float-format-conversion` also have no facility bit. Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and functions that the CPU does not contain. Thus the guest does not see the bit.
+The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
+
+Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and `float-support-enhancement`. The last of these features needs the other two and `decimal-float`, and reports the bit. Thus the guest sees the bit only if all of them are on.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -189,6 +195,18 @@ The CPU uses the arithmetic of the host for short and long numbers, if the resul
 - The flag for an inexact result is on, and its mask is off. Then an inexact result changes nothing in the floating-point-control register. After the first inexact result, the flag stays on until the program sets it to zero.
 - The result is a normal number that is not near the limits of its size.
 
+### Decimal numbers with an exponent
+
+The type `float::decimal::Number` contains a decimal floating-point number of any size. The steps of an instruction are the same as for a binary number, with the trait `DecimalFloat`. These things are different:
+
+- The bits of a number contain groups of three digits. Each group has ten bits. Two tables change a group into its value, and a value into its group. A test with numbers of 7 to 34 digits showed that this is approximately as fast as Hyperion for addition and multiplication, and faster for most other operations.
+- The coefficient is a binary integer. Thus the CPU uses the integer instructions of the host, and not one operation for each digit.
+- A value can have more than one form, for example 1 and 1.0. Each operation prefers one exponent. The type `Exact` contains the result and the preferred exponent, and `Exact::round` selects the nearest exponent that is possible.
+
+The trait `DigitFormat` has one implementation for packed digits and one for zoned digits. Thus each conversion between a number and storage has one handler.
+
+### Floating-point control
+
 The type `FloatControl` is the floating-point-control register. It contains the masks, the flags, the data-exception code and the rounding methods.
 
 Facility bit 37 selects the functions of the floating-point-extension facility: the rounding method that prepares for a shorter number, and the masks `M3` and `M4` of the instructions that did not have them before.
@@ -216,6 +234,20 @@ These instructions follow the architecture, and thus the results are different f
 | `CLGEBR`, `CLFDBR` and others | Give the largest integer for a large negative number. The correct result is zero. |
 | `THDER` | Gives zero for an operand that is not normalized. |
 | `TBEDR`, `TBDR` | Round incorrectly with most rounding methods, and give incorrect results below the smallest normal number. |
+| `ADTR`, `LEDTR` and others | Ignore the rounding method in the mask for `ADTR`, `CDGTR` and others, and ignore the methods 1 to 7 for all instructions. |
+| `ADTR`, `LEDTR` and others | Use an incorrect method for the decimal rounding mode 7 and the mask 15. |
+| `ADTR`, `LEDTR` and others | Never cause the quantum exception. |
+| `MDTR`, `LEDTR` and others | Set the flag for an overflow or an underflow, but not the flag for an inexact result. |
+| `MDTR`, `LEDTR` and others | Give an incorrect result if an overflow or an underflow causes a program interruption. |
+| `CGDTR`, `FIDTR` and others | Ignore the mask that prevents the exception for an inexact result. |
+| `CLGDTR`, `CLFXTR` and others | Cause the invalid exception for each number with a minus sign. This is incorrect if the rounded result is zero. |
+| `QADTR`, `QAXTR` | Exchange the two operands. They change the number that must only give the exponent. |
+| `RRXTR` | Can give zero, and an underflow, for a small number. |
+| `SRDT`, `SRXT` | Give a NaN if all digits go out of the number. |
+| `CUXTR` | Gives digits that are not valid if the number has more than 32 digits. |
+| `TDCET`, `TDCDT`, `TDCXT` | Report a normal number with many digits as a number below the smallest normal number. |
+| `CPDT`, `CZDT` and others | Do not cause the decimal-overflow interruption. |
+| `CPDT`, `CZDT` and others | Do not change the sign if only the digits that are in the result are zero. Thus the script `dfp-080-to-packed` does not pass. |
 
 ## Address translation
 

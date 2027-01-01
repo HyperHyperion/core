@@ -5,11 +5,9 @@
 
 mod support;
 
-use hh_cpu::float::FloatControl;
 use hh_cpu::format::Register;
-use hh_cpu::{Arch, Cr0, Esa390, FeatureSet, ProgramCode, ZArch};
-use hh_processor::Processor;
-use support::{Machine, START, running_psw};
+use hh_cpu::{Arch, Cr0, Esa390, ProgramCode, ZArch};
+use support::run_float;
 
 /// The place of the data-exception code.
 const DATA_EXCEPTION_CODE: u64 = 0x93;
@@ -21,42 +19,9 @@ const INEXACT: u32 = 0x0008_0000;
 const ONE: u64 = 0x3FF0_0000_0000_0000;
 const THREE: u64 = 0x4008_0000_0000_0000;
 
-/// Runs one instruction.
-///
-/// - `instruction`: the instruction, as hexadecimal digits.
-/// - `features`: the features that are off.
-/// - `control`: control register 0.
-/// - `float_control`: the floating-point-control register.
-/// - `registers`: the numbers and the contents of the floating-point registers.
-/// - returns: the machine, and the program interruption code or zero.
-fn run<A: Arch>(
-    instruction: &str,
-    features: &[&str],
-    control: u64,
-    float_control: u32,
-    registers: &[(u8, u64)],
-) -> (Machine<A>, u16) {
-    let mut set = FeatureSet::<A>::default();
-    for name in features {
-        set.set(name, false).unwrap();
-    }
-    let mut machine = Machine::<A>::with_storage(&set, 0x1_0000);
-    machine.write_hex(START, instruction);
-    machine.write(A::RESTART.new, &running_psw::<A>(START));
-    machine.cpu.set_control_register(Register::new(0), control);
-    machine.cpu.float_control = FloatControl(float_control);
-    for &(number, value) in registers {
-        machine.cpu.set_float_register(Register::new(number), value);
-    }
-    machine.cpu.restart();
-    machine.cpu.run(1);
-    let code = machine.take_codes().first().copied().unwrap_or(0);
-    (machine, code)
-}
-
 /// Runs one instruction of z/Architecture, and examines the result.
 ///
-/// - `instruction`, `float_control`, `registers`: see [`run`].
+/// - `instruction`, `float_control`, `registers`: see [`run_float`].
 /// - `wanted`: the contents of floating-point registers after the instruction.
 /// - `wanted_control`: the contents of the floating-point-control register.
 fn check(
@@ -66,7 +31,7 @@ fn check(
     wanted: &[(u8, u64)],
     wanted_control: u32,
 ) {
-    let (machine, _) = run::<ZArch>(instruction, &[], ALL, float_control, registers);
+    let (machine, _) = run_float::<ZArch>(instruction, &[], ALL, float_control, registers);
     for &(number, value) in wanted {
         let actual = machine.cpu.float_register(Register::new(number));
         assert_eq!(actual, value, "{instruction}: register {number} is {actual:016X}");
@@ -137,7 +102,7 @@ fn the_smallest_extended_result_can_be_odd() {
 #[test]
 fn integers_without_a_sign_cannot_be_negative() {
     // CLGDBR 1,0,2,0 with the number -2**70
-    let (machine, _) = run::<ZArch>("B3AD 0012", &[], ALL, 0, &[(2, 0xC450_0000_0000_0000)]);
+    let (machine, _) = run_float::<ZArch>("B3AD 0012", &[], ALL, 0, &[(2, 0xC450_0000_0000_0000)]);
     assert_eq!(machine.cpu.register::<u64>(Register::new(1)), 0);
     assert_eq!(machine.cpu.psw.condition, 3);
     assert_eq!(machine.cpu.float_control.0, 0x0088_0000);
@@ -146,7 +111,7 @@ fn integers_without_a_sign_cannot_be_negative() {
 #[test]
 fn a_subnormal_number_rounds_to_an_integer() {
     // CGEBR 1,7,2 rounds toward minus infinity.
-    let (machine, _) = run::<ZArch>("B3A8 7012", &[], ALL, 0, &[(2, 0x8000_0001_0000_0000)]);
+    let (machine, _) = run_float::<ZArch>("B3A8 7012", &[], ALL, 0, &[(2, 0x8000_0001_0000_0000)]);
     assert_eq!(machine.cpu.register::<u64>(Register::new(1)), u64::MAX);
     assert_eq!(machine.cpu.float_control.0, INEXACT);
 }
@@ -155,7 +120,7 @@ fn a_subnormal_number_rounds_to_an_integer() {
 fn a_division_to_an_integer_can_continue() {
     // DIEBR 0,4,2,0 divides 2**30 by 3. The quotient has more than 24 bits.
     let registers = [(0, 0x4E80_0000_0000_0000), (2, 0x4040_0000_0000_0000)];
-    let (machine, _) = run::<ZArch>("B353 4002", &[], ALL, 0, &registers);
+    let (machine, _) = run_float::<ZArch>("B353 4002", &[], ALL, 0, &registers);
     assert_eq!(machine.cpu.psw.condition, 2);
     let quotient = f32::from_bits((machine.cpu.float_register(Register::new(4)) >> 32) as u32);
     let remainder = f32::from_bits((machine.cpu.float_register(Register::new(0)) >> 32) as u32);
@@ -180,11 +145,11 @@ fn formats_convert_in_the_two_directions() {
 #[test]
 fn the_control_program_must_permit_the_instructions() {
     fn examine<A: Arch>() {
-        let (machine, code) = run::<A>("B31A 0002", &[], 0, 0, &[(0, ONE), (2, ONE)]);
+        let (machine, code) = run_float::<A>("B31A 0002", &[], 0, 0, &[(0, ONE), (2, ONE)]);
         assert_eq!(code, ProgramCode::DATA.0);
         assert_eq!(machine.read(DATA_EXCEPTION_CODE, 1), [2]);
         assert_eq!(machine.cpu.float_control.0, 0);
-        let (machine, code) = run::<A>("B31A 0002", &[], ALL, 0, &[(0, ONE), (2, ONE)]);
+        let (machine, code) = run_float::<A>("B31A 0002", &[], ALL, 0, &[(0, ONE), (2, ONE)]);
         assert_eq!(code, 0);
         assert_eq!(machine.cpu.float_register(Register::new(0)), 0x4000_0000_0000_0000);
     }
@@ -197,11 +162,12 @@ fn the_masks_need_the_extension_facility() {
     let registers = [(2, THREE)];
     // LEDBR 0,5,2,0 and FIDBR 0,3,2
     for instruction in ["B344 5002", "B35F 3002"] {
-        assert_eq!(run::<ZArch>(instruction, &[], ALL, 0, &registers).1, 0);
-        let (_, code) = run::<ZArch>(instruction, &["float-extension"], ALL, 0, &registers);
+        assert_eq!(run_float::<ZArch>(instruction, &[], ALL, 0, &registers).1, 0);
+        let features = ["decimal-float-integers", "float-extension"];
+        let (_, code) = run_float::<ZArch>(instruction, &features, ALL, 0, &registers);
         assert_eq!(code, ProgramCode::SPECIFICATION.0, "{instruction}");
     }
     // LEDBR with a mask that does not exist
-    let (_, code) = run::<ZArch>("B344 8002", &[], ALL, 0, &registers);
+    let (_, code) = run_float::<ZArch>("B344 8002", &[], ALL, 0, &registers);
     assert_eq!(code, ProgramCode::SPECIFICATION.0);
 }

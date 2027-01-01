@@ -162,12 +162,22 @@ pub struct Trap {
 impl Trap {
     /// The data exception of an instruction that uses a floating-point register that the
     /// control program does not permit.
-    pub const FLOAT_REGISTER: Self = Self { code: ProgramCode::DATA, data: 1 };
+    pub const FLOAT_REGISTER: Self = Self::data(1);
     /// The data exception of a binary floating-point instruction that the control program
     /// does not permit.
-    pub const BINARY_FLOAT: Self = Self { code: ProgramCode::DATA, data: 2 };
+    pub const BINARY_FLOAT: Self = Self::data(2);
+    /// The data exception of a decimal floating-point instruction that the control program
+    /// does not permit.
+    pub const DECIMAL_FLOAT: Self = Self::data(3);
     /// The data exception of an instruction that compares and then traps.
-    pub const COMPARE_AND_TRAP: Self = Self { code: ProgramCode::DATA, data: 0xFF };
+    pub const COMPARE_AND_TRAP: Self = Self::data(0xFF);
+
+    /// Makes a data exception.
+    ///
+    /// - `data`: the data-exception code.
+    pub const fn data(data: u8) -> Self {
+        Self { code: ProgramCode::DATA, data }
+    }
 }
 
 impl From<ProgramCode> for Trap {
