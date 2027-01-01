@@ -55,7 +55,7 @@ jobs:
 
       - name: Test
         if: steps.select.outputs.packages != ''
-        run: cargo test --profile ci --locked ${{ steps.select.outputs.packages }}
+        run: cargo test --profile ci --locked --no-fail-fast ${{ steps.select.outputs.packages }}
 
       # These tests open network adapters. Thus they need administrator rights.
       - name: Test the network adapters
@@ -124,7 +124,7 @@ jobs:
         run: cargo clippy --profile ci --locked ${{ steps.select.outputs.packages }} --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --profile ci --locked ${{ steps.select.outputs.packages }}
+        run: cargo test --profile ci --locked --no-fail-fast ${{ steps.select.outputs.packages }}
 
       - name: Install the network drivers
         if: env.TESTS_NETWORK == 'true'

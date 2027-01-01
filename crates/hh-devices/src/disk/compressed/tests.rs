@@ -195,9 +195,10 @@ fn a_shadow_file_belongs_to_its_disk() {
 
 #[test]
 fn a_shadow_file_has_its_position_in_its_name() {
-    let name = |path: &str| shadow_path(Path::new(path), 3).to_string_lossy().into_owned();
-    assert_eq!(name("shadow/disk_1.cckd"), "shadow/disk_3.cckd");
-    assert_eq!(name("sha.dow/disk*"), "sha.dow/disk3");
+    // The separator of the directories is different on Windows. Thus compare paths, not text.
+    let name = |path: &str| shadow_path(Path::new(path), 3);
+    assert_eq!(name("shadow/disk_1.cckd"), Path::new("shadow/disk_3.cckd"));
+    assert_eq!(name("sha.dow/disk*"), Path::new("sha.dow/disk3"));
 }
 
 #[test]
