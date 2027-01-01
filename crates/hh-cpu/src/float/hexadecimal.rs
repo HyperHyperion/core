@@ -25,7 +25,7 @@ use crate::program::{ProgramCode, Trap};
 use crate::psw::Psw;
 
 /// The characteristic of a number with the exponent zero.
-const EXCESS: i32 = 64;
+pub const EXCESS: i32 = 64;
 
 /// The size of a hexadecimal number. The integer type holds the bits of the number, or only
 /// its fraction. There are two or more free digits at the left of a fraction.

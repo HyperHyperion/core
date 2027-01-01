@@ -11,6 +11,7 @@ pub mod access_registers;
 pub mod address_space_control;
 pub mod address_translation;
 pub mod bimodal_addressing;
+pub mod binary_float;
 pub mod checksum;
 pub mod clock;
 pub mod compare_move_extended;
@@ -27,6 +28,7 @@ pub mod extended_translation_2;
 pub mod extended_translation_3;
 pub mod facility_45;
 pub mod facility_list;
+pub mod float_format_conversion;
 pub mod float_support;
 pub mod general;
 pub mod general_instructions_extension;
@@ -55,6 +57,7 @@ pub use address_translation::{
     LOCAL_PURGING,
 };
 pub use bimodal_addressing::BimodalAddressing;
+pub use binary_float::{BinaryFloat, BinaryFloatIntegers, FloatExtension};
 pub use checksum::Checksum;
 pub use clock::{ExtendedClock, StoreClockFast, Timing};
 pub use compare_move_extended::CompareMoveExtended;
@@ -76,6 +79,7 @@ pub use facility_45::{
     DistinctOperands, HighWords, InterlockedAccess1, LoadStoreOnCondition, PopulationCount,
 };
 pub use facility_list::FacilityList;
+pub use float_format_conversion::FloatFormatConversion;
 pub use float_support::{FloatRegisterTransfer, FloatSignHandling, FloatSupport};
 pub use general::General;
 pub use general_instructions_extension::GeneralInstructionsExtension;
@@ -146,6 +150,8 @@ fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&HexadecimalFloatExtensions, true),
         (&HexadecimalMultiplyAdd, wide),
         (&FloatSignHandling, wide),
+        (&BinaryFloat, true),
+        (&FloatFormatConversion, true),
         (&Control, true),
         (&AddressTranslation, true),
         (&BroadcastPurging, true),
@@ -211,6 +217,8 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&HexadecimalFloatIntegers as _, true),
         (&HexadecimalUnnormalized as _, true),
         (&FloatRegisterTransfer as _, true),
+        (&BinaryFloatIntegers as _, true),
+        (&FloatExtension as _, true),
         (&StoreClockFast as _, true),
         (&ExtendedImmediate as _, true),
         (&GeneralInstructionsExtension as _, true),

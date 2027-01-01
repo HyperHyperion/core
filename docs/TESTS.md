@@ -22,6 +22,7 @@ The directory `crates/hh-cpu/tests/data` contains instructions with random opera
 | File | Contents |
 | --- | --- |
 | `decimal.txt` | Approximately 360 decimal instructions. |
+| `binary_float.txt` | Approximately 640 binary floating-point instructions. |
 | `hexadecimal_float.txt` | Approximately 470 hexadecimal floating-point instructions. |
 | `integer.txt` | Approximately 970 integer instructions. |
 | `characters.txt` | Approximately 220 instructions that convert, move, compare and pack characters. |

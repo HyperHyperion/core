@@ -292,6 +292,18 @@ formats! {
         m3: Register = |i| i.high(2),
     }
 
+    /// Two registers and two masks.
+    RrfE {
+        /// The first operand.
+        r1: Register = |i| i.high(3),
+        /// The second operand.
+        r2: Register = |i| i.low(3),
+        /// The first mask.
+        m3: Register = |i| i.high(2),
+        /// The second mask.
+        m4: Register = |i| i.low(2),
+    }
+
     /// Three registers. The instruction uses the first operand also as a source.
     Rrd {
         /// The first operand.
