@@ -17,7 +17,7 @@
 mod system370;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::command::{Direction, Program};
@@ -675,15 +675,17 @@ impl Monitor for RunningProgram<'_> {
 }
 
 /// The connection of a device to its subchannel. The device uses it to ask for attention.
-#[derive(Clone)]
-pub struct DeviceLine(std::sync::Weak<Subchannel>);
+#[derive(Clone, Default)]
+pub struct DeviceLine(Arc<OnceLock<Weak<Subchannel>>>);
 
 impl DeviceLine {
-    /// Makes the line of a subchannel.
+    /// Connects the line to a subchannel. It returns false if the line already has a different
+    /// subchannel.
     ///
     /// - `subchannel`: the subchannel.
-    pub(crate) fn new(subchannel: &Arc<Subchannel>) -> Self {
-        Self(Arc::downgrade(subchannel))
+    pub(crate) fn connect(&self, subchannel: &Arc<Subchannel>) -> bool {
+        let new = Arc::downgrade(subchannel);
+        self.0.get_or_init(|| new.clone()).ptr_eq(&new)
     }
 
     /// Gives a status that is not the result of a command, such as [`UnitStatus::ATTENTION`],
@@ -691,6 +693,7 @@ impl DeviceLine {
     ///
     /// - `status`: the status.
     pub fn present(&self, status: UnitStatus) -> Outcome {
-        self.0.upgrade().map_or(Outcome::NotOperational, |subchannel| subchannel.present(status))
+        let subchannel = self.0.get().and_then(Weak::upgrade);
+        subchannel.map_or(Outcome::NotOperational, |subchannel| subchannel.present(status))
     }
 }

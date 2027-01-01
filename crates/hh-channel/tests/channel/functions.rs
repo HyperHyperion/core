@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 
 use crate::support::{Bench, DEVICE, PROGRAM, code};
 use hh_channel::{
-    ChannelMode, ControlUnit, Outcome, PathFlags, Request, RequestFlags, StatusFlags, SubchannelId,
-    UnitStatus,
+    ChannelMode, ControlUnit, DeviceLine, Outcome, PathFlags, Request, RequestFlags, StatusFlags,
+    SubchannelId, UnitStatus,
 };
 
 /// The flag that asks for a command chain.
@@ -183,7 +183,10 @@ fn many_devices_operate_at_the_same_time() {
     let bench = Bench::new(ChannelMode::ZArchitecture);
     let mut subchannels = vec![Arc::clone(&bench.subchannel)];
     for device in 0x0200..0x0220 {
-        let subchannel = bench.channels.attach(0, device, |_| Box::new(Quick::default())).unwrap();
+        let subchannel = bench
+            .channels
+            .attach(0, device, &DeviceLine::default(), Box::new(Quick::default()))
+            .unwrap();
         let (mut path, _) = subchannel.store();
         path.flags |= PathFlags::ENABLED;
         subchannel.modify(&path);

@@ -139,15 +139,10 @@ impl Bench {
             listener.1.notify_all();
         });
         let medium = Arc::new(Mutex::new(Medium::default()));
-        let mut line = None;
-        let unit_medium = Arc::clone(&medium);
-        let subchannel = channels
-            .attach(0, DEVICE, |new_line| {
-                line = Some(new_line);
-                Box::new(Unit { medium: unit_medium, sense: Sense::new(4), retries: 0 })
-            })
-            .unwrap();
-        let bench = Self { storage, channels, subchannel, medium, line: line.unwrap(), arrived };
+        let line = DeviceLine::default();
+        let unit = Unit { medium: Arc::clone(&medium), sense: Sense::new(4), retries: 0 };
+        let subchannel = channels.attach(0, DEVICE, &line, Box::new(unit)).unwrap();
+        let bench = Self { storage, channels, subchannel, medium, line, arrived };
         bench.modify(PathFlags::ENABLED, 0);
         bench
     }

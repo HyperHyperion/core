@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: QPL-1.0
+
+//! The control units, which connect the devices to the channels.
+//!
+//! [`create`] makes a device from the text of a configuration file. The name of a device type,
+//! such as `3505`, selects the control unit. The Cargo features of this crate select the types
+//! that are part of the program.
+
+// A program that does not have all device types does not use all helper functions.
+#[cfg_attr(
+    not(all(
+        feature = "card-punch",
+        feature = "card-reader",
+        feature = "printer",
+        feature = "typewriter"
+    )),
+    allow(dead_code)
+)]
+mod arguments;
+#[cfg(feature = "card-punch")]
+mod card_punch;
+#[cfg(feature = "card-reader")]
+mod card_reader;
+mod device;
+#[cfg(feature = "printer")]
+mod printer;
+#[cfg(feature = "typewriter")]
+mod typewriter;
+
+pub use arguments::ConfigurationError;
+pub use device::{Device, DeviceClass, DeviceType, Environment, Panel, PanelError};
+pub use hh_devices::typewriter::Station;
+
+use hh_channel::DeviceLine;
+
+/// The device types that are part of the program.
+const DEVICE_TYPES: &[&dyn DeviceType] = &[
+    #[cfg(feature = "card-punch")]
+    &card_punch::CardPunchType,
+    #[cfg(feature = "card-reader")]
+    &card_reader::CardReaderType,
+    #[cfg(feature = "printer")]
+    &printer::PrinterType,
+    #[cfg(feature = "typewriter")]
+    &typewriter::TypewriterType,
+];
+
+/// Returns the names of all device types.
+pub fn device_names() -> impl Iterator<Item = &'static str> {
+    DEVICE_TYPES.iter().flat_map(|device_type| device_type.names()).copied()
+}
+
+/// Makes a device. Give the result to `ChannelSubsystem::attach`, together with the line.
+///
+/// - `name`: the name of the device type, such as `3505`. Lowercase and uppercase letters are
+///   the same.
+/// - `arguments`: the arguments from the configuration, such as the name of a file.
+/// - `line`: the line that the device uses to ask for attention.
+/// - `environment`: the properties of the machine that the devices use.
+pub fn create(
+    name: &str,
+    arguments: &[String],
+    line: &DeviceLine,
+    environment: &Environment<'_>,
+) -> Result<Device, ConfigurationError> {
+    for device_type in DEVICE_TYPES {
+        for known in device_type.names() {
+            if known.eq_ignore_ascii_case(name) {
+                return device_type.create(known, arguments, line, environment);
+            }
+        }
+    }
+    Err(ConfigurationError::UnknownType(name.to_owned()))
+}

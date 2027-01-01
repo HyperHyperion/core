@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hh_channel::{Command, ControlUnit, Sense, Transfer, UnitStatus};
+use hh_channel::{Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus};
 use hh_machine::{Architecture, Machine};
 use hh_processor::{Exit, IgnoreEvents};
 
@@ -38,8 +38,8 @@ fn machine(cpus: usize, size: u64) -> Machine {
     machine.set_architecture(Architecture::S370).unwrap();
     machine.set_cpu_count(cpus).unwrap();
     machine.set_storage_size(size).unwrap();
-    let make = |_| Box::new(SlowUnit(Sense::new(1))) as Box<dyn ControlUnit>;
-    machine.system().channels.attach(0, 0x190, make).unwrap();
+    let (line, unit) = (DeviceLine::default(), Box::new(SlowUnit(Sense::new(1))));
+    machine.system().channels.attach(0, 0x190, &line, unit).unwrap();
     for (address, word) in [
         // The restart new PSW.
         (0x00, 0x0008_0000_0000_0200_u64),
