@@ -225,6 +225,14 @@ formats! {
         length2: u64 = |i| u64::from(i.byte(1) & 15) + 1,
     }
 
+    /// A storage operand with its own length.
+    Rsl {
+        /// The address of the operand.
+        a1: Address = |i| i.base::<false>(),
+        /// The number of bytes, 1 to 16.
+        length: u64 = |i| u64::from(i.byte(1) >> 4) + 1,
+    }
+
     /// Two storage operands, in an instruction whose operation code has two bytes.
     Sse {
         /// The address of the first operand.

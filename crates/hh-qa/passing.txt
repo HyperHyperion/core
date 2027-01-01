@@ -30,3 +30,9 @@ zvector-e7-99-performance
 FAC53
 FAC5861
 ShiftLeft
+CU12-01-xpage
+CU14-01-xpage
+SRSTU
+TRTE-01-basic
+TRTR-01-basic
+TRTRE-01-basic

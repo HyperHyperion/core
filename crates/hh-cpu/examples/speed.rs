@@ -31,8 +31,13 @@ struct Loop {
     code: &'static str,
 }
 
+/// The text at address 8000. It contains characters of each length.
+const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
+/// The address of the text, and its maximum length in UTF-8.
+const TEXT_AREA: (u64, usize) = (0x8000, 2000);
+
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 11] = [
+const LOOPS: [Loop; 17] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -48,6 +53,18 @@ const LOOPS: [Loop; 11] = [
     Loop { name: "CLCL, 4095 bytes", code: "1884 41900FFF 18A6 18B9 0F8A" },
     // LA 0,1; LR 8,4; LA 9,4095(4); SRST 9,8
     Loop { name: "SRST, 4095 bytes", code: "41000001 1884 41904FFF B25E0098" },
+    // LA 0,1; LA 1,0(,6); LR 8,4; LA 9,4095; LR 10,6; TROO 8,10
+    Loop { name: "TROO, 4095 bytes", code: "41000001 41106000 1884 41900FFF 18A6 B993008A" },
+    // LA 1,0(,6); LR 8,4; LA 9,4095; TRTE 8,10
+    Loop { name: "TRTE, 4095 bytes", code: "41106000 1884 41900FFF B9BF008A" },
+    // LR 8,4; LA 9,4095; LR 10,6; LA 11,2000; CU12 8,10
+    Loop { name: "CU12, 2000 bytes", code: "1884 41900FFF 18A6 41B007D0 B2A7008A" },
+    // LR 8,4; LA 9,4095; LR 10,6; LA 11,2000; CU21 8,10
+    Loop { name: "CU21, 2000 bytes", code: "1884 41900FFF 18A6 41B007D0 B2A6008A" },
+    // LR 8,4; LA 9,4095; LLILL 10,0x8000; LA 11,2000; CU12 8,10
+    Loop { name: "CU12, 2000 bytes, mixed", code: "1884 41900FFF A5AF8000 41B007D0 B2A7008A" },
+    // LR 8,4; LA 9,4095; LR 10,6; LA 11,1000; CU14 8,10
+    Loop { name: "CU14, 1000 bytes", code: "1884 41900FFF 18A6 41B003E8 B9B0008A" },
 ];
 
 /// Changes hexadecimal digits into bytes. It ignores spaces.
@@ -73,6 +90,8 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop) -> (f64, u64)
     let distance = (start as i16 - program.len() as i16) / 2;
     program.extend([0xA7, 0xF4]);
     program.extend(distance.to_be_bytes());
+    let text: Vec<u8> = TEXT.bytes().cycle().take(TEXT_AREA.1).collect();
+    storage.write(TEXT_AREA.0, &text).expect("the address is valid");
     storage.write(0x1A0, &PSW).expect("the address is valid");
     storage.write(0x200, &program).expect("the address is valid");
     let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));

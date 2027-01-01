@@ -33,7 +33,7 @@ pub(super) fn install<A: Arch>(set: &mut Installer<A>) {
 struct Operands {
     first: LongOperand,
     second: LongOperand,
-    pad: u8,
+    pad: [u8; 1],
 }
 
 impl Operands {
@@ -46,7 +46,7 @@ impl Operands {
         Ok(Self {
             first: LongOperand::read(cpu, op.r1, LengthSize::Bits24)?,
             second: LongOperand::read(cpu, op.r2, LengthSize::Bits24)?,
-            pad: (cpu.register::<u32>(length) >> 24) as u8,
+            pad: [(cpu.register::<u32>(length) >> 24) as u8],
         })
     }
 

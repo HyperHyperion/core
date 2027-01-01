@@ -47,7 +47,10 @@ fn a_new_feature_needs_no_change_to_the_cpu() {
     let list = machine.read(0x800, 32);
     let facilities: Vec<_> =
         (0..256).filter(|bit| list[bit / 8] << (bit % 8) & 0x80 != 0).collect();
-    assert_eq!(facilities, [0, 1, 2, 7, 21, 25, 34, 35, 45, 49, 52, 53, 58, 61, 84, 200]);
+    assert_eq!(
+        facilities,
+        [0, 1, 2, 7, 16, 21, 22, 24, 25, 26, 30, 34, 35, 45, 49, 52, 53, 58, 61, 84, 200]
+    );
     assert_eq!((machine.gr(0), machine.gr(3) >> 28), (3, 0));
 }
 

@@ -17,6 +17,8 @@ pub mod control;
 pub mod execute_extensions;
 pub mod extended_immediate;
 pub mod extended_translation;
+pub mod extended_translation_2;
+pub mod extended_translation_3;
 pub mod facility_45;
 pub mod facility_list;
 pub mod general;
@@ -27,6 +29,7 @@ pub mod load_store_on_condition_2;
 pub mod long_displacement;
 pub mod miscellaneous_extensions;
 pub mod n3_instructions;
+pub mod parsing_enhancement;
 pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
@@ -44,6 +47,8 @@ pub use control::{Control, RealAddressAccess};
 pub use execute_extensions::ExecuteExtensions;
 pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
+pub use extended_translation_2::{ExtendedTranslation2, ExtendedTranslation2Enhancement};
+pub use extended_translation_3::{ExtendedTranslation3, ExtendedTranslation3Enhancement};
 pub use facility_45::{
     DistinctOperands, HighWords, InterlockedAccess1, LoadStoreOnCondition, PopulationCount,
 };
@@ -58,6 +63,7 @@ pub use miscellaneous_extensions::{
     MiscellaneousExtensions4,
 };
 pub use n3_instructions::N3Instructions;
+pub use parsing_enhancement::ParsingEnhancement;
 pub use relative_immediate::RelativeImmediate;
 pub use storage_key::{StorageKey2K, StorageKeyExtended};
 pub use string_instruction::StringInstruction;
@@ -79,6 +85,8 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&CompareMoveExtended, false),
         (&Checksum, false),
         (&ExtendedTranslation, false),
+        (&ExtendedTranslation2, false),
+        (&ExtendedTranslation3, false),
     ]
 }
 
@@ -106,6 +114,11 @@ fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&ExecuteExtensions, wide),
         (&InterlockedAccess2, true),
         (&N3Instructions, true),
+        (&ExtendedTranslation2, true),
+        (&ExtendedTranslation2Enhancement, wide),
+        (&ExtendedTranslation3, wide),
+        (&ExtendedTranslation3Enhancement, wide),
+        (&ParsingEnhancement, wide),
     ]
 }
 

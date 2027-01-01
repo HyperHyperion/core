@@ -15,13 +15,12 @@
 use crate::access::Access;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
-use crate::features::handlers::insert_byte;
-use crate::format::{Register, Ss};
+use crate::features::handlers::translate_and_test;
+use crate::format::Ss;
 use crate::instruction_set::Opcode::One;
 use crate::instruction_set::{Handler, Installer};
 use crate::operation::compare_logical;
 use crate::program::Trap;
-use crate::psw::AddressMode;
 use crate::search::first_difference;
 
 /// Adds the instructions of this module.
@@ -37,7 +36,7 @@ pub(super) fn install<A: Arch>(set: &mut Installer<A>) {
     set.add(One(0xD6), "OC", change_characters(|first, second| first | second));
     set.add(One(0xD7), "XC", change_characters(|first, second| first ^ second));
     set.add(One(0xDC), "TR", translate);
-    set.add(One(0xDD), "TRT", translate_and_test);
+    set.add(One(0xDD), "TRT", translate_and_test::<A, false>);
 }
 
 /// The maximum number of bytes in an operand of this module.
@@ -182,38 +181,6 @@ fn translate<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
         *byte = results[usize::from(*byte)];
     }
     cpu.write_span(target, bytes)
-}
-
-/// `TRT`: looks for the first byte that selects a table byte that is not zero. It
-/// writes the address of the byte to register 1, and the table byte to
-/// register 2.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands. `a2` is the address of the table.
-fn translate_and_test<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
-    let (start, table) = (cpu.address(op.a1), cpu.address(op.a2));
-    for offset in 0..op.length {
-        // The instruction must not use a byte that it does not need. Thus examine
-        // access to one byte at a time.
-        let address = cpu.wrap(start + offset);
-        let byte: u8 = cpu.fetch(address)?;
-        let function: u8 = cpu.fetch(cpu.wrap(table + u64::from(byte)))?;
-        if function != 0 {
-            let first = Register::new(1);
-            if cpu.psw.mode() == AddressMode::Bits24 {
-                let high = cpu.register::<u32>(first) & 0xFF00_0000;
-                cpu.set_register(first, high | address as u32);
-            } else {
-                cpu.set_address_register(first, address);
-            }
-            let second = Register::new(2);
-            cpu.set_register(second, insert_byte(cpu.register::<u32>(second), function.into()));
-            cpu.psw.condition = if offset + 1 == op.length { 2 } else { 1 };
-            return Ok(());
-        }
-    }
-    cpu.psw.condition = 0;
-    Ok(())
 }
 
 /// `CLC`: compares bytes from left to right.

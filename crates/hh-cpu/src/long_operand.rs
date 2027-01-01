@@ -116,36 +116,37 @@ fn common_part(a: &LongOperand, b: &LongOperand) -> u64 {
     }
 }
 
-/// Reads the next part of an operand, or padding bytes after its end.
+/// Reads the next part of an operand, or padding characters after its end.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `operand`: the operand.
-/// - `pad`: the padding byte.
+/// - `pad`: the padding character.
 /// - `into`: the bytes of the part.
-fn fetch_or_pad<A: Arch>(
+fn fetch_or_pad<A: Arch, const SIZE: usize>(
     cpu: &mut Cpu<A>,
     operand: &LongOperand,
-    pad: u8,
+    pad: [u8; SIZE],
     into: &mut [u8],
 ) -> Result<(), Trap> {
     if operand.length == 0 {
-        into.fill(pad);
+        into.as_chunks_mut().0.fill(pad);
         return Ok(());
     }
     cpu.fetch_bytes(operand.address, into)
 }
 
 /// Moves bytes, and then fills the remaining part of the target with the padding
-/// byte. It returns false if it stopped before the end.
+/// character. It returns false if it stopped before the end.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `target`, `source`: the operands.
-/// - `pad`: the padding byte.
-pub fn move_long<A: Arch>(
+/// - `pad`: the padding character. The length of each operand is a multiple of its
+///   size.
+pub fn move_long<A: Arch, const SIZE: usize>(
     cpu: &mut Cpu<A>,
     target: &mut LongOperand,
     source: &mut LongOperand,
-    pad: u8,
+    pad: [u8; SIZE],
 ) -> Result<bool, Trap> {
     let mut buffer: Buffer = [0; PART as usize];
     let mut moved = 0;
@@ -164,19 +165,20 @@ pub fn move_long<A: Arch>(
     Ok(target.length == 0)
 }
 
-/// Compares bytes. The padding byte follows the shorter operand. It returns the
+/// Compares bytes. The padding character follows the shorter operand. It returns the
 /// condition code, or `None` if it stopped before it found a difference or the
 /// end.
 ///
 /// - `cpu`: the CPU that executes the instruction.
 /// - `first`, `second`: the operands. After a difference, they start at the bytes
-///   that are different.
-/// - `pad`: the padding byte.
-pub fn compare_long<A: Arch>(
+///   that are different, or at the characters that contain them.
+/// - `pad`: the padding character. The length of each operand is a multiple of its
+///   size.
+pub fn compare_long<A: Arch, const SIZE: usize>(
     cpu: &mut Cpu<A>,
     first: &mut LongOperand,
     second: &mut LongOperand,
-    pad: u8,
+    pad: [u8; SIZE],
 ) -> Result<Option<u8>, Trap> {
     let mut buffers: [Buffer; 2] = [[0; PART as usize]; 2];
     let mut compared = 0;
@@ -191,11 +193,13 @@ pub fn compare_long<A: Arch>(
         let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
         fetch_or_pad(cpu, first, pad, a)?;
         fetch_or_pad(cpu, second, pad, b)?;
-        let equal = first_difference(a, b).map_or(part, |index| index as u64);
+        let difference = first_difference(a, b);
+        // The operands stop at the start of a character.
+        let equal = difference.map_or(part, |index| (index - index % SIZE) as u64);
         first.advance(cpu, equal.min(first.length));
         second.advance(cpu, equal.min(second.length));
-        if equal < part {
-            return Ok(Some(compare_logical(a[equal as usize], b[equal as usize])));
+        if let Some(index) = difference {
+            return Ok(Some(compare_logical(a[index], b[index])));
         }
         compared += part;
     }

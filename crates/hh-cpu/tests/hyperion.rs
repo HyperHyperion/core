@@ -2,7 +2,7 @@
 
 //! Compares the results of instructions with results from Hyperion.
 //!
-//! Each line of the data file is one instruction:
+//! Each line of a data file is one instruction:
 //!
 //! `mnemonic instruction at=address psw=bits values -> psw=bits branch code=n dxc=n values`
 //!
@@ -123,11 +123,13 @@ fn execute(
     after
 }
 
-#[test]
-fn integer_instructions_agree_with_hyperion() {
+/// Executes each instruction of a data file, and compares the results.
+///
+/// - `data`: the contents of the file.
+fn check(data: &str) {
     let mut machine = Machine::<ZArch>::with_storage(&FeatureSet::default(), 0x8_0000);
     let mut failures = Vec::new();
-    for line in include_str!("data/integer.txt").lines().filter(|line| !line.starts_with('#')) {
+    for line in data.lines().filter(|line| !line.starts_with('#')) {
         let (before, after) = line.split_once(" -> ").unwrap();
         let mut items = before.split(' ').skip(1);
         let instruction = hex(items.next().unwrap());
@@ -148,4 +150,14 @@ fn integer_instructions_agree_with_hyperion() {
         write(&mut machine, area.iter().map(|&place| (place, 0)));
     }
     assert!(failures.is_empty(), "{} are different:\n{}", failures.len(), failures.join("\n"));
+}
+
+#[test]
+fn integer_instructions_agree_with_hyperion() {
+    check(include_str!("data/integer.txt"));
+}
+
+#[test]
+fn character_instructions_agree_with_hyperion() {
+    check(include_str!("data/characters.txt"));
 }
