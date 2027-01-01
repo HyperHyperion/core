@@ -415,7 +415,7 @@ impl<A: Arch> Cpu<A> {
             }
         };
         if let Err(trap) = result {
-            self.program_interruption(trap.code);
+            self.program_interruption(trap);
         }
     }
 
@@ -453,7 +453,7 @@ impl<A: Arch> Processor for Cpu<A> {
         self.halt = None;
         self.psw.interruption_code = 0;
         if let Err(trap) = self.exchange_psw(A::RESTART) {
-            self.program_interruption(trap.code);
+            self.program_interruption(trap);
         }
     }
 

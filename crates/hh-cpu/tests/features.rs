@@ -7,7 +7,7 @@ mod support;
 use hh_cpu::format::{Instruction, Rr};
 use hh_cpu::{Arch, Cpu, Feature, FeatureError, FeatureSet, Installer, Opcode, S370, ZArch};
 use hh_processor::Processor;
-use support::{Machine, hex};
+use support::Machine;
 
 /// A feature that only this test contains. It adds one instruction, which
 /// exchanges two registers.
@@ -44,12 +44,10 @@ fn a_new_feature_needs_no_change_to_the_cpu() {
     // LA 1,1; LA 2,2; XCHG 1,2; LA 0,3; STFLE 0x800; IPM 3
     machine.run("4110 0001 4120 0002 0112 4100 0003 B2B0 0800 B222 0030");
     assert_eq!((machine.gr(1), machine.gr(2)), (2, 1));
-    // Facility 200 is in the fourth doubleword. Facilities 1, 2, 7, 25, 35 and 52
-    // are in the first.
-    assert_eq!(
-        machine.read(0x800, 32),
-        hex("6100 0040 1000 0800 0000 0000 0000 0000 0000 0000 0000 0000 0080 0000 0000 0000")
-    );
+    let list = machine.read(0x800, 32);
+    let facilities: Vec<_> =
+        (0..256).filter(|bit| list[bit / 8] << (bit % 8) & 0x80 != 0).collect();
+    assert_eq!(facilities, [0, 1, 2, 7, 21, 25, 34, 35, 45, 49, 52, 53, 58, 61, 84, 200]);
     assert_eq!((machine.gr(0), machine.gr(3) >> 28), (3, 0));
 }
 

@@ -23,6 +23,8 @@ use crate::psw::{InvalidPsw, Psw};
 
 /// The place of the external interruption code in the prefix area.
 const EXTERNAL_CODE: u64 = 0x86;
+/// The place of the data-exception code in the prefix area.
+const DATA_EXCEPTION_CODE: u64 = 0x90;
 /// The place of the supervisor-call interruption code in the prefix area.
 const SUPERVISOR_CALL_CODE: u64 = 0x88;
 /// The place of the program interruption code in the prefix area.
@@ -153,14 +155,15 @@ impl<A: Arch> Cpu<A> {
             self.store_in_prefix(EXTERNAL_CODE, code);
         }
         if let Err(trap) = self.exchange_psw(A::EXTERNAL) {
-            self.program_interruption(trap.code);
+            self.program_interruption(trap);
         }
     }
 
     /// Does a program interruption.
     ///
-    /// - `code`: the program interruption code.
-    pub(crate) fn program_interruption(&mut self, code: ProgramCode) {
+    /// - `trap`: the reason for the interruption.
+    pub(crate) fn program_interruption(&mut self, trap: Trap) {
+        let code = trap.code;
         self.execute_target = None;
         let length = self.length;
         if code.nullifies() {
@@ -175,6 +178,9 @@ impl<A: Arch> Cpu<A> {
                 } else {
                     self.store_in_prefix(offset, self.protected_address as u32);
                 }
+            }
+            if code == ProgramCode::DATA {
+                self.store_in_prefix(DATA_EXCEPTION_CODE, u32::from(trap.data));
             }
             if let Some(offset) = A::BREAKING_EVENT {
                 self.store_in_prefix(offset, self.breaking_event);

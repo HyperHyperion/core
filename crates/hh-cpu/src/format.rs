@@ -260,6 +260,162 @@ formats! {
     }
 }
 
+formats! {
+    /// Three registers and a mask. The instruction reads the second and the third
+    /// operand, and writes the first operand.
+    RrfA {
+        /// The first operand.
+        r1: Register = |i| i.high(3),
+        /// The second operand.
+        r2: Register = |i| i.low(3),
+        /// The third operand.
+        r3: Register = |i| i.high(2),
+        /// The mask.
+        m4: Register = |i| i.low(2),
+    }
+
+    /// Two registers and a mask.
+    RrfC {
+        /// The first operand.
+        r1: Register = |i| i.high(3),
+        /// The second operand.
+        r2: Register = |i| i.low(3),
+        /// The mask.
+        m3: Register = |i| i.high(2),
+    }
+
+    /// A register and a storage operand at an address relative to the instruction.
+    RilB {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The distance from the instruction, in halfwords.
+        i2: i32 = |i| (i.0 >> 16) as i32,
+    }
+
+    /// A storage operand and a 16-bit immediate operand.
+    Sil {
+        /// The address of the first operand.
+        a1: Address = |i| i.base::<false>(),
+        /// The immediate operand.
+        i2: i16 = |i| i.halfword(4) as i16,
+    }
+
+    /// Two storage operands and a register.
+    Ssf {
+        /// The address of the first operand.
+        a1: Address = |i| i.base::<false>(),
+        /// The address of the second operand.
+        a2: Address = |i| Instruction(i.0 << 16).base::<false>(),
+        /// The third operand.
+        r3: Register = |i| i.high(1),
+    }
+
+    /// Two registers and two storage operands.
+    SsE {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The third operand.
+        r3: Register = |i| i.low(1),
+        /// The address of the second operand.
+        a2: Address = |i| i.base::<false>(),
+        /// The address of the fourth operand.
+        a4: Address = |i| Instruction(i.0 << 16).base::<false>(),
+    }
+
+    /// A register, a 16-bit immediate operand and a mask.
+    RieA {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The immediate operand.
+        i2: i16 = |i| i.halfword(2) as i16,
+        /// The mask.
+        m3: Register = |i| i.high(4),
+    }
+
+    /// Two registers, a mask and a relative branch address.
+    RieB {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The second operand.
+        r2: Register = |i| i.low(1),
+        /// The mask.
+        m3: Register = |i| i.high(4),
+        /// The distance to the branch target, in halfwords.
+        i4: i16 = |i| i.halfword(2) as i16,
+    }
+
+    /// A register, an immediate byte, a mask and a relative branch address.
+    RieC {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The immediate operand.
+        i2: i8 = |i| i.byte(4) as i8,
+        /// The mask.
+        m3: Register = |i| i.low(1),
+        /// The distance to the branch target, in halfwords.
+        i4: i16 = |i| i.halfword(2) as i16,
+    }
+
+    /// Two registers and a 16-bit immediate operand. The instruction reads the third
+    /// operand, and writes the first operand.
+    RieD {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The third operand.
+        r3: Register = |i| i.low(1),
+        /// The immediate operand.
+        i2: i16 = |i| i.halfword(2) as i16,
+    }
+
+    /// Two registers and three immediate bytes that select bits.
+    RieF {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The second operand.
+        r2: Register = |i| i.low(1),
+        /// The first selected bit.
+        i3: u8 = |i| i.byte(2),
+        /// The last selected bit.
+        i4: u8 = |i| i.byte(3),
+        /// The rotate count.
+        i5: u8 = |i| i.byte(4),
+    }
+
+    /// A register, a 16-bit immediate operand and a mask in byte 1.
+    RieG {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The immediate operand.
+        i2: i16 = |i| i.halfword(2) as i16,
+        /// The mask.
+        m3: Register = |i| i.low(1),
+    }
+
+    /// Two registers, a mask and a branch address.
+    Rrs {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The second operand.
+        r2: Register = |i| i.low(1),
+        /// The mask.
+        m3: Register = |i| i.high(4),
+        /// The branch address.
+        a4: Address = |i| i.base::<false>(),
+    }
+
+    /// A register, an immediate byte, a mask and a branch address.
+    Ris {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The immediate operand.
+        i2: i8 = |i| i.byte(4) as i8,
+        /// The mask.
+        m3: Register = |i| i.low(1),
+        /// The branch address.
+        a4: Address = |i| i.base::<false>(),
+    }
+}
+
 /// No operands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct E;
@@ -283,8 +439,15 @@ pub type Siy = Si<true>;
 /// only reads. The second operand can be in a register, in storage, or in the
 /// instruction. Thus one handler can execute `AR`, `A` and `AHI`.
 pub trait SecondOperand: Format {
-    /// Returns the register of the first operand.
+    /// Returns the register of the first number.
     fn first(&self) -> Register;
+
+    /// Returns the register for the result. Usually this is the register of the
+    /// first number.
+    #[inline(always)]
+    fn target(&self) -> Register {
+        self.first()
+    }
 
     /// Reads the second operand.
     ///
@@ -293,48 +456,118 @@ pub trait SecondOperand: Format {
     fn second<A: Arch, M: Operand>(&self, cpu: &mut Cpu<A>) -> Result<M, Trap>;
 }
 
-impl<const EXTENDED: bool> SecondOperand for Rr<EXTENDED> {
-    #[inline(always)]
-    fn first(&self) -> Register {
-        self.r1
-    }
-
-    #[inline(always)]
-    fn second<A: Arch, M: Operand>(&self, cpu: &mut Cpu<A>) -> Result<M, Trap> {
-        Ok(cpu.register(self.r2))
-    }
-}
-
-impl<const LONG: bool> SecondOperand for Rx<LONG> {
-    #[inline(always)]
-    fn first(&self) -> Register {
-        self.r1
-    }
-
-    #[inline(always)]
-    fn second<A: Arch, M: Operand>(&self, cpu: &mut Cpu<A>) -> Result<M, Trap> {
-        cpu.fetch(cpu.address(self.a2))
-    }
-}
-
-/// Implements [`SecondOperand`] for formats with an immediate operand.
-macro_rules! immediate_operand {
-    ($($format:ty),*) => {$(
-        impl SecondOperand for $format {
+/// Implements [`SecondOperand`].
+///
+/// - `$first`, `$target`: the fields for the first number and the result.
+/// - `$second`: reads the second operand.
+macro_rules! second_operand {
+    ($($format:ident $(<$long:ident>)?: $first:ident $(=> $target:ident)?,
+        |$op:ident, $cpu:ident| $second:expr;)*) => {$(
+        impl $(<const $long: bool>)? SecondOperand for $format $(<$long>)? {
             #[inline(always)]
             fn first(&self) -> Register {
-                self.r1
+                self.$first
             }
 
+            $(#[inline(always)]
+            fn target(&self) -> Register {
+                self.$target
+            })?
+
             #[inline(always)]
-            fn second<A: Arch, M: Operand>(&self, _cpu: &mut Cpu<A>) -> Result<M, Trap> {
-                Ok(M::from_register(i64::from(self.i2) as u64))
+            fn second<A: Arch, M: Operand>(&self, cpu: &mut Cpu<A>) -> Result<M, Trap> {
+                // A function pointer here would prevent that the compiler puts all code
+                // of a handler into one function.
+                let ($op, $cpu) = (self, cpu);
+                $second
             }
         }
     )*};
 }
 
-immediate_operand!(Ri, Ril);
+second_operand! {
+    // The second operand is in a register.
+    Rr<EXTENDED>: r1, |op, cpu| Ok(cpu.register(op.r2));
+    RrfC: r1, |op, cpu| Ok(cpu.register(op.r2));
+    RieB: r1, |op, cpu| Ok(cpu.register(op.r2));
+    Rrs: r1, |op, cpu| Ok(cpu.register(op.r2));
+    RrfA: r2 => r1, |op, cpu| Ok(cpu.register(op.r3));
+
+    // The second operand is in storage.
+    Rx<LONG>: r1, |op, cpu| cpu.fetch(cpu.address(op.a2));
+    Rs<LONG>: r1, |op, cpu| cpu.fetch(cpu.address(op.a2));
+    RilB: r1, |op, cpu| {
+        let address = cpu.relative_address(op.i2);
+        cpu.require_alignment(address, M::SIZE)?;
+        cpu.fetch(address)
+    };
+
+    // The second operand is in the instruction.
+    Ri: r1, |op, _cpu| Ok(immediate(op.i2));
+    Ril: r1, |op, _cpu| Ok(immediate(op.i2));
+    RieA: r1, |op, _cpu| Ok(immediate(op.i2));
+    RieC: r1, |op, _cpu| Ok(immediate(op.i2));
+    RieG: r1, |op, _cpu| Ok(immediate(op.i2));
+    Ris: r1, |op, _cpu| Ok(immediate(op.i2));
+    RieD: r3 => r1, |op, _cpu| Ok(immediate(op.i2));
+}
+
+/// Changes an immediate operand into the type that the instruction uses. A signed
+/// type extends the sign. An unsigned type of the same size does not.
+///
+/// - `value`: the immediate operand.
+#[inline(always)]
+pub fn immediate<M: Operand>(value: impl Into<i64>) -> M {
+    M::from_bits(value.into() as u64)
+}
+
+/// A format with a mask that selects condition codes.
+pub trait Masked: SecondOperand {
+    /// Returns the mask. Its high bit selects condition code 0.
+    fn mask(&self) -> Register;
+}
+
+/// Implements [`Masked`]. `$mask` is the field.
+macro_rules! masked {
+    ($($format:ty: $mask:ident),* $(,)?) => {$(
+        impl Masked for $format {
+            #[inline(always)]
+            fn mask(&self) -> Register {
+                self.$mask
+            }
+        }
+    )*};
+}
+
+masked!(RrfC: m3, RieA: m3, RieB: m3, RieC: m3, RieG: m3, Rrs: m3, Ris: m3, Rsy: r3);
+
+/// A format with a comparison and a branch address.
+pub trait Branch: Masked {
+    /// Returns the branch address.
+    ///
+    /// - `cpu`: the CPU that executes the instruction.
+    fn branch_target<A: Arch>(&self, cpu: &Cpu<A>) -> u64;
+}
+
+/// Implements [`Branch`].
+macro_rules! branch {
+    ($($format:ty: $target:expr;)*) => {$(
+        impl Branch for $format {
+            #[inline(always)]
+            fn branch_target<A: Arch>(&self, cpu: &Cpu<A>) -> u64 {
+                let target: fn(&Self, &Cpu<A>) -> u64 = $target;
+                target(self, cpu)
+            }
+        }
+    )*};
+}
+
+branch! {
+    RieB: |op, cpu| cpu.relative_address(op.i4.into());
+    RieC: |op, cpu| cpu.relative_address(op.i4.into());
+    Rrs: |op, cpu| cpu.address(op.a4);
+    Ris: |op, cpu| cpu.address(op.a4);
+}
 
 #[cfg(test)]
 mod tests {

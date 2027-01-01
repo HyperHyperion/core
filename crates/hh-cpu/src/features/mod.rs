@@ -15,12 +15,18 @@ pub mod compare_move_extended;
 pub mod compare_until_substring_equal;
 pub mod control;
 pub mod execute_extensions;
+pub mod extended_immediate;
 pub mod extended_translation;
+pub mod facility_45;
 pub mod facility_list;
 pub mod general;
+pub mod general_instructions_extension;
 pub mod handlers;
 pub mod interlocked_access;
+pub mod load_store_on_condition_2;
 pub mod long_displacement;
+pub mod miscellaneous_extensions;
+pub mod n3_instructions;
 pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
@@ -36,11 +42,22 @@ pub use compare_move_extended::CompareMoveExtended;
 pub use compare_until_substring_equal::CompareUntilSubstringEqual;
 pub use control::{Control, RealAddressAccess};
 pub use execute_extensions::ExecuteExtensions;
+pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
+pub use facility_45::{
+    DistinctOperands, HighWords, InterlockedAccess1, LoadStoreOnCondition, PopulationCount,
+};
 pub use facility_list::FacilityList;
 pub use general::General;
+pub use general_instructions_extension::GeneralInstructionsExtension;
 pub use interlocked_access::InterlockedAccess2;
+pub use load_store_on_condition_2::LoadStoreOnCondition2;
 pub use long_displacement::LongDisplacement;
+pub use miscellaneous_extensions::{
+    MiscellaneousExtensions1, MiscellaneousExtensions2, MiscellaneousExtensions3,
+    MiscellaneousExtensions4,
+};
+pub use n3_instructions::N3Instructions;
 pub use relative_immediate::RelativeImmediate;
 pub use storage_key::{StorageKey2K, StorageKeyExtended};
 pub use string_instruction::StringInstruction;
@@ -88,6 +105,7 @@ fn modern<A: Arch>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&FacilityList, true),
         (&ExecuteExtensions, wide),
         (&InterlockedAccess2, true),
+        (&N3Instructions, true),
     ]
 }
 
@@ -103,6 +121,18 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&ZArchitecture as _, true),
         (&LongDisplacement as _, true),
         (&StoreClockFast as _, true),
+        (&ExtendedImmediate as _, true),
+        (&GeneralInstructionsExtension as _, true),
+        (&DistinctOperands as _, true),
+        (&HighWords as _, true),
+        (&LoadStoreOnCondition as _, true),
+        (&PopulationCount as _, true),
+        (&InterlockedAccess1 as _, true),
+        (&LoadStoreOnCondition2 as _, true),
+        (&MiscellaneousExtensions1 as _, true),
+        (&MiscellaneousExtensions2 as _, true),
+        (&MiscellaneousExtensions3 as _, true),
+        (&MiscellaneousExtensions4 as _, true),
     ]);
     features
 }

@@ -9,3 +9,6 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+portable-atomic = { version = "1.15.0", default-features = false, features = ["fallback"] }

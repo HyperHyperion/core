@@ -32,6 +32,8 @@ use std::fmt;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
+use portable_atomic::AtomicU128;
+
 use crate::StorageKeys;
 use crate::block::{self, Block};
 
@@ -113,7 +115,12 @@ mod sealed {
 
 use sealed::Access;
 
-/// An unsigned integer that guest storage can hold: `u8`, `u16`, `u32` or `u64`.
+/// An unsigned integer that guest storage can hold: `u8`, `u16`, `u32`, `u64` or
+/// `u128`.
+///
+/// Hosts without an atomic operation for 16 bytes use a lock for `u128`. On these
+/// hosts, an access with a different type can occur during the operation. All x86-64
+/// hosts since 2006 and all 64-bit Arm hosts have the operation.
 pub trait StorageInt: Access + Copy {}
 
 /// Implements [`StorageInt`] for an integer type and its atomic type.
@@ -165,7 +172,9 @@ macro_rules! storage_int {
     )*};
 }
 
-storage_int!(u8 => AtomicU8, u16 => AtomicU16, u32 => AtomicU32, u64 => AtomicU64);
+storage_int!(
+    u8 => AtomicU8, u16 => AtomicU16, u32 => AtomicU32, u64 => AtomicU64, u128 => AtomicU128,
+);
 
 /// Guest main storage, with its storage keys.
 pub struct MainStorage {

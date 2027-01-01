@@ -26,7 +26,7 @@ impl Observer for Recorder {
     }
 }
 
-/// One CPU with 64K of main storage.
+/// One CPU, usually with 64K of main storage.
 pub struct Machine<A: Arch> {
     pub cpu: Cpu<A>,
     pub storage: Arc<MainStorage>,
@@ -43,7 +43,15 @@ impl<A: Arch> Machine<A> {
     ///
     /// - `features`: the features of the CPU.
     pub fn with_features(features: &FeatureSet<A>) -> Self {
-        let storage = Arc::new(MainStorage::new(0x1_0000).unwrap());
+        Self::with_storage(features, 0x1_0000)
+    }
+
+    /// Makes a machine with a different size of main storage.
+    ///
+    /// - `features`: the features of the CPU.
+    /// - `size`: the number of bytes.
+    pub fn with_storage(features: &FeatureSet<A>, size: u64) -> Self {
+        let storage = Arc::new(MainStorage::new(size).unwrap());
         let mut cpu =
             Cpu::new(Arc::clone(&storage), Arc::default(), Arc::new(features.build().unwrap()));
         let recorder = Recorder::default();

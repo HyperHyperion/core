@@ -24,6 +24,7 @@ use crate::cpu::Cpu;
 use crate::format::SecondOperand;
 use crate::instruction_set::Handler;
 use crate::operand::{Extend, Word};
+use crate::program::Trap;
 
 /// The result of an operation that sets the condition code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +116,7 @@ pub fn add_logical<W: Word>(a: W, b: W) -> Outcome<W> {
 /// - `b`: the number to subtract.
 #[inline(always)]
 pub fn subtract_logical<W: Word>(a: W, b: W) -> Outcome<W> {
-    let value = a.carrying_add(b.not()).0.carrying_add(W::from_register(1)).0;
+    let value = a.carrying_add(b.not()).0.carrying_add(W::from_bits(1)).0;
     logical(value, a >= b)
 }
 
@@ -141,6 +142,50 @@ pub fn or<W: Word>(a: W, b: W) -> Outcome<W> {
 #[inline(always)]
 pub fn xor<W: Word>(a: W, b: W) -> Outcome<W> {
     bits(a.xor(b))
+}
+
+/// Adds unsigned numbers and a carry. To subtract, use the complement of the second
+/// number: a carry then means that there is no borrow.
+///
+/// - `a`, `b`: the numbers.
+/// - `carry`: true to add one more.
+#[inline(always)]
+pub fn add_with_carry<W: Word>(a: W, b: W, carry: bool) -> Outcome<W> {
+    let (partial, first) = a.carrying_add(b);
+    let (value, second) = partial.carrying_add(W::from_bits(carry.into()));
+    logical(value, first | second)
+}
+
+/// Multiplies signed numbers.
+///
+/// - `a`, `b`: the numbers.
+#[inline(always)]
+pub fn multiply<W: Word>(a: W, b: W) -> Outcome<W> {
+    let value = a.multiply(b);
+    let exact = i128::from(a.to_signed()) * i128::from(b.to_signed());
+    signed(value, i128::from(value.to_signed()) != exact)
+}
+
+/// Shifts a signed number to the left. The sign does not change.
+///
+/// - `value`: the number.
+/// - `count`: the number of bits, less than 64.
+#[inline(always)]
+pub fn shift_left<W: Word>(value: W, count: u32) -> Outcome<W> {
+    // The number has 64 bits or less. Thus 128 bits hold the exact result.
+    let exact = i128::from(value.to_signed()) << count;
+    let shifted = W::from_bits(exact as u64);
+    let result = shifted.and(W::SIGN.not()).or(value.and(W::SIGN));
+    signed(result, i128::from(result.to_signed()) != exact)
+}
+
+/// Shifts a signed number to the right.
+///
+/// - `value`: the number.
+/// - `count`: the number of bits, less than 64.
+#[inline(always)]
+pub fn shift_right<W: Word>(value: W, count: u32) -> Outcome<W> {
+    signed(W::from_bits((value.to_signed() >> count) as u64), false)
 }
 
 /// Returns the second number, and sets the condition code for its sign.
@@ -215,9 +260,29 @@ pub fn calculate<A: Arch, F: SecondOperand, W: Word, M: Extend<W>>(
     move |cpu: &mut Cpu<A>, op: F| {
         let second = op.second::<A, M>(cpu)?.extend();
         let outcome = operation(cpu.register(op.first()), second);
-        cpu.set_register(op.first(), outcome.value);
+        cpu.set_register(op.target(), outcome.value);
         cpu.complete(outcome)
     }
+}
+
+/// `ALC`, `SLB` and others: adds or subtracts unsigned numbers with the carry of the
+/// instruction before, which is in the condition code.
+///
+/// - `F`: the instruction format.
+/// - `W`: the part of the register that the instruction uses.
+/// - `SUBTRACT`: true to subtract the second operand.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn calculate_with_carry<A: Arch, F: SecondOperand, W: Word, const SUBTRACT: bool>(
+    cpu: &mut Cpu<A>,
+    op: F,
+) -> Result<(), Trap> {
+    let second: W = op.second(cpu)?;
+    let second = if SUBTRACT { second.not() } else { second };
+    let carry = cpu.psw.condition & 2 != 0;
+    let outcome = add_with_carry(cpu.register(op.first()), second, carry);
+    cpu.set_register(op.target(), outcome.value);
+    cpu.complete(outcome)
 }
 
 /// Makes a handler that replaces the first operand and does not change the
@@ -233,7 +298,7 @@ pub fn replace<A: Arch, F: SecondOperand, W: Word, M: Extend<W>>(
     move |cpu: &mut Cpu<A>, op: F| {
         let second = op.second::<A, M>(cpu)?.extend();
         let value = operation(cpu.register(op.first()), second);
-        cpu.set_register(op.first(), value);
+        cpu.set_register(op.target(), value);
         Ok(())
     }
 }

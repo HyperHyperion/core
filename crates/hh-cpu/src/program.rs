@@ -63,6 +63,13 @@ impl ProgramCode {
 pub struct Trap {
     /// The program interruption code.
     pub code: ProgramCode,
+    /// The data-exception code, for [`ProgramCode::DATA`].
+    pub data: u8,
+}
+
+impl Trap {
+    /// The data exception of an instruction that compares and then traps.
+    pub const COMPARE_AND_TRAP: Self = Self { code: ProgramCode::DATA, data: 0xFF };
 }
 
 impl From<ProgramCode> for Trap {
@@ -71,6 +78,6 @@ impl From<ProgramCode> for Trap {
     /// - `code`: the program interruption code.
     #[inline(always)]
     fn from(code: ProgramCode) -> Self {
-        Self { code }
+        Self { code, data: 0 }
     }
 }

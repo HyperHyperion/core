@@ -26,10 +26,18 @@ pub trait Operand: Copy + 'static {
     /// - `address`: the absolute address of the first byte.
     fn store(self, storage: &MainStorage, address: u64) -> Result<(), Addressing>;
 
-    /// Makes the integer from the low bits of a register.
+    /// Makes the integer from the low bits of a number.
     ///
-    /// - `bits`: the register.
-    fn from_register(bits: u64) -> Self;
+    /// - `bits`: the number.
+    fn from_bits(bits: u64) -> Self;
+
+    /// Makes the integer from its part of a register.
+    ///
+    /// - `register`: the register.
+    #[inline(always)]
+    fn from_register(register: u64) -> Self {
+        Self::from_bits(register)
+    }
 
     /// Returns the bits of the integer, with zeros on the left.
     fn to_bits(self) -> u64;
@@ -52,7 +60,7 @@ macro_rules! operand {
             }
 
             #[inline(always)]
-            fn from_register(bits: u64) -> Self {
+            fn from_bits(bits: u64) -> Self {
                 bits as Self
             }
 
@@ -68,7 +76,8 @@ operand!(
     u8 as u8, u16 as u16, u32 as u32, u64 as u64, i8 as u8, i16 as u16, i32 as u32, i64 as u64,
 );
 
-/// The part of a general register that an instruction changes: `u32` or `u64`.
+/// The part of a general register that an instruction changes: `u32`, `u64` or
+/// [`HighWord`].
 pub trait Word: Operand + Ord + Default + Extend<Self> {
     /// The number of bits.
     const BITS: u32;
@@ -221,3 +230,115 @@ extend! {
     u32: u8, u16, u32, i8, i16, i32;
     u64: u8, u16, u32, u64, i8, i16, i32, i64;
 }
+
+/// The high half of a 64-bit register, as a 32-bit number. It has the arithmetic of
+/// `u32`, but a different place in the register. Thus the handlers for 32-bit
+/// numbers can also operate on the high half.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct HighWord(pub u32);
+
+impl Operand for HighWord {
+    const SIZE: u64 = u32::SIZE;
+
+    #[inline(always)]
+    fn load(storage: &MainStorage, address: u64) -> Result<Self, Addressing> {
+        storage.load(address).map(Self)
+    }
+
+    #[inline(always)]
+    fn store(self, storage: &MainStorage, address: u64) -> Result<(), Addressing> {
+        storage.store(address, self.0)
+    }
+
+    #[inline(always)]
+    fn from_bits(bits: u64) -> Self {
+        Self(bits as u32)
+    }
+
+    #[inline(always)]
+    fn from_register(register: u64) -> Self {
+        Self((register >> 32) as u32)
+    }
+
+    #[inline(always)]
+    fn to_bits(self) -> u64 {
+        self.0.into()
+    }
+}
+
+impl Word for HighWord {
+    const BITS: u32 = u32::BITS;
+    const SIGN: Self = Self(u32::SIGN);
+
+    #[inline(always)]
+    fn into_register(self, register: u64) -> u64 {
+        u64::from(self.0) << 32 | register & 0xFFFF_FFFF
+    }
+
+    #[inline(always)]
+    fn carrying_add(self, other: Self) -> (Self, bool) {
+        let (sum, carry) = self.0.overflowing_add(other.0);
+        (Self(sum), carry)
+    }
+
+    #[inline(always)]
+    fn multiply(self, other: Self) -> Self {
+        Self(self.0.multiply(other.0))
+    }
+
+    #[inline(always)]
+    fn and(self, other: Self) -> Self {
+        Self(self.0 & other.0)
+    }
+
+    #[inline(always)]
+    fn or(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[inline(always)]
+    fn xor(self, other: Self) -> Self {
+        Self(self.0 ^ other.0)
+    }
+
+    #[inline(always)]
+    fn not(self) -> Self {
+        Self(!self.0)
+    }
+
+    #[inline(always)]
+    fn to_signed(self) -> i64 {
+        self.0.to_signed()
+    }
+
+    #[inline(always)]
+    fn compare_and_swap(
+        self,
+        new: Self,
+        storage: &MainStorage,
+        address: u64,
+    ) -> Result<Self, Addressing> {
+        storage.compare_and_swap(address, self.0, new.0).map(Self)
+    }
+}
+
+impl Extend<Self> for HighWord {
+    #[inline(always)]
+    fn extend(self) -> Self {
+        self
+    }
+}
+
+/// Implements [`Extend`] to the high half of a register.
+macro_rules! extend_to_high_word {
+    ($($type:ty),*) => {$(
+        impl Extend<HighWord> for $type {
+            #[inline(always)]
+            fn extend(self) -> HighWord {
+                HighWord(self as u32)
+            }
+        }
+    )*};
+}
+
+extend_to_high_word!(u8, u16, u32, i8, i16, i32);

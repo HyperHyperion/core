@@ -245,7 +245,7 @@ impl<A: Arch> Cpu<A> {
         }
         let mut bytes = [0; 8];
         self.fetch_bytes(address, &mut bytes[8 - M::SIZE as usize..])?;
-        Ok(M::from_register(u64::from_be_bytes(bytes)))
+        Ok(M::from_bits(u64::from_be_bytes(bytes)))
     }
 
     /// Writes a storage operand.
@@ -322,6 +322,39 @@ impl<A: Arch> Cpu<A> {
         self.require_alignment(address, W::SIZE)?;
         let absolute = self.translate(address, Access::Store)?;
         Ok(expected.compare_and_swap(new, &self.storage, absolute)?)
+    }
+
+    /// Changes a storage operand, and returns the operand before the change. If the
+    /// address is a multiple of the size, this is one interlocked operation.
+    ///
+    /// - `address`: the logical address.
+    /// - `change`: calculates the new operand from the old operand. It can run more
+    ///   than once if other CPUs change the same operand.
+    pub fn change<W: Word>(&mut self, address: u64, change: impl Fn(W) -> W) -> Result<W, Trap> {
+        if !address.is_multiple_of(W::SIZE) {
+            let old = self.fetch(address)?;
+            self.store(address, change(old))?;
+            return Ok(old);
+        }
+        let absolute = self.translate(address, Access::Store)?;
+        let mut old = W::load(&self.storage, absolute)?;
+        loop {
+            let current = old.compare_and_swap(change(old), &self.storage, absolute)?;
+            if current == old {
+                return Ok(old);
+            }
+            old = current;
+        }
+    }
+
+    /// Returns the absolute address of an operand of 16 bytes. Its address must be a
+    /// multiple of 16. Use it with the `u128` operations of [`Cpu::storage`].
+    ///
+    /// - `address`: the logical address.
+    /// - `access`: the type of access.
+    pub fn quadword(&mut self, address: u64, access: Access) -> Result<u64, Trap> {
+        self.require_alignment(address, 16)?;
+        self.translate(address, access)
     }
 
     /// Changes one byte in storage as one interlocked operation, and returns the
