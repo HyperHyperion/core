@@ -11,9 +11,11 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["card-punch", "card-reader", "printer", "typewriter"]
+default = ["all-devices"]
+all-devices = ["card-punch", "card-reader", "display", "printer", "typewriter"]
 card-punch = []
 card-reader = []
+display = []
 printer = []
 typewriter = []
 

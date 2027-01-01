@@ -11,7 +11,7 @@ use hh_channel::{
     ChannelMode, ChannelStatus, ChannelSubsystem, DeviceLine, Outcome, Request, Subchannel,
     UnitStatus,
 };
-use hh_controllers::{ConfigurationError, Environment, Panel, Station, create};
+use hh_controllers::{ConfigurationError, Environment, Panel, Station, TerminalServer, create};
 use hh_storage::{MainStorage, PAGE_SIZE};
 use hh_text::CodePage;
 
@@ -131,6 +131,7 @@ pub struct Bench {
     subchannel: Arc<Subchannel>,
     pub panel: Box<dyn Panel>,
     pub window: Window,
+    pub terminals: TerminalServer,
     arrived: Arc<(Mutex<bool>, Condvar)>,
 }
 
@@ -158,16 +159,18 @@ impl Bench {
             listener.1.notify_all();
         });
         let window = Window::default();
+        let terminals = TerminalServer::new(<&CodePage>::default(), |_| None);
         let environment = Environment {
             page: <&CodePage>::default(),
             identifies_old_devices: false,
             station: &|| Box::new(window.clone()),
+            terminals: &terminals,
         };
         let arguments = arguments.iter().map(|&text| text.to_owned()).collect::<Vec<_>>();
         let line = DeviceLine::default();
         let device = create(name, &arguments, &line, &environment)?;
         let subchannel = channels.attach(0, 0x00C, &line, device.unit).unwrap();
-        Ok(Self { storage, channels, subchannel, panel: device.panel, window, arrived })
+        Ok(Self { storage, channels, subchannel, panel: device.panel, window, terminals, arrived })
     }
 
     /// Starts a channel program. The data of command `n` are at a fixed address.

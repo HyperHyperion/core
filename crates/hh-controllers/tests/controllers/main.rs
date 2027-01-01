@@ -5,4 +5,5 @@
 mod cards;
 mod paper;
 mod support;
+mod terminals;
 mod typewriter;

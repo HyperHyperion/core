@@ -1,20 +1,23 @@
 // SPDX-License-Identifier: QPL-1.0
+// CONSOLE.C   (C) Copyright Roger Bowler and others, 1999-2016
 // CON1052.C    (c)Copyright Jan Jaeger, 2004-2012
 //              (C) and others 2013-2023
-// Translated to Rust from con1052c.c, Hyperion commit
+// Translated to Rust from console.c and con1052c.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
-//! The control unit of the console typewriters 1052 and 3215. The operator uses them in the same
-//! window as the commands of the emulator.
+//! The control unit of the console typewriters 1052 and 3215. The operator uses them in the
+//! window of the emulator, or through a network.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use hh_channel::{Command, ControlUnit, DeviceLine, Outcome, Sense, Transfer, UnitStatus, code};
-use hh_devices::typewriter::Typewriter;
+use hh_devices::terminal::TerminalKind;
+use hh_devices::typewriter::{Input, LineLost, Typewriter, WindowTypewriter};
 
 use crate::arguments::Argument;
 use crate::device::{description, identifier, type_number};
+use crate::terminal::{self, TerminalPanel};
 use crate::{ConfigurationError, Device, DeviceClass, DeviceType, Environment, Panel, PanelError};
 
 /// The command codes.
@@ -31,13 +34,15 @@ mod command {
 
 /// The longest text that one command can print.
 const LONGEST_TEXT: usize = 150;
-/// The time after which a command that reads examines the keyboard again.
+/// The time after which a command that reads examines if it must stop.
 const INPUT_INTERVAL: Duration = Duration::from_millis(20);
+/// The argument that removes the message for the operator.
+const NO_PROMPT: &str = "noprompt";
 
-/// The types of console typewriters.
-pub(crate) struct TypewriterType;
+/// The console typewriters in the window of the emulator.
+pub(crate) struct WindowTypewriterType;
 
-impl DeviceType for TypewriterType {
+impl DeviceType for WindowTypewriterType {
     fn names(&self) -> &'static [&'static str] {
         &["1052-C", "3215-C"]
     }
@@ -51,35 +56,56 @@ impl DeviceType for TypewriterType {
     ) -> Result<Device, ConfigurationError> {
         let (mut prompts, mut prefix) = (true, None);
         for argument in Argument::all(arguments, 0) {
-            if argument.text.eq_ignore_ascii_case("noprompt") {
+            if argument.is(NO_PROMPT) {
                 prompts = false;
             } else {
                 prefix = Some(argument.text.to_owned());
             }
         }
-        let number = type_number(name);
         let station = (environment.station)();
-        let typewriter = Arc::new(Typewriter::new(station, prompts, environment.page));
+        let typewriter = Arc::new(WindowTypewriter::new(station, prompts, environment.page));
         Ok(Device {
-            unit: Box::new(TypewriterUnit {
-                typewriter: Arc::clone(&typewriter),
-                sense: Sense::new(1),
-                identifier: identifier((number, 0), (number, 0)),
-            }),
-            panel: Box::new(TypewriterPanel { typewriter, line: line.clone(), prefix, prompts }),
+            unit: TypewriterUnit::create(name, typewriter.clone()),
+            panel: Box::new(WindowPanel { typewriter, line: line.clone(), prefix, prompts }),
         })
     }
 }
 
-/// The side for the operator.
-struct TypewriterPanel {
-    typewriter: Arc<Typewriter>,
+/// The console typewriters that have a connection through a network.
+pub(crate) struct TerminalTypewriterType;
+
+impl DeviceType for TerminalTypewriterType {
+    fn names(&self) -> &'static [&'static str] {
+        &["1052", "3215"]
+    }
+
+    fn create(
+        &self,
+        name: &'static str,
+        arguments: &[String],
+        line: &DeviceLine,
+        environment: &Environment<'_>,
+    ) -> Result<Device, ConfigurationError> {
+        let prompts = !arguments.first().is_some_and(|text| text.eq_ignore_ascii_case(NO_PROMPT));
+        let arguments = Argument::all(arguments, usize::from(!prompts));
+        let options = terminal::options(TerminalKind::Typewriter, prompts, arguments)?;
+        let terminal = terminal::connect(options, line, environment);
+        Ok(Device {
+            unit: TypewriterUnit::create(name, terminal.clone()),
+            panel: Box::new(TerminalPanel(terminal)),
+        })
+    }
+}
+
+/// The side for the operator of a typewriter in the window of the emulator.
+struct WindowPanel {
+    typewriter: Arc<WindowTypewriter>,
     line: DeviceLine,
     prefix: Option<String>,
     prompts: bool,
 }
 
-impl Panel for TypewriterPanel {
+impl Panel for WindowPanel {
     fn class(&self) -> DeviceClass {
         DeviceClass::Console
     }
@@ -103,26 +129,47 @@ impl Panel for TypewriterPanel {
 
 /// The control unit of a console typewriter.
 struct TypewriterUnit {
-    typewriter: Arc<Typewriter>,
+    typewriter: Arc<dyn Typewriter>,
     sense: Sense,
     identifier: [u8; 7],
 }
 
 impl TypewriterUnit {
-    /// Waits for a line of the operator. The result is `None` if the program stopped the
-    /// operation.
+    /// Makes a control unit.
+    ///
+    /// - `name`: the name of the device type.
+    /// - `typewriter`: the typewriter.
+    fn create(name: &str, typewriter: Arc<dyn Typewriter>) -> Box<dyn ControlUnit> {
+        let number = type_number(name);
+        let identifier = identifier((number, 0), (number, 0));
+        Box::new(Self { typewriter, sense: Sense::new(1), identifier })
+    }
+
+    /// Reads the input of the operator, and waits if there is none.
     ///
     /// - `data`: the data of the command.
-    fn wait_for_line(&self, data: &Transfer<'_>) -> Option<Vec<u8>> {
-        self.typewriter.begin_input();
-        let line = loop {
-            let line = self.typewriter.take_line();
-            if line.is_some() || data.wait(INPUT_INTERVAL) {
-                break line;
+    fn read(&self, data: &mut Transfer<'_>) -> Result<UnitStatus, LineLost> {
+        self.typewriter.ask()?;
+        loop {
+            match self.typewriter.wait_for_input(INPUT_INTERVAL)? {
+                Some(Input::Data(line)) => {
+                    data.put(&line);
+                    return Ok(UnitStatus::COMPLETE);
+                }
+                Some(Input::Break) => return Ok(UnitStatus::COMPLETE | UnitStatus::UNIT_EXCEPTION),
+                None if data.is_stopped() => return Ok(UnitStatus::COMPLETE),
+                None => {}
             }
-        };
-        self.typewriter.end_input();
-        line
+        }
+    }
+
+    /// Reports an error if the operator cannot use the typewriter.
+    fn examine(&mut self) -> Result<(), UnitStatus> {
+        if self.typewriter.is_ready() {
+            return Ok(());
+        }
+        self.sense.fail(Sense::INTERVENTION_REQUIRED);
+        Err(UnitStatus::UNIT_CHECK)
     }
 }
 
@@ -139,21 +186,38 @@ impl ControlUnit for TypewriterUnit {
         &self.identifier
     }
 
+    fn begin(&mut self) {
+        self.typewriter.begin_use();
+    }
+
+    fn end(&mut self) {
+        self.typewriter.end_use();
+    }
+
+    fn no_operation(&mut self) -> UnitStatus {
+        self.examine().err().unwrap_or(UnitStatus::COMPLETE)
+    }
+
     fn execute(&mut self, command: &Command, data: &mut Transfer<'_>) -> UnitStatus {
-        match command.code {
-            command::WRITE | command::WRITE_LINE => {
-                let mut text = [0; LONGEST_TEXT];
-                let count = data.take(&mut text);
-                self.typewriter.print(&mut text[..count]);
-            }
-            command::READ => {
-                if let Some(line) = self.wait_for_line(data) {
-                    data.put(&line);
-                }
-            }
-            command::ALARM => self.typewriter.ring(),
-            _ => return self.sense.fail(Sense::COMMAND_REJECT),
+        if let Err(status) = self.examine() {
+            return status;
         }
-        UnitStatus::COMPLETE
+        let result = match command.code {
+            command::WRITE | command::WRITE_LINE => {
+                let mut text = data.take_all(LONGEST_TEXT);
+                let ends_line = command.code == command::WRITE_LINE;
+                self.typewriter.print(&mut text, ends_line).map(|()| UnitStatus::COMPLETE)
+            }
+            command::READ => self.read(data),
+            command::ALARM => self.typewriter.ring().map(|()| UnitStatus::COMPLETE),
+            _ => Ok(self.sense.fail(Sense::COMMAND_REJECT)),
+        };
+        result.unwrap_or_else(|LineLost| {
+            self.sense.fail(match command.code {
+                // The program must wait until the operator connects again.
+                command::READ => Sense::INTERVENTION_REQUIRED,
+                _ => Sense::EQUIPMENT_CHECK,
+            })
+        })
     }
 }
