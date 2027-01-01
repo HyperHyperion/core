@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use hh_crypto::{IDENTIFICATION, WrappingKeys};
+use hh_storage::ExpandedStorage;
 
 use crate::code_page;
 use crate::signals::SignalGroup;
@@ -171,6 +172,7 @@ pub struct System {
     pub topology: Topology,
     identity: RwLock<Arc<Identity>>,
     wrapping_keys: RwLock<Arc<WrappingKeys>>,
+    expanded_storage: RwLock<Option<Arc<ExpandedStorage>>>,
 }
 
 impl Default for System {
@@ -182,6 +184,7 @@ impl Default for System {
             topology: Topology::default(),
             wrapping_keys: RwLock::new(Arc::new(identity.make_wrapping_keys())),
             identity: RwLock::new(Arc::new(identity)),
+            expanded_storage: RwLock::default(),
         }
     }
 }
@@ -197,6 +200,18 @@ impl System {
     /// - `identity`: the new data.
     pub fn set_identity(&self, identity: Identity) {
         *self.identity.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(identity);
+    }
+
+    /// Returns expanded storage, or `None` if the machine has none.
+    pub fn expanded_storage(&self) -> Option<Arc<ExpandedStorage>> {
+        self.expanded_storage.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Replaces expanded storage.
+    ///
+    /// - `storage`: the new expanded storage, or `None` to remove it.
+    pub fn set_expanded_storage(&self, storage: Option<Arc<ExpandedStorage>>) {
+        *self.expanded_storage.write().unwrap_or_else(PoisonError::into_inner) = storage;
     }
 
     /// Returns the keys that protect the keys of the guest.

@@ -6,6 +6,7 @@
 //! uses a shared reference, and each access to storage is atomic.
 //!
 //! - [`MainStorage`] holds the bytes of guest storage at absolute addresses.
+//! - [`ExpandedStorage`] holds the blocks of expanded storage.
 //! - [`StorageKeys`] holds the access-control, reference and change bits.
 //! - [`CpuGroup`] sends requests to all CPUs.
 //! - [`PrivateArea`] holds the changes that other CPUs must not see before their time.
@@ -16,12 +17,14 @@
 
 mod block;
 mod cpu_group;
+mod expanded_storage;
 mod keys;
 mod main_storage;
 mod private;
 mod program_locks;
 
 pub use cpu_group::{CpuGroup, Member};
+pub use expanded_storage::{ExpandedBlock, ExpandedStorage};
 pub use keys::{KeyBlock, StorageKey, StorageKeys};
 pub use main_storage::{Addressing, InvalidSize, MainStorage, PAGE_SIZE, StorageInt};
 pub use private::PrivateArea;

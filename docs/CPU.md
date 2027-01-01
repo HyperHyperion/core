@@ -8,7 +8,7 @@ This document tells you how the CPU interpreter operates and how to add a CPU fe
 | --- | --- |
 | `hh-processor` | The `Processor` trait. The machine uses a CPU only through this trait. |
 | `hh-cpu` | The interpreter core, the architectures and the CPU features. |
-| `hh-storage` | Main storage and storage keys. All CPUs and channels share them. |
+| `hh-storage` | Main storage, storage keys and expanded storage. All CPUs and channels share them. |
 | `hh-crypto` | The ciphers, message digests and random numbers. It knows nothing about the CPU. |
 | `hh-machine` | The guest machine. It selects the architecture and makes the CPU. |
 
@@ -126,7 +126,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
+The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -722,10 +722,21 @@ If an instruction cannot do its work, it branches to a routine of the control pr
 - The instructions that release a lock examine the suspend queue and change the lock as one interlocked operation, if the address of the lock is a multiple of eight. Hyperion uses separate operations.
 - The trace instructions examine their operands but make no trace entry. Hyperion operates the same way.
 
+## Expanded storage
+
+Expanded storage contains blocks of 4096 bytes. ESA/390 and z/Architecture programs can only copy these blocks to and from main storage. `ExpandedStorage` in `hh-storage` contains the blocks, and `System` contains the `ExpandedStorage` of a machine. `Machine::set_expanded_storage_size` changes its size. A new machine has none.
+
+- `PGIN` and `PGOUT` copy a block. The program gives a real address and the number of the block.
+- `MVPG` copies a page of an address space. If the page-table entry is invalid, the `ExpandedPage` type examines if the page is in expanded storage. Only one of the two pages can be there.
+- `IESBE` changes a page-table entry. Then the page is not in expanded storage.
+
+The `PageEntry` trait in the `translation` module knows the place and the size of a page-table entry. `LKPG` also uses it.
+
+For a page in expanded storage, this CPU also applies storage-protection override when it reads the page, and protection from the segment table and the region tables. Hyperion applies the override only to stores.
+
 ## Current limits
 
 - The clock comparator, the CPU timer, the interval timer and the signals of CPUs cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
-- The CPU does not contain expanded storage. Thus `MVPG` can move a page only if the page is in main storage.
 - The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed

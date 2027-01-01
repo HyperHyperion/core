@@ -18,7 +18,7 @@ use std::{fmt, mem};
 use hh_cpu::{Esa390, FeatureError, FeatureSet, S370, ZArch};
 use hh_processor::system::{Identity, MAX_CPUS, System};
 use hh_processor::{Clock, Exit, ModeChange, Observer, Processor};
-use hh_storage::MainStorage;
+use hh_storage::{ExpandedStorage, MainStorage};
 
 use crate::architecture::Architecture;
 use crate::model::Model;
@@ -32,6 +32,8 @@ const DEFAULT_STORAGE_SIZE: u64 = 2 << 20;
 pub enum MachineError {
     /// The architecture does not permit this size of main storage.
     StorageSize(u64),
+    /// Expanded storage cannot have this size.
+    ExpandedStorageSize(u64),
     /// The machine cannot have this number of CPUs.
     CpuCount(usize),
     /// The selection of CPU features is not correct.
@@ -42,6 +44,9 @@ impl fmt::Display for MachineError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::StorageSize(size) => write!(f, "main storage cannot have {size} bytes"),
+            Self::ExpandedStorageSize(size) => {
+                write!(f, "expanded storage cannot have {size} bytes")
+            }
             Self::CpuCount(count) => write!(f, "the machine cannot have {count} CPUs"),
             Self::Feature(error) => error.fmt(f),
         }
@@ -230,6 +235,22 @@ impl Machine {
         self.replace_cpus(self.cpus.len(), self.architecture, new_storage(size)?)
     }
 
+    /// Replaces expanded storage. The new storage contains zeros.
+    ///
+    /// - `size`: the number of bytes, a multiple of 4096. Zero removes expanded storage.
+    pub fn set_expanded_storage_size(&mut self, size: u64) -> Result<(), MachineError> {
+        // A block number has 32 bits.
+        const LIMIT: u64 = 1 << 44;
+        let error = MachineError::ExpandedStorageSize(size);
+        let storage = match size {
+            0 => None,
+            1..=LIMIT => Some(Arc::new(ExpandedStorage::new(size).map_err(|_| error)?)),
+            _ => return Err(error),
+        };
+        self.system.set_expanded_storage(storage);
+        Ok(())
+    }
+
     /// Turns a CPU feature on or off, in the current architecture. This does an
     /// initial CPU reset.
     ///
@@ -262,6 +283,9 @@ impl Machine {
             }
         }
         self.storage.clear();
+        if let Some(storage) = self.system.expanded_storage() {
+            storage.clear();
+        }
         self.system.renew_wrapping_keys();
         Ok(())
     }

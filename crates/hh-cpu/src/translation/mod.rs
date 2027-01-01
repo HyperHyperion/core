@@ -26,6 +26,7 @@ mod address_space;
 mod dispatchable_unit;
 mod esa390;
 mod lookaside;
+mod page_entry;
 mod s370;
 mod z;
 
@@ -43,6 +44,7 @@ pub(crate) use address_space::{SPACE_NUMBER_REUSE, SUBSPACE_GROUP};
 pub use access_list::SecondTableEntry;
 pub use address_space::{AddressSpace, Authority, PrimarySpace};
 pub use dispatchable_unit::DispatchableUnit;
+pub use page_entry::{EntryPlace, PageEntry};
 pub use z::{Segment, is_real_space, segment};
 
 use crate::access::Access;

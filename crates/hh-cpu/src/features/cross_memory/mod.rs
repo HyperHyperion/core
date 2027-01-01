@@ -25,6 +25,7 @@ use crate::feature::Feature;
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{Nibble, One, Two};
 use crate::linkage_stack::StackFormat;
+use crate::translation::PageEntry;
 use crate::translation::SPACE_NUMBER_REUSE;
 
 /// The facility for `MVCOS`.
@@ -162,7 +163,7 @@ impl<A: Arch> Feature<A> for MoveWithKey {
 #[derive(Clone, Copy, Debug)]
 pub struct MovePage;
 
-impl<A: Arch> Feature<A> for MovePage {
+impl<A: PageEntry> Feature<A> for MovePage {
     fn name(&self) -> &'static str {
         "move-page"
     }

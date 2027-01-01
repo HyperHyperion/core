@@ -48,6 +48,25 @@ fn each_architecture_limits_the_size_of_main_storage() {
     assert_eq!(machine.storage().size(), 1 << 20);
 }
 
+#[test]
+fn a_reset_clear_keeps_the_size_of_expanded_storage() {
+    let mut machine = machine();
+    assert!(machine.system().expanded_storage().is_none());
+    machine.set_expanded_storage_size(0x2000).unwrap();
+    for size in [1, u64::MAX - 0xFFF] {
+        let error = MachineError::ExpandedStorageSize(size);
+        assert_eq!(machine.set_expanded_storage_size(size), Err(error));
+    }
+    let storage = machine.system().expanded_storage().unwrap();
+    storage.write(1, &[1; 0x1000]).unwrap();
+    machine.reset_clear().unwrap();
+    let mut bytes = [1; 0x1000];
+    machine.system().expanded_storage().unwrap().read(1, &mut bytes).unwrap();
+    assert_eq!((storage.blocks(), bytes), (2, [0; 0x1000]));
+    machine.set_expanded_storage_size(0).unwrap();
+    assert!(machine.system().expanded_storage().is_none());
+}
+
 /// Counts the program interruptions.
 struct Counter(u32);
 
