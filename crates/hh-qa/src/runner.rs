@@ -79,12 +79,22 @@ pub fn run_file(path: &Path) -> Outcome {
     }
 }
 
-/// Keeps the code of the last program interruption. The command `ostailor`
+/// A program interruption.
+#[derive(Clone, Copy)]
+struct Interruption {
+    code: u16,
+    /// The length of the instruction, in bytes.
+    length: u8,
+    /// The address after the instruction.
+    address: u64,
+}
+
+/// Keeps the last program interruption. The command `ostailor`
 /// selects the codes.
 struct ProgramRecorder {
     /// The bit `1 << (code - 1)` is one for each code that the recorder keeps.
     mask: u64,
-    last: Option<u16>,
+    last: Option<Interruption>,
 }
 
 impl ProgramRecorder {
@@ -95,10 +105,10 @@ impl ProgramRecorder {
 
 impl Observer for ProgramRecorder {
     fn event(&mut self, event: Event) {
-        let Event::ProgramInterruption { code, .. } = event;
+        let Event::ProgramInterruption { code, length, address } = event;
         let number = code & 0xFF;
         if number != 0 && self.mask >> ((number - 1) & 0x3F) & 1 != 0 {
-            self.last = Some(code);
+            self.last = Some(Interruption { code, length, address });
         }
     }
 }
@@ -299,8 +309,9 @@ impl Runner {
         };
 
         let program = self.programs().last.take();
-        if let Some(code) = program {
-            self.judge.program_interruption(code);
+        if let Some(interruption) = program {
+            let instruction = self.instruction(interruption);
+            self.judge.program_interruption(interruption.code, instruction);
         }
         match exit {
             Exit::Wait { interruptible: false } => {
@@ -312,6 +323,20 @@ impl Runner {
             Exit::Unsupported(function) => return Err(Unsupported(function.to_owned())),
         }
         Ok(())
+    }
+
+    /// Returns the instruction that caused a program interruption. The result is
+    /// empty if main storage does not contain the instruction.
+    ///
+    /// - `interruption`: the interruption.
+    fn instruction(&self, interruption: Interruption) -> Vec<u8> {
+        let Interruption { length, address, .. } = interruption;
+        let mut bytes = vec![0; length.into()];
+        let start = self.machine.cpu().absolute_address(address.wrapping_sub(length.into()));
+        match self.machine.storage().read(start, &mut bytes) {
+            Ok(()) => bytes,
+            Err(_) => Vec::new(),
+        }
     }
 
     /// Copies an old PSW to the restart new PSW. Thus the program continues after

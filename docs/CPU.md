@@ -92,11 +92,22 @@ Obey these rules:
 - Do not change the PSW address, except to branch.
 - Do not store data in a closure. The table contains only functions, and the compiler rejects a handler that contains data.
 
+## Long operands
+
+Some instructions have operands of many megabytes, for example `MVCL`. Their handlers use `LongOperand`, which reads an address and a length from a pair of registers.
+
+1. The handler operates on one part of the operand, 256 bytes or less.
+2. It calls `LongOperand::advance`, which writes the new address and length to the registers.
+3. After 4096 bytes, the handler stops. It sets condition code 3, or calls `Cpu::repeat_instruction`. The Principles of Operation tell you which one is correct for each instruction.
+
+Thus the registers are always correct when an exception occurs, and an interruption does not wait for a long operand.
+
 ## Current limits
 
 - The CPU does not contain dynamic address translation. If a program turns it on, the CPU stops with the result `Exit::Unsupported`.
 - The CPU does not contain external, I/O or machine-check interruptions.
-- The `general`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
+- The CPU does not use access registers to select an address space, because it does not translate addresses.
+- The `general`, `extended-translation`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed
 

@@ -31,6 +31,10 @@ impl ProgramCode {
     pub const DATA: Self = Self(0x0007);
     /// The result of a signed binary operation does not fit.
     pub const FIXED_POINT_OVERFLOW: Self = Self(0x0008);
+    /// A divisor is zero, or a quotient or a binary number does not fit.
+    pub const FIXED_POINT_DIVIDE: Self = Self(0x0009);
+    /// A `MONITOR CALL` instruction has a class that the control program selected.
+    pub const MONITOR_EVENT: Self = Self(0x0040);
 
     /// Returns true if the exception nullifies the instruction. The program old
     /// PSW then points to the instruction itself, and not to the next one.

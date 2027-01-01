@@ -152,3 +152,61 @@ fn operands_and_instructions_can_cross_a_page() {
     assert_eq!(machine.take_codes(), [1]);
     assert_eq!((machine.gr(2), machine.gr(4)), (0x1122_3344, 5));
 }
+
+#[test]
+fn control_and_access_registers() {
+    // LCTL 15,1,0x800; STCTL 1,1,0x810; LAM 2,3,0x800; STAM 3,3,0x814; EAR 4,2; LAE 2,5
+    // STAM 2,2,0x818; L 1,0x800; BCR 0,0
+    let mut machine = Machine::<Esa390>::new();
+    machine
+        .write_hex(0x800, "1111 1111 0000 0000 3333 3333 4444 4444 0000 0000 0000 0000 FFFF FFFF");
+    machine.run("B7F1 0800 B611 0810 9A23 0808 9B33 0814 B24F 0042 5120 0005 9B22 0818");
+    assert_eq!(machine.take_codes(), [1]);
+    assert_eq!(machine.read(0x810, 12), hex("3333 3333 4444 4444 0000 0000"));
+    assert_eq!((machine.gr(4), machine.gr(2)), (0x3333_3333, 5));
+    // The address must be a multiple of four.
+    machine.run("B700 0802");
+    assert_eq!(machine.take_codes(), [6]);
+}
+
+#[test]
+fn monitor_call_needs_a_selected_class() {
+    /// Runs `LCTL 8,8,0x800; MC 0x123,2; MC 0x456,3`, and returns the code.
+    fn monitor_code<A: Arch>(place: u64, length: usize) -> Vec<u8> {
+        let mut machine = Machine::<A>::new();
+        machine.write_hex(0x800, "0000 1000");
+        machine.run("B788 0800 AF02 0123 AF03 0456");
+        assert_eq!(machine.take_codes(), [0x40]);
+        assert_eq!(machine.read(0x94, 2), [0, 3]);
+        machine.read(place, length)
+    }
+    assert_eq!(monitor_code::<S370>(0x9C, 4), hex("0000 0456"));
+    assert_eq!(monitor_code::<ZArch>(0xB0, 8), hex("0000 0000 0000 0456"));
+    let mut machine = Machine::<S370>::new();
+    machine.run("AF10 0000");
+    assert_eq!(machine.take_codes(), [6]);
+}
+
+#[test]
+fn address_modes() {
+    // SAM24; TAM; IPM 1; L 2,0x800; BASSM 3,2 to 0x210; (at 0x210) TAM; IPM 4; SR 5,5
+    // BSM 5,0; SAM64; TAM; IPM 6
+    let mut machine = Machine::<ZArch>::new();
+    machine.write_hex(0x800, "8000 0210");
+    machine.run("010C 010B B222 0010 5820 0800 0C32 0000 010B B222 0040 0B50 010E 010B B222 0060");
+    assert_eq!(machine.take_codes(), [1]);
+    assert_eq!([1, 4, 6].map(|register| machine.gr(register) >> 28), [0, 1, 3]);
+    assert_eq!((machine.gr(3), machine.gr(5)), (0x20E, 0x8000_0000));
+}
+
+#[test]
+fn instructions_for_the_high_half_of_a_register() {
+    let mut machine = Machine::<ZArch>::new();
+    machine.write_hex(0x800, "1122 3344");
+    // ICMH 1,9,0x800; STCMH 1,15,0x808; CLMH 1,9,0x800; EPSW 2,3; CSG 1,1,0x808
+    machine.run("EB19 0800 0080 EB1F 0808 002C EB19 0800 0020 B98D 0023 EB11 0808 0030");
+    assert_eq!(machine.take_codes(), [1]);
+    assert_eq!(machine.read(0x808, 4), hex("1100 0022"));
+    assert_eq!(machine.cpu.general_register(1), 0x1100_0022_0000_0000);
+    assert_eq!((machine.gr(2), machine.gr(3)), (0x0000_0001, 0x8000_0000));
+}

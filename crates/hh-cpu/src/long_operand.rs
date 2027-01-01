@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: QPL-1.0
+// GENERAL1.C   (C) Copyright Roger Bowler, 1994-2012
+//              (C) and others 2013-2023
+// GENERAL2.C   (C) Copyright Roger Bowler, 1994-2012
+//              (C) Copyright Jan Jaeger, 1999-2012
+//              (C) and others 2013-2022
+// UPT \& CFC                (C) Copyright Peter Kuschnerus, 1999-2009
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
+// Translated to Rust from general1.c and general2.c, Hyperion commit
+// e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
+
+//! Storage operands that have their address and length in a pair of registers.
+//!
+//! An instruction with such operands operates on one part of them after another,
+//! and updates the registers after each part. Thus the registers are correct if
+//! an exception occurs, or if the instruction stops before the end.
+
+use crate::arch::Arch;
+use crate::cpu::Cpu;
+use crate::format::Register;
+use crate::operation::compare_logical;
+use crate::program::Trap;
+
+/// The number of bytes after which an instruction stops. The architecture calls
+/// this the CPU-determined amount. The program continues the instruction, or the
+/// CPU executes it again. Thus an interruption does not wait for a long operand.
+pub const AMOUNT: u64 = 0x1000;
+
+/// The maximum number of bytes in one part.
+const PART: u64 = 256;
+
+/// The size of the length in the register.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LengthSize {
+    /// The low 24 bits. The instruction does not change the other bits.
+    Bits24,
+    /// The full register in the 64-bit address mode, and otherwise the low half.
+    AddressMode,
+}
+
+/// A storage operand that has its address and length in a pair of registers.
+#[derive(Clone, Copy, Debug)]
+pub struct LongOperand {
+    register: Register,
+    size: LengthSize,
+    /// The address of the first byte that the instruction did not process.
+    pub address: u64,
+    /// The number of bytes that the instruction did not process.
+    pub length: u64,
+}
+
+impl LongOperand {
+    /// Reads the operand from the registers.
+    ///
+    /// - `cpu`: the CPU that executes the instruction.
+    /// - `register`: the register with the address. The length is in the next
+    ///   register. An odd number causes a specification exception.
+    /// - `size`: the size of the length.
+    pub fn read<A: Arch>(cpu: &Cpu<A>, register: Register, size: LengthSize) -> Result<Self, Trap> {
+        cpu.require_even(register)?;
+        let length: u64 = cpu.register(register.next());
+        let length = match size {
+            LengthSize::Bits24 => length & 0x00FF_FFFF,
+            LengthSize::AddressMode if cpu.psw.mode().is_64_bit() => length,
+            LengthSize::AddressMode => length & 0xFFFF_FFFF,
+        };
+        Ok(Self { register, size, address: cpu.address_register(register), length })
+    }
+
+    /// Moves the start of the operand, and writes the new address and length to
+    /// the registers.
+    ///
+    /// - `cpu`: the CPU that executes the instruction.
+    /// - `count`: the number of bytes that the instruction processed. It is not
+    ///   more than the length.
+    pub fn advance<A: Arch>(&mut self, cpu: &mut Cpu<A>, count: u64) {
+        self.address = cpu.wrap(self.address.wrapping_add(count));
+        self.length -= count;
+        self.write(cpu);
+    }
+
+    /// Writes the address and the length to the registers.
+    ///
+    /// - `cpu`: the CPU that executes the instruction.
+    pub fn write<A: Arch>(&self, cpu: &mut Cpu<A>) {
+        cpu.set_address_register(self.register, self.address);
+        let register = self.register.next();
+        match self.size {
+            LengthSize::Bits24 => {
+                let high = cpu.register::<u32>(register) & 0xFF00_0000;
+                cpu.set_register(register, high | self.length as u32);
+            }
+            LengthSize::AddressMode => cpu.set_address_register(register, self.length),
+        }
+    }
+
+    /// Returns the length of the next part.
+    pub fn part(&self) -> u64 {
+        self.length.min(PART)
+    }
+}
+
+/// A buffer for one part of an operand.
+type Buffer = [u8; PART as usize];
+
+/// Returns the length of the next part of two operands. An operand with no more
+/// bytes does not make the part shorter, because padding bytes follow it.
+///
+/// - `a`, `b`: the operands.
+fn common_part(a: &LongOperand, b: &LongOperand) -> u64 {
+    match (a.part(), b.part()) {
+        (0, part) | (part, 0) => part,
+        (a, b) => a.min(b),
+    }
+}
+
+/// Reads the next part of an operand, or padding bytes after its end.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `operand`: the operand.
+/// - `pad`: the padding byte.
+/// - `into`: the bytes of the part.
+fn fetch_or_pad<A: Arch>(
+    cpu: &mut Cpu<A>,
+    operand: &LongOperand,
+    pad: u8,
+    into: &mut [u8],
+) -> Result<(), Trap> {
+    if operand.length == 0 {
+        into.fill(pad);
+        return Ok(());
+    }
+    cpu.fetch_bytes(operand.address, into)
+}
+
+/// Moves bytes, and then fills the remaining part of the target with the padding
+/// byte. It returns false if it stopped before the end.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `target`, `source`: the operands.
+/// - `pad`: the padding byte.
+pub fn move_long<A: Arch>(
+    cpu: &mut Cpu<A>,
+    target: &mut LongOperand,
+    source: &mut LongOperand,
+    pad: u8,
+) -> Result<bool, Trap> {
+    let mut buffer: Buffer = [0; PART as usize];
+    let mut moved = 0;
+    while target.length > 0 && moved < AMOUNT {
+        let part = common_part(target, source);
+        let bytes = &mut buffer[..part as usize];
+        fetch_or_pad(cpu, source, pad, bytes)?;
+        cpu.store_bytes(target.address, bytes)?;
+        target.advance(cpu, part);
+        source.advance(cpu, part.min(source.length));
+        moved += part;
+    }
+    // If the target has no bytes, the instruction still writes the addresses.
+    target.write(cpu);
+    source.write(cpu);
+    Ok(target.length == 0)
+}
+
+/// Compares bytes. The padding byte follows the shorter operand. It returns the
+/// condition code, or `None` if it stopped before it found a difference or the
+/// end.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `first`, `second`: the operands. After a difference, they start at the bytes
+///   that are different.
+/// - `pad`: the padding byte.
+pub fn compare_long<A: Arch>(
+    cpu: &mut Cpu<A>,
+    first: &mut LongOperand,
+    second: &mut LongOperand,
+    pad: u8,
+) -> Result<Option<u8>, Trap> {
+    let mut buffers: [Buffer; 2] = [[0; PART as usize]; 2];
+    let mut compared = 0;
+    loop {
+        let part = common_part(first, second);
+        if part == 0 {
+            return Ok(Some(0));
+        }
+        if compared >= AMOUNT {
+            return Ok(None);
+        }
+        let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
+        fetch_or_pad(cpu, first, pad, a)?;
+        fetch_or_pad(cpu, second, pad, b)?;
+        let equal = a.iter().zip(&*b).take_while(|(a, b)| a == b).count() as u64;
+        first.advance(cpu, equal.min(first.length));
+        second.advance(cpu, equal.min(second.length));
+        if equal < part {
+            return Ok(Some(compare_logical(a[equal as usize], b[equal as usize])));
+        }
+        compared += part;
+    }
+}

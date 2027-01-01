@@ -213,6 +213,28 @@ formats! {
         length: u64 = |i| u64::from(i.byte(1)) + 1,
     }
 
+    /// Two storage operands, each with its own length.
+    Ss2 {
+        /// The address of the first operand.
+        a1: Address = |i| i.base::<false>(),
+        /// The address of the second operand.
+        a2: Address = |i| Instruction(i.0 << 16).base::<false>(),
+        /// The number of bytes in the first operand, 1 to 16.
+        length1: u64 = |i| u64::from(i.byte(1) >> 4) + 1,
+        /// The number of bytes in the second operand, 1 to 16.
+        length2: u64 = |i| u64::from(i.byte(1) & 15) + 1,
+    }
+
+    /// Two registers and a 16-bit immediate operand.
+    Rsi {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The third operand.
+        r3: Register = |i| i.low(1),
+        /// The immediate operand.
+        i2: i16 = |i| i.halfword(2) as i16,
+    }
+
     /// A register and a 16-bit immediate operand.
     Ri {
         /// The first operand, or a mask.
@@ -227,6 +249,16 @@ formats! {
         r1: Register = |i| i.high(1),
         /// The immediate operand.
         i2: i32 = |i| (i.0 >> 16) as i32,
+    }
+}
+
+/// No operands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct E;
+
+impl Format for E {
+    fn decode(_instruction: Instruction) -> Self {
+        Self
     }
 }
 
@@ -321,6 +353,8 @@ mod tests {
         assert_eq!(op.a2.displacement, -1);
         let op = Rxy::decode(instruction(0xE312_3001_8071));
         assert_eq!(op.a2.displacement, -0x8_0000 + 1);
+        let op = Ss2::decode(instruction(0xF2F0_1234_5678));
+        assert_eq!((op.length1, op.length2), (16, 1));
         let op = Ss::decode(instruction(0xD2FF_1234_5678));
         assert_eq!((op.length, op.a1.displacement, op.a2.displacement), (256, 0x234, 0x678));
         assert_eq!((op.a1.base.number(), op.a2.base.number()), (1, 5));

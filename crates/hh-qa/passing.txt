@@ -1,8 +1,13 @@
 # The Hyperion test scripts that must pass. CI compares this list with the
 # results. When more scripts pass, add them here.
+CLCL
+CLCLE-01-unaligned-buffers
+CLCLE-02-unaligned-buffers
 CU12-02-performance
 CU14-02-performance
+CUSE-01-basic
 CUSE-02-performance
+TRE-01-basic
 TRTE-02-performance
 TRTR-02-performance
 TRTRE-02-performance
@@ -13,6 +18,7 @@ logicimm
 mhi
 mvcle
 problem
+str-001-cksm
 timeout
 wild
 zvector-e7-99-performance

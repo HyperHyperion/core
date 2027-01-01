@@ -93,6 +93,19 @@ mod sealed {
         ///
         /// `target` has the same conditions as `source` in [`Access::load`].
         unsafe fn store(self, target: *mut u8);
+
+        /// Replaces a big-endian integer if it is equal to an expected value, as
+        /// one interlocked operation. It returns the integer before the change.
+        ///
+        /// - `target`: the host address of the first byte.
+        /// - `expected`: the value that the integer must have.
+        /// - `new`: the new value.
+        ///
+        /// # Safety
+        ///
+        /// `target` has the same conditions as `source` in [`Access::load`], and
+        /// it must be aligned.
+        unsafe fn compare_and_swap(target: *mut u8, expected: Self, new: Self) -> Self;
     }
 }
 
@@ -136,6 +149,15 @@ macro_rules! storage_int {
                     // SAFETY: The caller guarantees the bytes, and a byte is always aligned.
                     unsafe { AtomicU8::from_ptr(target.add(offset)) }.store(byte, Ordering::Release);
                 }
+            }
+
+            #[inline(always)]
+            unsafe fn compare_and_swap(target: *mut u8, expected: Self, new: Self) -> Self {
+                // SAFETY: The caller guarantees the bytes and the alignment.
+                let wide = unsafe { <$atomic>::from_ptr(target.cast::<$int>()) };
+                let (expected, new) = (expected.to_be(), new.to_be());
+                let old = wide.compare_exchange(expected, new, Ordering::SeqCst, Ordering::SeqCst);
+                Self::from_be(old.unwrap_or_else(|old| old))
             }
         }
     )*};
@@ -220,7 +242,29 @@ impl MainStorage {
         Ok(())
     }
 
-    /// Changes one byte as one interlocked operation, and returns the new byte.
+    /// Replaces an integer if it is equal to an expected value, as one
+    /// interlocked operation. It returns the integer before the change.
+    ///
+    /// - `address`: the absolute address of the first byte. It must be a multiple
+    ///   of the size. Otherwise, the function panics.
+    /// - `expected`: the value that the integer must have.
+    /// - `new`: the new value.
+    #[inline]
+    pub fn compare_and_swap<T: StorageInt>(
+        &self,
+        address: u64,
+        expected: T,
+        new: T,
+    ) -> Result<T, Addressing> {
+        let target = self.host(address, T::SIZE)?;
+        assert!(target.addr().is_multiple_of(T::SIZE), "the operand must be aligned");
+        // SAFETY: `host` checked the range, and the line above the alignment. All
+        // accesses to storage are atomic.
+        Ok(unsafe { T::compare_and_swap(target, expected, new) })
+    }
+
+    /// Changes one byte as one interlocked operation, and returns the byte before
+    /// the change.
     ///
     /// - `address`: the absolute address of the byte.
     /// - `change`: calculates the new byte from the old byte. It can run more
@@ -234,7 +278,7 @@ impl MainStorage {
         loop {
             let new = change(old);
             match byte.compare_exchange_weak(old, new, Ordering::SeqCst, Ordering::Acquire) {
-                Ok(_) => return Ok(new),
+                Ok(_) => return Ok(old),
                 Err(current) => old = current,
             }
         }
@@ -305,6 +349,16 @@ mod tests {
             assert_eq!(MainStorage::new(size).unwrap_err(), InvalidSize { size });
         }
         assert_eq!(storage().size(), 8192);
+    }
+
+    #[test]
+    fn compare_and_swap_returns_the_old_value() {
+        let storage = storage();
+        storage.store(8, 5u32).unwrap();
+        assert_eq!(storage.compare_and_swap(8, 4u32, 6), Ok(5));
+        assert_eq!(storage.compare_and_swap(8, 5u32, 6), Ok(5));
+        assert_eq!(storage.load::<u32>(8), Ok(6));
+        assert!(storage.compare_and_swap(storage.size(), 0u64, 1).is_err());
     }
 
     #[test]

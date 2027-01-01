@@ -12,11 +12,13 @@
 
 //! Relative branches and halfword immediate operands.
 
-use super::handlers::{count_down, is_selected, multiply_single, save_return_address};
+use super::handlers::{
+    advance_index, count_down, is_selected, multiply_single, save_return_address,
+};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{Ri, Rre, Rx};
+use crate::format::{Ri, Rre, Rsi, Rx};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{Nibble, One, Two};
 use crate::operand::Word;
@@ -42,6 +44,8 @@ impl<A: Arch> Feature<A> for RelativeImmediate {
         set.add(Nibble(0xA7, 0xA), "AHI", calculate::<A, Ri, u32, i16>(add));
         set.add(Nibble(0xA7, 0xC), "MHI", replace::<A, Ri, u32, i16>(multiply_single));
         set.add(Nibble(0xA7, 0xE), "CHI", test::<A, Ri, u32, i16>(compare));
+        set.add(One(0x84), "BRXH", branch_relative_on_index::<A, u32, true>);
+        set.add(One(0x85), "BRXLE", branch_relative_on_index::<A, u32, false>);
         set.add(One(0x71), "MS", replace::<A, Rx<false>, u32, u32>(multiply_single));
         set.add(Two(0xB252), "MSR", replace::<A, Rre, u32, u32>(multiply_single));
     }
@@ -97,6 +101,24 @@ fn branch_relative_and_save<A: Arch>(cpu: &mut Cpu<A>, op: Ri) -> Result<(), Tra
 /// - `op`: the operands.
 pub fn branch_relative_on_count<A: Arch, W: Word>(cpu: &mut Cpu<A>, op: Ri) -> Result<(), Trap> {
     if count_down::<A, W>(cpu, op.r1) {
+        cpu.branch_relative(op.i2.into());
+    }
+    Ok(())
+}
+
+/// `BRXH`, `BRXLE`, `BRXHG`, `BRXLG`: adds an increment to an index, and branches
+/// on the result of a comparison with a limit.
+///
+/// - `W`: the part of each register that the instruction uses.
+/// - `HIGH`: true to branch if the index is high. Otherwise, the instruction
+///   branches if the index is low or equal.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn branch_relative_on_index<A: Arch, W: Word, const HIGH: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rsi,
+) -> Result<(), Trap> {
+    if advance_index::<A, W>(cpu, op.r1, op.r3) == HIGH {
         cpu.branch_relative(op.i2.into());
     }
     Ok(())

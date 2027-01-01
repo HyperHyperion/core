@@ -19,8 +19,9 @@ use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::{Register, Rs, Rx, Si};
 use crate::operand::{Extend, Operand, Word};
-use crate::operation::compare_logical;
-use crate::program::Trap;
+use crate::operation::{compare_logical, sign_condition};
+use crate::packed;
+use crate::program::{ProgramCode, Trap};
 use crate::psw::AddressMode;
 
 /// `LA`, `LAY`: writes the operand address to a register.
@@ -44,12 +45,58 @@ pub fn store<A: Arch, M: Operand, const LONG: bool>(
     cpu.store(cpu.address(op.a2), cpu.register::<M>(op.r1))
 }
 
-/// Returns the number of registers from `first` to `last`. Register 0 comes
-/// after register 15.
+/// Returns the registers from `first` to `last`. Register 0 comes after
+/// register 15.
 ///
 /// - `first`, `last`: the registers.
-fn register_count(first: Register, last: Register) -> u64 {
-    u64::from(last.number().wrapping_sub(first.number()) & 15) + 1
+fn registers(first: Register, last: Register) -> impl Iterator<Item = Register> {
+    let count = (last.number().wrapping_sub(first.number()) & 15) + 1;
+    (0..count).map(move |offset| Register::new(first.number() + offset))
+}
+
+/// The registers that one instruction loads or stores: 16 elements or less.
+type Multiple<W> = [W; 16];
+
+/// Loads values for the registers `r1` to `r3` from consecutive storage. An
+/// exception occurs before the function returns. Thus no register changes.
+///
+/// - `W`: the part of each register that the instruction loads.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn fetch_multiple<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<impl Iterator<Item = (Register, W)> + use<A, W, LONG>, Trap> {
+    let mut bytes = [0; 16 * 8];
+    let size = W::SIZE as usize;
+    let length = registers(op.r1, op.r3).count() * size;
+    cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length])?;
+    let mut values: Multiple<W> = [W::default(); 16];
+    for (value, part) in values.iter_mut().zip(bytes[..length].chunks_exact(size)) {
+        *value = W::from_register(part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte)));
+    }
+    Ok(registers(op.r1, op.r3).zip(values))
+}
+
+/// Stores values for the registers `r1` to `r3` in consecutive storage.
+///
+/// - `W`: the part of each register that the instruction stores.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+/// - `read`: returns the value of one register.
+pub fn put_multiple<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+    read: impl Fn(&Cpu<A>, Register) -> W,
+) -> Result<(), Trap> {
+    let mut bytes = [0; 16 * 8];
+    let size = W::SIZE as usize;
+    let mut length = 0;
+    for (register, part) in registers(op.r1, op.r3).zip(bytes.chunks_exact_mut(size)) {
+        part.copy_from_slice(&read(cpu, register).to_bits().to_be_bytes()[8 - size..]);
+        length += size;
+    }
+    cpu.store_bytes(cpu.address(op.a2), &bytes[..length])
 }
 
 /// `LM`, `LMG` and others: loads registers from consecutive storage.
@@ -61,15 +108,8 @@ pub fn load_multiple<A: Arch, W: Word, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rs<LONG>,
 ) -> Result<(), Trap> {
-    let mut bytes = [0; 16 * 8];
-    let length = (register_count(op.r1, op.r3) * W::SIZE) as usize;
-    // Read all of the operand first. Thus an exception changes no register.
-    cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length])?;
-    let mut register = op.r1;
-    for part in bytes[..length].chunks_exact(W::SIZE as usize) {
-        let bits = part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte));
-        cpu.set_register(register, W::from_register(bits));
-        register = register.next();
+    for (register, value) in fetch_multiple::<A, W, LONG>(cpu, op)? {
+        cpu.set_register(register, value);
     }
     Ok(())
 }
@@ -83,15 +123,241 @@ pub fn store_multiple<A: Arch, W: Word, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rs<LONG>,
 ) -> Result<(), Trap> {
-    let mut bytes = [0; 16 * 8];
-    let length = (register_count(op.r1, op.r3) * W::SIZE) as usize;
-    let mut register = op.r1;
-    for part in bytes[..length].chunks_exact_mut(W::SIZE as usize) {
-        let bits = cpu.register::<W>(register).to_bits().to_be_bytes();
-        part.copy_from_slice(&bits[8 - W::SIZE as usize..]);
-        register = register.next();
+    put_multiple::<A, W, LONG>(cpu, op, Cpu::register)
+}
+
+/// Returns the place of each byte that the mask selects, from left to right, as
+/// the number of register bits to its right.
+///
+/// - `HIGH`: true for the high half of a 64-bit register.
+/// - `mask`: four bits. The high bit selects the left byte of a word.
+fn selected_shifts<const HIGH: bool>(mask: Register) -> impl Iterator<Item = u32> {
+    let half = if HIGH { 32 } else { 0 };
+    (0..4).filter(move |byte| mask.number() & 8 >> byte != 0).map(move |byte| half + 24 - 8 * byte)
+}
+
+/// Reads the register bytes that the mask selects. It returns them with their
+/// number.
+///
+/// - `HIGH`: true for the high half of a 64-bit register.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `register`: the register.
+/// - `mask`: four bits. The high bit selects the left byte of a word.
+fn selected_bytes<A: Arch, const HIGH: bool>(
+    cpu: &Cpu<A>,
+    register: Register,
+    mask: Register,
+) -> ([u8; 4], usize) {
+    let value: u64 = cpu.register(register);
+    let mut bytes = [0; 4];
+    let mut length = 0;
+    for shift in selected_shifts::<HIGH>(mask) {
+        bytes[length] = (value >> shift) as u8;
+        length += 1;
+    }
+    (bytes, length)
+}
+
+/// `ICM`, `ICMY`, `ICMH`: loads bytes into the register bytes that the mask
+/// selects.
+///
+/// - `HIGH`: true for the high half of a 64-bit register.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r3` is the mask.
+pub fn insert_characters_under_mask<A: Arch, const LONG: bool, const HIGH: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    let mut bytes = [0; 4];
+    let length = selected_shifts::<HIGH>(op.r3).count();
+    // If the mask is zero, the CPU examines access to one byte.
+    cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length.max(1)])?;
+    bytes[length..].fill(0);
+
+    let mut value: u64 = cpu.register(op.r1);
+    for (shift, &byte) in selected_shifts::<HIGH>(op.r3).zip(&bytes) {
+        value = value & !(0xFF << shift) | u64::from(byte) << shift;
+    }
+    cpu.set_register(op.r1, value);
+    cpu.psw.condition = sign_condition(u32::from_be_bytes(bytes));
+    Ok(())
+}
+
+/// `STCM`, `STCMY`, `STCMH`: stores the register bytes that the mask selects.
+///
+/// - `HIGH`: true for the high half of a 64-bit register.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r3` is the mask.
+pub fn store_characters_under_mask<A: Arch, const LONG: bool, const HIGH: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    let (bytes, length) = selected_bytes::<A, HIGH>(cpu, op.r1, op.r3);
+    if length == 0 {
+        return Ok(());
     }
     cpu.store_bytes(cpu.address(op.a2), &bytes[..length])
+}
+
+/// `CLM`, `CLMY`, `CLMH`: compares the register bytes that the mask selects with
+/// bytes in storage.
+///
+/// - `HIGH`: true for the high half of a 64-bit register.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r3` is the mask.
+pub fn compare_characters_under_mask<A: Arch, const LONG: bool, const HIGH: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    let (first, length) = selected_bytes::<A, HIGH>(cpu, op.r1, op.r3);
+    let mut second = [0; 4];
+    // If the mask is zero, the CPU examines access to one byte.
+    cpu.fetch_bytes(cpu.address(op.a2), &mut second[..length.max(1)])?;
+    cpu.psw.condition = compare_logical(&first[..length], &second[..length]);
+    Ok(())
+}
+
+/// `CS`, `CSY`, `CSG`: replaces a storage operand if it is equal to the first
+/// operand. Otherwise, the instruction loads the storage operand.
+///
+/// - `W`: the type of the operands.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn compare_and_swap<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    let expected: W = cpu.register(op.r1);
+    let old = cpu.compare_and_swap(cpu.address(op.a2), expected, cpu.register(op.r3))?;
+    cpu.psw.condition = u8::from(old != expected);
+    if old != expected {
+        cpu.set_register(op.r1, old);
+    }
+    Ok(())
+}
+
+/// `CDS`, `CDSY`: does the function of `CS` with two pairs of 32-bit registers.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn compare_double_and_swap<A: Arch, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    cpu.require_even(op.r1)?;
+    cpu.require_even(op.r3)?;
+    let expected = cpu.pair(op.r1);
+    let old = cpu.compare_and_swap(cpu.address(op.a2), expected, cpu.pair(op.r3))?;
+    cpu.psw.condition = u8::from(old != expected);
+    if old != expected {
+        cpu.set_pair(op.r1, old);
+    }
+    Ok(())
+}
+
+/// `CVB`, `CVBY`, `CVBG`: changes a packed decimal number into a binary number.
+///
+/// - `W`: the type of the result. The storage operand has two times its size.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn convert_to_binary<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rx<LONG>,
+) -> Result<(), Trap> {
+    let mut bytes = [0; 16];
+    let bytes = &mut bytes[..2 * W::SIZE as usize];
+    cpu.fetch_bytes(cpu.address(op.a2), bytes)?;
+    let exact = packed::to_integer(bytes)?;
+    let value = W::from_register(exact as u64);
+    let fits = i128::from(value.to_signed()) == exact;
+    // The 32-bit instructions load the low part of a number that does not fit.
+    if fits || W::SIZE == 4 {
+        cpu.set_register(op.r1, value);
+    }
+    if fits { Ok(()) } else { Err(ProgramCode::FIXED_POINT_DIVIDE.into()) }
+}
+
+/// `CVD`, `CVDY`, `CVDG`: changes a binary number into a packed decimal number.
+///
+/// - `W`: the type of the number. The storage operand has two times its size.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn convert_to_decimal<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rx<LONG>,
+) -> Result<(), Trap> {
+    let mut bytes = [0; 16];
+    let bytes = &mut bytes[..2 * W::SIZE as usize];
+    packed::from_integer(cpu.register::<W>(op.r1).to_signed().into(), bytes);
+    cpu.store_bytes(cpu.address(op.a2), bytes)
+}
+
+/// Adds an increment to an index register. It returns true if the sum is high.
+///
+/// The increment is in `r3`. If `r3` is even, the next register contains the
+/// limit. Otherwise, `r3` contains both.
+///
+/// - `W`: the part of each register that the instruction uses.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `r1`: the index register.
+/// - `r3`: the increment register.
+#[inline(always)]
+pub fn advance_index<A: Arch, W: Word>(cpu: &mut Cpu<A>, r1: Register, r3: Register) -> bool {
+    // The limit can be in the index register. Thus read it first.
+    let limit = cpu.register::<W>(Register::new(r3.number() | 1));
+    let (sum, _) = cpu.register::<W>(r1).carrying_add(cpu.register(r3));
+    cpu.set_register(r1, sum);
+    sum.to_signed() > limit.to_signed()
+}
+
+/// `BXH`, `BXLE`, `BXHG`, `BXLEG`: adds an increment to an index, and branches on
+/// the result of a comparison with a limit.
+///
+/// - `W`: the part of each register that the instruction uses.
+/// - `HIGH`: true to branch if the index is high. Otherwise, the instruction
+///   branches if the index is low or equal.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn branch_on_index<A: Arch, W: Word, const LONG: bool, const HIGH: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    let target = cpu.address(op.a2);
+    if advance_index::<A, W>(cpu, op.r1, op.r3) == HIGH {
+        cpu.branch(target);
+    }
+    Ok(())
+}
+
+/// `LCTL`, `LCTLG`: loads control registers from consecutive storage.
+///
+/// - `W`: the part of each register that the instruction loads.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn load_control<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    cpu.require_alignment(cpu.address(op.a2), W::SIZE)?;
+    for (register, value) in fetch_multiple::<A, W, LONG>(cpu, op)? {
+        cpu.set_control_register(register, value);
+    }
+    Ok(())
+}
+
+/// `STCTL`, `STCTG`: stores control registers in consecutive storage.
+///
+/// - `W`: the part of each register that the instruction stores.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands.
+pub fn store_control<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    cpu.require_alignment(cpu.address(op.a2), W::SIZE)?;
+    put_multiple::<A, W, LONG>(cpu, op, Cpu::control_register)
 }
 
 /// `BCT`, `BCTG`: subtracts one from a register, and branches if the result is
@@ -153,8 +419,8 @@ pub fn change_byte<A: Arch, const LONG: bool>(
     change: impl Fn(u8, u8) -> u8 + Copy + 'static,
 ) -> impl crate::Handler<A, Si<LONG>> {
     move |cpu: &mut Cpu<A>, op: Si<LONG>| {
-        let result = cpu.update(cpu.address(op.a1), |byte| change(byte, op.i2))?;
-        cpu.psw.condition = u8::from(result != 0);
+        let old = cpu.update(cpu.address(op.a1), |byte| change(byte, op.i2))?;
+        cpu.psw.condition = u8::from(change(old, op.i2) != 0);
         Ok(())
     }
 }

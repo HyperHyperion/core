@@ -18,25 +18,30 @@
 //! This version does not contain all of them. Each instruction that is missing
 //! causes an operation exception.
 
+mod characters;
+mod long;
+mod numbers;
+
 use super::handlers::{
-    branch_on_count, change_byte, compare_immediate, count_down, insert_byte, is_selected,
-    load_address, load_multiple, move_immediate, save_return_address, store, store_multiple,
-    test_under_mask,
+    branch_on_count, branch_on_index, change_byte, compare_and_swap, compare_characters_under_mask,
+    compare_double_and_swap, compare_immediate, count_down, insert_byte,
+    insert_characters_under_mask, is_selected, load_address, load_control, load_multiple,
+    move_immediate, save_return_address, store, store_characters_under_mask, store_control,
+    store_multiple, test_under_mask,
 };
-use crate::access::Access;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{I, Register, Rr, Rre, Rs, Rx, S, Ss};
+use crate::format::{I, Register, Rr, Rre, Rs, Rx, S, Si};
 use crate::instruction_set::Opcode::{One, Two};
 use crate::instruction_set::{Handler, Installer};
 use crate::operation::{
     add, add_logical, and, calculate, compare, compare_logical, load, load_and_test,
-    load_complement, load_negative, load_positive, or, replace, sign_condition, signed, subtract,
+    load_complement, load_negative, load_positive, or, replace, sign_condition, subtract,
     subtract_logical, test, xor,
 };
 use crate::program::{ProgramCode, Trap};
-use crate::psw::{AddressMode, Psw};
+use crate::psw::AddressMode;
 
 /// The basic instructions that all architectures have.
 #[derive(Clone, Copy, Debug)]
@@ -66,8 +71,8 @@ impl<A: Arch> Feature<A> for General {
         set.add(One(0x42), "STC", store::<A, u8, false>);
         set.add(One(0x98), "LM", load_multiple::<A, u32, false>);
         set.add(One(0x90), "STM", store_multiple::<A, u32, false>);
-        set.add(One(0xBF), "ICM", insert_characters_under_mask);
-        set.add(One(0xBE), "STCM", store_characters_under_mask);
+        set.add(One(0xBF), "ICM", insert_characters_under_mask::<A, false, false>);
+        set.add(One(0xBE), "STCM", store_characters_under_mask::<A, false, false>);
 
         // Arithmetic.
         set.add(One(0x12), "LTR", calculate::<A, Registers, u32, u32>(load_and_test));
@@ -100,6 +105,7 @@ impl<A: Arch> Feature<A> for General {
         set.add(One(0x49), "CH", test::<A, Storage, u32, i16>(compare));
         set.add(One(0x15), "CLR", test::<A, Registers, u32, u32>(compare_logical));
         set.add(One(0x55), "CL", test::<A, Storage, u32, u32>(compare_logical));
+        set.add(One(0xBD), "CLM", compare_characters_under_mask::<A, false, false>);
 
         // Shifts.
         set.add(One(0x88), "SRL", shift_logical(|value, count| value >> count));
@@ -116,11 +122,9 @@ impl<A: Arch> Feature<A> for General {
         set.add(One(0x94), "NI", change_byte::<A, false>(|byte, mask| byte & mask));
         set.add(One(0x96), "OI", change_byte::<A, false>(|byte, mask| byte | mask));
         set.add(One(0x97), "XI", change_byte::<A, false>(|byte, mask| byte ^ mask));
-        set.add(One(0xD2), "MVC", move_characters);
-        set.add(One(0xD5), "CLC", compare_characters);
-        set.add(One(0xD4), "NC", change_characters(|first, second| first & second));
-        set.add(One(0xD6), "OC", change_characters(|first, second| first | second));
-        set.add(One(0xD7), "XC", change_characters(|first, second| first ^ second));
+        set.add(One(0x93), "TS", test_and_set);
+        set.add(One(0xBA), "CS", compare_and_swap::<A, u32, false>);
+        set.add(One(0xBB), "CDS", compare_double_and_swap::<A, false>);
 
         // Branches.
         set.add(One(0x07), "BCR", branch_on_condition_register);
@@ -131,6 +135,8 @@ impl<A: Arch> Feature<A> for General {
         set.add(One(0x4D), "BAS", branch_storage::<A>(save_return_address));
         set.add(One(0x06), "BCTR", branch_on_count_register);
         set.add(One(0x46), "BCT", branch_on_count::<A, u32, false>);
+        set.add(One(0x86), "BXH", branch_on_index::<A, u32, false, true>);
+        set.add(One(0x87), "BXLE", branch_on_index::<A, u32, false, false>);
         set.add(One(0x44), "EX", execute);
 
         // Program status.
@@ -138,53 +144,16 @@ impl<A: Arch> Feature<A> for General {
         set.add(Two(0xB222), "IPM", insert_program_mask);
         set.add(One(0x0A), "SVC", |cpu: &mut Cpu<A>, op: I| cpu.supervisor_call(op.i));
         set.add(One(0x82), "LPSW", load_program_status_word);
-    }
-}
+        set.add(One(0xAF), "MC", monitor_call);
 
-/// Returns the value of each byte that the mask selects, from left to right, as
-/// the number of bits to its right.
-///
-/// - `mask`: four bits. The high bit selects the left byte of a word.
-fn selected_shifts(mask: Register) -> impl Iterator<Item = u32> {
-    (0..4).filter(move |byte| mask.number() & 8 >> byte != 0).map(|byte| 24 - 8 * byte)
-}
+        // Control registers.
+        set.add(One(0xB7), "LCTL", load_control::<A, u32, false>);
+        set.add(One(0xB6), "STCTL", store_control::<A, u32, false>);
 
-/// `ICM`: loads bytes into the register bytes that the mask selects.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands. `r3` is the mask.
-fn insert_characters_under_mask<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
-    let mut bytes = [0; 4];
-    let length = selected_shifts(op.r3).count();
-    // If the mask is zero, the CPU examines access to one byte.
-    cpu.fetch_bytes(cpu.address(op.a2), &mut bytes[..length.max(1)])?;
-    bytes[length..].fill(0);
-
-    let mut value: u32 = cpu.register(op.r1);
-    for (shift, &byte) in selected_shifts(op.r3).zip(&bytes) {
-        value = value & !(0xFF << shift) | u32::from(byte) << shift;
+        characters::install(set);
+        long::install(set);
+        numbers::install(set);
     }
-    cpu.set_register(op.r1, value);
-    cpu.psw.condition = sign_condition(u32::from_be_bytes(bytes));
-    Ok(())
-}
-
-/// `STCM`: stores the register bytes that the mask selects.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands. `r3` is the mask.
-fn store_characters_under_mask<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
-    let value: u32 = cpu.register(op.r1);
-    let mut bytes = [0; 4];
-    let mut length = 0;
-    for shift in selected_shifts(op.r3) {
-        bytes[length] = (value >> shift) as u8;
-        length += 1;
-    }
-    if length == 0 {
-        return Ok(());
-    }
-    cpu.store_bytes(cpu.address(op.a2), &bytes[..length])
 }
 
 /// Returns the shift count: the low six bits of the operand address.
@@ -242,73 +211,18 @@ fn shift_right<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn shift_left<A: Arch>(cpu: &mut Cpu<A>, op: Shift) -> Result<(), Trap> {
-    // The count is less than 64, and the number has 32 bits. Thus 128 bits hold
-    // the exact result.
-    let value = cpu.register::<i32>(op.r1);
-    let exact = i128::from(value) << shift_count(cpu, op);
-    let result = exact as u32 & 0x7FFF_FFFF | value as u32 & 0x8000_0000;
-    let outcome = signed(result, i32::try_from(exact).is_err());
+    let outcome = numbers::shift_left_signed(cpu.register::<u32>(op.r1), shift_count(cpu, op));
     cpu.set_register(op.r1, outcome.value);
-    cpu.psw.condition = outcome.condition;
-    if outcome.overflow && cpu.psw.program_mask & Psw::FIXED_POINT_OVERFLOW != 0 {
-        return Err(ProgramCode::FIXED_POINT_OVERFLOW.into());
-    }
-    Ok(())
+    cpu.complete(outcome)
 }
 
-/// `MVC`: copies bytes, one at a time from left to right. Thus an operand that
-/// overlaps can copy its first byte to all others.
+/// `TS`: sets all bits of a byte. The condition code is the left bit of the byte
+/// before the change.
 ///
 /// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands.
-fn move_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
-    let from = cpu.span(cpu.address(op.a2), op.length, Access::Fetch)?;
-    let to = cpu.span(cpu.address(op.a1), op.length, Access::Store)?;
-    for offset in 0..op.length {
-        let byte: u8 = cpu.storage().load(from.at(offset))?;
-        cpu.storage().store(to.at(offset), byte)?;
-    }
-    Ok(())
-}
-
-/// Makes a handler for `NC`, `OC` or `XC`. It changes one byte at a time, from
-/// left to right.
-///
-/// - `change`: calculates a byte of the first operand from the two bytes.
-fn change_characters<A: Arch>(
-    change: impl Fn(u8, u8) -> u8 + Copy + 'static,
-) -> impl Handler<A, Ss> {
-    move |cpu: &mut Cpu<A>, op: Ss| {
-        let second = cpu.span(cpu.address(op.a2), op.length, Access::Fetch)?;
-        let first = cpu.span(cpu.address(op.a1), op.length, Access::Store)?;
-        let mut all = 0;
-        for offset in 0..op.length {
-            let storage = cpu.storage();
-            let byte = change(storage.load(first.at(offset))?, storage.load(second.at(offset))?);
-            storage.store(first.at(offset), byte)?;
-            all |= byte;
-        }
-        cpu.psw.condition = u8::from(all != 0);
-        Ok(())
-    }
-}
-
-/// `CLC`: compares bytes from left to right.
-///
-/// - `cpu`: the CPU that executes the instruction.
-/// - `op`: the operands.
-fn compare_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
-    let first = cpu.span(cpu.address(op.a1), op.length, Access::Fetch)?;
-    let second = cpu.span(cpu.address(op.a2), op.length, Access::Fetch)?;
-    cpu.psw.condition = 0;
-    for offset in 0..op.length {
-        let bytes: (u8, u8) =
-            (cpu.storage().load(first.at(offset))?, cpu.storage().load(second.at(offset))?);
-        if bytes.0 != bytes.1 {
-            cpu.psw.condition = compare_logical(bytes.0, bytes.1);
-            break;
-        }
-    }
+/// - `op`: the operand.
+fn test_and_set<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
+    cpu.psw.condition = cpu.update(cpu.address(op.a2), |_| 0xFF)? >> 7;
     Ok(())
 }
 
@@ -454,4 +368,30 @@ fn load_program_status_word<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap
     let mut bytes = [0; 8];
     cpu.fetch_bytes(address, &mut bytes)?;
     cpu.load_psw(A::decode_short_psw(&bytes))
+}
+
+/// The place of the monitor class in the prefix area.
+const MONITOR_CLASS: u64 = 0x94;
+
+/// `MC`: causes a program interruption if the control program selected the class
+/// in control register 8.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `i2` is the class. The address is the monitor code.
+fn monitor_call<A: Arch>(cpu: &mut Cpu<A>, op: Si<false>) -> Result<(), Trap> {
+    if op.i2 > 15 {
+        return Err(ProgramCode::SPECIFICATION.into());
+    }
+    let classes: u32 = cpu.control_register(Register::new(8));
+    if classes & 0x8000 >> op.i2 == 0 {
+        return Ok(());
+    }
+    let code = cpu.address(op.a1);
+    cpu.store_in_prefix(MONITOR_CLASS, u16::from(op.i2));
+    if A::PSW_SIZE == 16 {
+        cpu.store_in_prefix(A::MONITOR_CODE, code);
+    } else {
+        cpu.store_in_prefix(A::MONITOR_CODE, code as u32);
+    }
+    Err(ProgramCode::MONITOR_EVENT.into())
 }

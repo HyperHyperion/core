@@ -42,12 +42,16 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     const PREFIX_SIZE: u64;
     /// The number of bytes in a PSW.
     const PSW_SIZE: usize;
+    /// True if a program can select the 31-bit address mode.
+    const HAS_31_BIT_MODE: bool = true;
     /// The PSWs of the restart interruption.
     const RESTART: PswSlots;
     /// The PSWs of the supervisor-call interruption.
     const SUPERVISOR_CALL: PswSlots;
     /// The PSWs of the program interruption.
     const PROGRAM: PswSlots;
+    /// The place where `MONITOR CALL` stores the monitor code.
+    const MONITOR_CODE: u64;
     /// The place where a protection exception stores the address, if the
     /// architecture has suppression on protection.
     const PROTECTED_ADDRESS: Option<u64>;
@@ -141,12 +145,14 @@ pub struct S370;
 
 impl Arch for S370 {
     const NAME: &'static str = "S/370";
+    const HAS_31_BIT_MODE: bool = false;
     const KEY_BLOCK: KeyBlock = KeyBlock::TwoK;
     const PREFIX_SIZE: u64 = 0x1000;
     const PSW_SIZE: usize = 8;
     const RESTART: PswSlots = PswSlots { old: 0x08, new: 0x00 };
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x20, new: 0x60 };
     const PROGRAM: PswSlots = PswSlots { old: 0x28, new: 0x68 };
+    const MONITOR_CODE: u64 = 0x9C;
     const PROTECTED_ADDRESS: Option<u64> = None;
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS;
@@ -202,6 +208,7 @@ impl Arch for Esa390 {
     const RESTART: PswSlots = S370::RESTART;
     const SUPERVISOR_CALL: PswSlots = S370::SUPERVISOR_CALL;
     const PROGRAM: PswSlots = S370::PROGRAM;
+    const MONITOR_CODE: u64 = S370::MONITOR_CODE;
     const PROTECTED_ADDRESS: Option<u64> = Some(0x90);
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS | Cr0::FETCH_OVERRIDE | Cr0::STORAGE_OVERRIDE;
@@ -231,6 +238,7 @@ impl Arch for ZArch {
     const RESTART: PswSlots = PswSlots { old: 0x120, new: 0x1A0 };
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x140, new: 0x1C0 };
     const PROGRAM: PswSlots = PswSlots { old: 0x150, new: 0x1D0 };
+    const MONITOR_CODE: u64 = 0xB0;
     const PROTECTED_ADDRESS: Option<u64> = Some(0xA8);
     const BREAKING_EVENT: Option<u64> = Some(0x110);
     const PROTECTION_CONTROLS: u64 = Esa390::PROTECTION_CONTROLS;

@@ -21,8 +21,9 @@ use crate::arch::Arch;
 use crate::format::{Address, Instruction, Register};
 use crate::instruction_set::InstructionSet;
 use crate::operand::{Operand, Word};
+use crate::operation::Outcome;
 use crate::program::{ProgramCode, Trap};
-use crate::psw::Psw;
+use crate::psw::{AddressMode, Psw};
 
 /// One guest CPU that uses the interpreter.
 ///
@@ -34,6 +35,8 @@ pub struct Cpu<A: Arch> {
     general: [u64; 16],
     /// The control registers, in the same form.
     pub(crate) control: [u64; 16],
+    /// The access registers.
+    access: [u32; 16],
     /// The program status word. A handler can change the condition code and the
     /// program mask here. Only an interruption or an instruction such as `LPSWE`
     /// replaces the PSW.
@@ -66,6 +69,7 @@ impl<A: Arch> Cpu<A> {
         let mut cpu = Self {
             general: [0; 16],
             control: [0; 16],
+            access: [0; 16],
             psw: Psw::zero(),
             length: 0,
             execute_target: None,
@@ -118,6 +122,76 @@ impl<A: Arch> Cpu<A> {
         *whole = value.into_register(*whole);
     }
 
+    /// Reads the low halves of two registers as one number.
+    ///
+    /// - `register`: the register with the high part. The low part is in the next
+    ///   register.
+    #[inline(always)]
+    pub fn pair(&self, register: Register) -> u64 {
+        u64::from(self.register::<u32>(register)) << 32
+            | self.register::<u32>(register.next()) as u64
+    }
+
+    /// Writes one number to the low halves of two registers.
+    ///
+    /// - `register`: the register for the high part. The low part goes to the next
+    ///   register.
+    /// - `value`: the number.
+    #[inline(always)]
+    pub fn set_pair(&mut self, register: Register, value: u64) {
+        self.set_register(register, (value >> 32) as u32);
+        self.set_register(register.next(), value as u32);
+    }
+
+    /// Reads the low part of a control register.
+    ///
+    /// - `W`: the part that the instruction reads.
+    /// - `register`: the register.
+    pub fn control_register<W: Word>(&self, register: Register) -> W {
+        W::from_register(self.control[register.index()])
+    }
+
+    /// Writes the low part of a control register. The other part does not change.
+    ///
+    /// - `register`: the register.
+    /// - `value`: the new value.
+    pub fn set_control_register<W: Word>(&mut self, register: Register, value: W) {
+        let whole = &mut self.control[register.index()];
+        *whole = value.into_register(*whole);
+    }
+
+    /// Reads an access register.
+    ///
+    /// - `register`: the register.
+    pub fn access_register(&self, register: Register) -> u32 {
+        self.access[register.index()]
+    }
+
+    /// Writes an access register.
+    ///
+    /// - `register`: the register.
+    /// - `value`: the new value.
+    pub fn set_access_register(&mut self, register: Register, value: u32) {
+        self.access[register.index()] = value;
+    }
+
+    /// Reads a general register that contains an address.
+    ///
+    /// - `register`: the register.
+    #[inline(always)]
+    pub fn address_register(&self, register: Register) -> u64 {
+        self.wrap(self.general[register.index()])
+    }
+
+    /// Removes the address bits that the address mode does not use. Thus the
+    /// address zero comes after the last address.
+    ///
+    /// - `address`: the address.
+    #[inline(always)]
+    pub fn wrap(&self, address: u64) -> u64 {
+        address & self.psw.address_mask
+    }
+
     /// Writes an address to a general register. In the 24-bit and 31-bit address
     /// modes, the high half of the register does not change.
     ///
@@ -130,6 +204,20 @@ impl<A: Arch> Cpu<A> {
         } else {
             self.set_register(register, address as u32);
         }
+    }
+
+    /// Writes the result of an operation that changes a register: sets the condition
+    /// code, and causes an interruption for an overflow if the program mask permits.
+    /// The handler writes the register first.
+    ///
+    /// - `outcome`: the result of the operation.
+    #[inline(always)]
+    pub fn complete<W>(&mut self, outcome: Outcome<W>) -> Result<(), Trap> {
+        self.psw.condition = outcome.condition;
+        if outcome.overflow && self.psw.program_mask & Psw::FIXED_POINT_OVERFLOW != 0 {
+            return Err(ProgramCode::FIXED_POINT_OVERFLOW.into());
+        }
+        Ok(())
     }
 
     /// Calculates an operand address.
@@ -178,6 +266,31 @@ impl<A: Arch> Cpu<A> {
         self.branch(self.relative_address(halfwords));
     }
 
+    /// Changes the address mode, and continues at a different instruction.
+    ///
+    /// - `address`: the address of the instruction. In z/Architecture, the low bit
+    ///   selects the 64-bit mode. Otherwise, the high bit of the low word selects
+    ///   the 31-bit mode. S/370 has only the 24-bit mode.
+    pub fn branch_and_set_mode(&mut self, address: u64) {
+        let mode = if A::PSW_SIZE == 16 && address & 1 != 0 {
+            AddressMode::Bits64
+        } else if A::HAS_31_BIT_MODE && address & 0x8000_0000 != 0 {
+            AddressMode::Bits31
+        } else {
+            AddressMode::Bits24
+        };
+        self.psw.set_mode(mode);
+        // The mode bit is not part of the address.
+        self.branch(if mode == AddressMode::Bits64 { address ^ 1 } else { address });
+    }
+
+    /// Causes the CPU to execute the current instruction again. A long instruction
+    /// uses this after each part, so that an interruption can occur between the
+    /// parts. The registers then contain the position in the operands.
+    pub fn repeat_instruction(&mut self) {
+        self.psw.address = self.sequential_address();
+    }
+
     /// Calculates an address relative to the current instruction.
     ///
     /// - `halfwords`: the distance from the start of the current instruction.
@@ -207,6 +320,15 @@ impl<A: Arch> Cpu<A> {
             return Err(ProgramCode::SPECIFICATION.into());
         }
         Ok(())
+    }
+
+    /// Causes an exception if the number of a register is odd. An instruction that
+    /// uses a pair of registers must name the first one, which is even.
+    ///
+    /// - `register`: the register.
+    #[inline(always)]
+    pub fn require_even(&self, register: Register) -> Result<(), Trap> {
+        self.require_alignment(register.number().into(), 2)
     }
 
     /// Executes the instruction at an address, for an execute instruction.
@@ -277,6 +399,7 @@ impl<A: Arch> Processor for Cpu<A> {
         self.prefix = 0;
         self.halt = None;
         self.control = [0; 16];
+        self.access = [0; 16];
         for &(register, value) in A::RESET_CONTROLS {
             self.control[register] = value;
         }
