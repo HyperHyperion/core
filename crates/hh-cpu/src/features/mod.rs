@@ -19,6 +19,7 @@ pub mod compare_until_substring_equal;
 pub mod compression;
 pub mod control;
 pub mod cross_memory;
+pub mod decimal;
 pub mod execute_extensions;
 pub mod extended_immediate;
 pub mod extended_translation;
@@ -63,6 +64,7 @@ pub use cross_memory::{
     BranchAndSetAuthority, DualAddressSpace, LinkageStack, MovePage, MoveWithKey,
     MoveWithOptionalSpecifications, SpaceNumberReuse, SubspaceGroup,
 };
+pub use decimal::Decimal;
 pub use execute_extensions::ExecuteExtensions;
 pub use extended_immediate::ExtendedImmediate;
 pub use extended_translation::ExtendedTranslation;
@@ -97,6 +99,7 @@ pub use z_architecture::ZArchitecture;
 pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
     vec![
         (&General, true),
+        (&Decimal, true),
         (&Control, true),
         (&AddressTranslation, true),
         (&AddressSpaceControl, true),
@@ -123,6 +126,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
 fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
     vec![
         (&General, true),
+        (&Decimal, true),
         (&Control, true),
         (&AddressTranslation, true),
         (&BroadcastPurging, true),

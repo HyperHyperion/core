@@ -21,6 +21,7 @@ The directory `crates/hh-cpu/tests/data` contains instructions with random opera
 
 | File | Contents |
 | --- | --- |
+| `decimal.txt` | Approximately 360 decimal instructions. |
 | `integer.txt` | Approximately 970 integer instructions. |
 | `characters.txt` | Approximately 220 instructions that convert, move, compare and pack characters. |
 | `locked.txt` | 100 `PLO` and `CSST` instructions. |
@@ -35,6 +36,7 @@ The results are different from Hyperion for these conditions. In each of them, H
 | `SLA`, `SLAK` | The shift count is more than 31. | Shifts by the count minus 32. |
 | `RISBHG`, `RISBLG` | The first bit number is more than the last bit number. | Also changes the other half of the register. |
 | `CU12`, `CU21` | The mask turns on the full examination. | Accepts some incorrect characters that start with `EF`, and rejects the low surrogates `DF01` to `DFFF`. |
+| `ED`, `EDMK` | A source digit is not valid, and all source bytes are in one page. | Changes the first part of the pattern before the data exception. |
 | `CU24` | The source contains a surrogate pair. | Reads the high surrogate again in the place of the low surrogate. |
 | `CU41` | The character is from `80` to `7FF`, or from `DC00` to `DCFF`. | Writes incorrect bytes, or stops with condition code 2. |
 

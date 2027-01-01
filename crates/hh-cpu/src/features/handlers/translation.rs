@@ -23,7 +23,6 @@ use crate::format::{Register, RrfC, Ss};
 use crate::long_operand::{AMOUNT, LengthSize, LongOperand};
 use crate::operand::Operand;
 use crate::program::Trap;
-use crate::psw::AddressMode;
 use crate::space::{Location, Space};
 use crate::unicode::{Encoding, Stop, convert, expansion};
 
@@ -282,15 +281,7 @@ pub fn translate_and_test<A: Arch, const REVERSE: bool>(
         let byte: u8 = cpu.fetch(at)?;
         let function: u8 = cpu.fetch(cpu.after(table, byte.into()))?;
         if function != 0 {
-            let first = Register::new(1);
-            // The high bits of the register that the instruction does not change.
-            let kept = match cpu.psw.mode() {
-                AddressMode::Bits24 => 0xFF00_0000,
-                AddressMode::Bits31 if REVERSE => 0x8000_0000,
-                _ => 0,
-            };
-            let high = cpu.register::<u64>(first) & kept;
-            cpu.set_address_register(first, high | at.address);
+            cpu.insert_address(Register::new(1), at.address, REVERSE);
             let second = Register::new(2);
             let others = cpu.register::<u32>(second) & 0xFFFF_FF00;
             cpu.set_register(second, others | u32::from(function));

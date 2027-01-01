@@ -519,6 +519,34 @@ impl<A: Arch> Cpu<A> {
         Ok(())
     }
 
+    /// Reads an operand as one integer, after the CPU examined access to it. This is faster
+    /// than [`Cpu::read_span`] for an operand with a variable length.
+    ///
+    /// - `span`: the absolute addresses of the operand.
+    /// - `length`: the number of bytes, 1 to 16.
+    #[inline]
+    pub fn read_integer(&self, span: Span, length: u64) -> Result<u128, Trap> {
+        let bits = 8 * length as u32;
+        if length > span.first_length {
+            let mut bytes = [0; 16];
+            self.read_span(span, &mut bytes[16 - length as usize..])?;
+            return Ok(u128::from_be_bytes(bytes));
+        }
+        // Load the doublewords that contain the operand, from right to left.
+        let last = span.first + length - 1;
+        let mut doubleword = last & !7;
+        let mut value = u128::from(self.storage.load::<u64>(doubleword)?);
+        let bytes_after = (doubleword + 7 - last) as u32;
+        value >>= 8 * bytes_after;
+        let mut loaded = 64 - 8 * bytes_after;
+        while loaded < bits {
+            doubleword -= 8;
+            value |= u128::from(self.storage.load::<u64>(doubleword)?) << loaded;
+            loaded += 64;
+        }
+        Ok(value & (u128::MAX >> (u128::BITS - bits)))
+    }
+
     /// Writes an operand after the CPU examined access to it.
     ///
     /// - `span`: the absolute addresses of the operand.

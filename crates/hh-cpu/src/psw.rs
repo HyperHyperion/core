@@ -101,6 +101,8 @@ impl Psw {
     pub const PROBLEM: u8 = 0x01;
     /// The fixed-point-overflow bit in the program mask.
     pub const FIXED_POINT_OVERFLOW: u8 = 0x08;
+    /// The decimal-overflow bit in the program mask.
+    pub const DECIMAL_OVERFLOW: u8 = 0x04;
 
     /// Returns a PSW that contains zeros.
     pub const fn zero() -> Self {

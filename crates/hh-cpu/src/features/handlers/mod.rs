@@ -24,13 +24,13 @@ mod reversed;
 mod storage_key;
 mod translation;
 
-use crate::access::{Overlap, Span};
+use crate::access::{Access, Overlap, Span};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::{Format, Register, RilB, Rr, Rs, Rsy, Rx, Si, Siy};
 use crate::operand::{Extend, Operand, Word};
 use crate::operation::{Outcome, compare_logical, sign_condition};
-use crate::packed;
+use crate::packed::Packed;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::AddressMode;
 
@@ -349,10 +349,9 @@ pub fn convert_to_binary<A: Arch, W: Word, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rx<LONG>,
 ) -> Result<(), Trap> {
-    let mut bytes = [0; 16];
-    let bytes = &mut bytes[..2 * W::SIZE as usize];
-    cpu.fetch_bytes(cpu.operand(op.a2), bytes)?;
-    let exact = packed::to_integer(bytes)?;
+    let length = 2 * W::SIZE;
+    let span = cpu.span(cpu.operand(op.a2), length, Access::Fetch)?;
+    let exact = i128::from(Packed::from_bits(cpu.read_integer(span, length)?)?);
     let value = W::from_bits(exact as u64);
     let fits = i128::from(value.to_signed()) == exact;
     // The 32-bit instructions load the low part of a number that does not fit.
@@ -373,7 +372,7 @@ pub fn convert_to_decimal<A: Arch, W: Word, const LONG: bool>(
 ) -> Result<(), Trap> {
     let mut bytes = [0; 16];
     let bytes = &mut bytes[..2 * W::SIZE as usize];
-    packed::from_integer(cpu.register::<W>(op.r1).to_signed().into(), bytes);
+    Packed::from(cpu.register::<W>(op.r1).to_signed()).write(bytes);
     cpu.store_bytes(cpu.operand(op.a2), bytes)
 }
 

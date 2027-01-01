@@ -284,6 +284,24 @@ impl<A: Arch> Cpu<A> {
         }
     }
 
+    /// Writes the address of a byte that an instruction found to a general register. In
+    /// the 24-bit address mode, the first byte of the register does not change. In the
+    /// 64-bit address mode, the address replaces all bits.
+    ///
+    /// - `register`: the register.
+    /// - `address`: the address.
+    /// - `keep_mode_bit`: true if the instruction does not change the first bit of the
+    ///   32-bit register in the 31-bit address mode.
+    pub fn insert_address(&mut self, register: Register, address: u64, keep_mode_bit: bool) {
+        let kept = match self.psw.mode() {
+            AddressMode::Bits24 => 0xFF00_0000,
+            AddressMode::Bits31 if keep_mode_bit => 0x8000_0000,
+            _ => 0,
+        };
+        let high = self.register::<u64>(register) & kept;
+        self.set_address_register(register, high | address);
+    }
+
     /// Writes the result of an operation that changes a register: sets the condition
     /// code, and causes an interruption for an overflow if the program mask permits.
     /// The handler writes the register first.
