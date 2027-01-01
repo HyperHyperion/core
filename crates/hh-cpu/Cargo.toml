@@ -1,0 +1,15 @@
+[package]
+name = "hh-cpu"
+description = "The instruction interpreter and the modular CPU features"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-processor = { path = "../hh-processor" }
+hh-storage = { path = "../hh-storage" }

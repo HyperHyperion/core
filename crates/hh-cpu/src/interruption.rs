@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: QPL-1.0
+// CPU.C        (C) Copyright Roger Bowler, 1994-2012
+//              (C) Copyright Jan Jaeger, 1999-2012
+//              (C) and others 2013-2023
+// Interpretive Execution - (C) Copyright Jan Jaeger, 1999-2012
+// z/Architecture support - (C) Copyright Jan Jaeger, 1999-2012
+// GENERAL2.C   (C) Copyright Roger Bowler, 1994-2012
+//              (C) Copyright Jan Jaeger, 1999-2012
+//              (C) and others 2013-2022
+// UPT & CFC                (C) Copyright Peter Kuschnerus, 1999-2009
+// Translated to Rust from cpu.c and general2.c, Hyperion commit
+// e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
+
+//! Interruptions, and the change of the PSW.
+
+use hh_processor::{Event, Exit};
+
+use crate::arch::{Arch, PswSlots};
+use crate::cpu::Cpu;
+use crate::operand::Operand;
+use crate::program::{ProgramCode, Trap};
+use crate::psw::{InvalidPsw, Psw};
+
+/// The place of the supervisor-call interruption code in the prefix area.
+const SUPERVISOR_CALL_CODE: u64 = 0x88;
+/// The place of the program interruption code in the prefix area.
+const PROGRAM_CODE: u64 = 0x8C;
+/// The place of the access identification for an exception.
+const ACCESS_IDENTIFICATION: u64 = 0xA0;
+
+impl<A: Arch> Cpu<A> {
+    /// Stores a number in the prefix area. Protection does not apply.
+    ///
+    /// - `offset`: the offset in the prefix area.
+    /// - `value`: the number.
+    pub(crate) fn store_in_prefix(&self, offset: u64, value: impl Operand) {
+        // The prefix area can be outside main storage. The operator can cause
+        // this error, and the guest cannot continue. Thus ignore the result: the
+        // next PSW then comes from `load_from_prefix`, and is not valid.
+        let _ = value.store(&self.storage, self.prefix + offset);
+    }
+
+    /// Replaces the PSW and makes the necessary changes to the CPU state.
+    ///
+    /// If the PSW is not valid, the CPU contains it, and the instruction length
+    /// is zero. The result is then a specification exception.
+    ///
+    /// - `psw`: the PSW, and whether it is valid.
+    fn accept_psw(&mut self, (psw, valid): (Psw, Result<(), InvalidPsw>)) -> Result<(), Trap> {
+        self.psw = psw;
+        if valid.is_err() {
+            self.length = 0;
+            return Err(ProgramCode::SPECIFICATION.into());
+        }
+        self.halt = if psw.has_state(Psw::WAIT) {
+            Some(Exit::Wait { interruptible: A::is_interruptible(&psw) })
+        } else if A::translates(&psw) {
+            Some(Exit::Unsupported("dynamic address translation"))
+        } else {
+            None
+        };
+        Ok(())
+    }
+
+    /// Replaces the PSW for an instruction, such as `LPSWE`.
+    ///
+    /// - `psw`: the PSW, and whether it is valid.
+    pub(crate) fn load_psw(&mut self, psw: (Psw, Result<(), InvalidPsw>)) -> Result<(), Trap> {
+        self.breaking_event = self.psw.address.wrapping_sub(self.length.into());
+        self.accept_psw(psw)
+    }
+
+    /// Stores the current PSW as the old PSW and loads the new PSW.
+    ///
+    /// - `slots`: the places of the two PSWs.
+    pub(crate) fn exchange_psw(&mut self, slots: PswSlots) -> Result<(), Trap> {
+        let mut bytes = [0; 16];
+        A::encode_psw(&self.psw, self.length, &mut bytes);
+        let old = self.storage.write(self.prefix + slots.old, &bytes[..A::PSW_SIZE]);
+        if old.is_err()
+            || self.storage.read(self.prefix + slots.new, &mut bytes[..A::PSW_SIZE]).is_err()
+        {
+            self.halt = Some(Exit::Unsupported("a prefix area outside main storage"));
+            return Ok(());
+        }
+        self.storage.keys().record_access(self.prefix, A::KEY_BLOCK, true);
+        self.accept_psw(A::decode_psw(&bytes))
+    }
+
+    /// Records an interruption code. It goes into the prefix area, or in BC mode
+    /// into the old PSW.
+    ///
+    /// - `offset`: the place in the prefix area.
+    /// - `code`: the interruption code.
+    fn record_code(&mut self, offset: u64, code: u16) {
+        self.psw.interruption_code = code;
+        if A::stores_interruption_code(&self.psw) {
+            self.store_in_prefix(offset, u32::from(self.length) << 16 | u32::from(code));
+        }
+    }
+
+    /// Does a supervisor-call interruption.
+    ///
+    /// - `number`: the number in the instruction.
+    pub(crate) fn supervisor_call(&mut self, number: u8) -> Result<(), Trap> {
+        self.record_code(SUPERVISOR_CALL_CODE, number.into());
+        self.exchange_psw(A::SUPERVISOR_CALL)
+    }
+
+    /// Does a program interruption.
+    ///
+    /// - `code`: the program interruption code.
+    pub(crate) fn program_interruption(&mut self, code: ProgramCode) {
+        self.execute_target = None;
+        let length = self.length;
+        if code.nullifies() {
+            self.psw.address = self.psw.address.wrapping_sub(length.into()) & self.psw.address_mask;
+        }
+        self.record_code(PROGRAM_CODE, code.0);
+        if A::stores_interruption_code(&self.psw) {
+            if let (ProgramCode::PROTECTION, Some(offset)) = (code, A::PROTECTED_ADDRESS) {
+                self.store_in_prefix(ACCESS_IDENTIFICATION, 0u8);
+                if A::PSW_SIZE == 16 {
+                    self.store_in_prefix(offset, self.protected_address);
+                } else {
+                    self.store_in_prefix(offset, self.protected_address as u32);
+                }
+            }
+            if let Some(offset) = A::BREAKING_EVENT {
+                self.store_in_prefix(offset, self.breaking_event);
+            }
+        }
+        self.observer.event(Event::ProgramInterruption {
+            code: code.0,
+            length,
+            address: self.psw.address,
+        });
+
+        let old = self.psw;
+        let loaded = self.exchange_psw(A::PROGRAM);
+        // If the new PSW points to the instruction that failed, and nothing else
+        // changed, the interruption occurs again and again. The same is true if
+        // the new PSW is not valid.
+        let failed = Psw { address: old.address.wrapping_sub(length.into()), ..old };
+        if loaded.is_err() || is_same_state(&failed, &self.psw) {
+            self.halt = Some(Exit::ProgramLoop);
+        }
+    }
+}
+
+/// Returns true if two PSWs are equal, without the condition code and the
+/// interruption code.
+///
+/// - `a`, `b`: the PSWs.
+fn is_same_state(a: &Psw, b: &Psw) -> bool {
+    Psw { condition: 0, interruption_code: 0, ..*a }
+        == Psw { condition: 0, interruption_code: 0, ..*b }
+}

@@ -1,0 +1,106 @@
+# CPU design
+
+This document tells you how the CPU interpreter operates and how to add a CPU feature.
+
+## Crates
+
+| Crate | Contents |
+| --- | --- |
+| `hh-processor` | The `Processor` trait. The machine uses a CPU only through this trait. |
+| `hh-cpu` | The interpreter core, the architectures and the CPU features. |
+| `hh-storage` | Main storage and storage keys. All CPUs and channels share them. |
+
+## Parts of the interpreter
+
+| Part | Function |
+| --- | --- |
+| `Arch` | The data and PSW formats of S/370, ESA/390 or z/Architecture. It contains no instructions. |
+| `Cpu<A>` | The registers, the PSW and the run loop of one CPU. |
+| `Feature<A>` | One CPU feature: its instructions, its facility bits, and the features that it needs. |
+| `FeatureSet<A>` | The list of features. Each feature is on or off. |
+| `InstructionSet<A>` | The table that connects each operation code to a function. |
+
+The compiler makes a separate interpreter for each architecture. Thus the run loop does not test the architecture.
+
+## Execution of an instruction
+
+1. The CPU fetches the instruction. It applies prefixing and protection.
+2. The CPU moves the PSW address to the next instruction.
+3. The CPU uses the first two bytes as an index into the instruction table, and calls the function that it finds. For some operation codes, the function uses byte 5 as an index into a second table.
+4. The function decodes the operands and executes the instruction.
+5. If the function returns a `Trap`, the CPU does a program interruption.
+
+The CPU builds the table before it starts. Thus the number of features does not change the speed of an instruction. If a feature is off, its table elements cause an operation exception.
+
+## How to add a feature
+
+1. Make a module in `crates/hh-cpu/src/features`. For a large feature, such as vector instructions, make a new crate that uses `hh-cpu`.
+2. Make a type with no fields, and implement `Feature` for it.
+   - If all architectures can use the feature, write `impl<A: Arch> Feature<A>`.
+   - If only z/Architecture can use it, write `impl Feature<ZArch>`.
+3. In `install`, add each instruction with its operation code, mnemonic and handler.
+4. In `facilities`, return the facility bits. Return a bit only if the feature contains all functions of the facility.
+5. In `requires`, return the names of the features that this feature needs.
+6. Add the feature to the list in `features/mod.rs`. If the feature is in a different crate, use `FeatureSet::add`.
+
+This example is a full feature:
+
+```rust
+pub struct ExecuteExtensions;
+
+impl<A: Arch> Feature<A> for ExecuteExtensions {
+    fn name(&self) -> &'static str {
+        "execute-extensions"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        &[35]
+    }
+
+    fn install(&self, set: &mut Installer<A>) {
+        set.add(Nibble(0xC6, 0x0), "EXRL", execute_relative_long);
+    }
+}
+```
+
+`FeatureSet::build` returns an error in these conditions:
+
+- Two features have the same name.
+- Two features contain the same instruction.
+- A feature is on, but a feature that it needs is off.
+
+## How to write a handler
+
+A handler is a function with two parameters: the CPU and the decoded operands. The type of the second parameter selects the instruction format.
+
+```rust
+fn load_address<A: Arch>(cpu: &mut Cpu<A>, op: Rx) -> Result<(), Trap>
+```
+
+Many instructions differ only in the operation, the register size and the operand type. Do not write a handler for these. Use a handler maker from `operation.rs`:
+
+| Instruction | Handler |
+| --- | --- |
+| `AR` | `calculate::<A, Rr, u32, u32>(add)` |
+| `AH` | `calculate::<A, Rx, u32, i16>(add)` |
+| `AGF` | `calculate::<A, Rxy, u64, i32>(add)` |
+
+Obey these rules:
+
+- Examine all exceptions before you change registers or storage. The exceptions that complete an instruction, such as fixed-point overflow, are different.
+- Do not change the PSW address, except to branch.
+- Do not store data in a closure. The table contains only functions, and the compiler rejects a handler that contains data.
+
+## Current limits
+
+- The CPU does not contain dynamic address translation. If a program turns it on, the CPU stops with the result `Exit::Unsupported`.
+- The CPU does not contain external, I/O or machine-check interruptions.
+- The `general`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
+
+## Speed
+
+Use this command to measure the interpreter with a small loop:
+
+```sh
+cargo run --release -p hh-cpu --example speed
+```

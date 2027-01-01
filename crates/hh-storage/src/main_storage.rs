@@ -220,6 +220,26 @@ impl MainStorage {
         Ok(())
     }
 
+    /// Changes one byte as one interlocked operation, and returns the new byte.
+    ///
+    /// - `address`: the absolute address of the byte.
+    /// - `change`: calculates the new byte from the old byte. It can run more
+    ///   than once if other CPUs change the same byte.
+    #[inline]
+    pub fn update(&self, address: u64, change: impl Fn(u8) -> u8) -> Result<u8, Addressing> {
+        let target = self.host(address, 1)?;
+        // SAFETY: `host` checked the address, and a byte is always aligned.
+        let byte = unsafe { AtomicU8::from_ptr(target) };
+        let mut old = byte.load(Ordering::Acquire);
+        loop {
+            let new = change(old);
+            match byte.compare_exchange_weak(old, new, Ordering::SeqCst, Ordering::Acquire) {
+                Ok(_) => return Ok(new),
+                Err(current) => old = current,
+            }
+        }
+    }
+
     /// Copies bytes out of storage. If it returns an error, it copies nothing.
     ///
     /// - `address`: the absolute address of the first byte.
@@ -312,6 +332,22 @@ mod tests {
         assert_eq!(storage.load::<u32>(last), Ok(0));
         assert!(storage.load::<u8>(storage.size()).is_err());
         assert!(storage.load::<u64>(u64::MAX - 3).is_err());
+    }
+
+    #[test]
+    fn updates_from_many_threads_are_not_lost() {
+        let storage = storage();
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..1000 {
+                        storage.update(3, |byte| byte.wrapping_add(1)).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(storage.load::<u8>(3), Ok((4000 % 256) as u8));
+        assert!(storage.update(storage.size(), |byte| byte).is_err());
     }
 
     #[test]

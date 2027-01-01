@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: QPL-1.0
+
+//! The interface between a CPU and the rest of the machine.
+//!
+//! The machine holds each CPU as a `Box<dyn Processor>`. Thus the operator can
+//! change the architecture of a CPU while the program runs, and a different
+//! execution engine can replace the interpreter.
+//!
+//! The machine calls [`Processor::run`] with a large budget. Thus the dynamic
+//! call occurs once for many instructions, and not once for each instruction.
+
+/// The reason why [`Processor::run`] returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Exit {
+    /// The CPU completed the number of instructions in the budget.
+    Budget,
+    /// The CPU is in the wait state.
+    Wait {
+        /// An interruption can end the wait state. If this is false, the
+        /// operator must restart the CPU.
+        interruptible: bool,
+    },
+    /// Each program interruption causes a new program interruption. The CPU
+    /// cannot continue.
+    ProgramLoop,
+    /// The guest used a function that this version does not contain.
+    Unsupported(&'static str),
+}
+
+/// Something that occurred in a CPU, for messages, traces and tests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// A program interruption occurred.
+    ProgramInterruption {
+        /// The program interruption code.
+        code: u16,
+        /// The instruction length, in bytes. It is zero if the PSW was not valid.
+        length: u8,
+        /// The instruction address in the program old PSW.
+        address: u64,
+    },
+}
+
+/// Receives the events of a CPU.
+pub trait Observer: Send {
+    /// Receives one event. The CPU waits until this function returns.
+    ///
+    /// - `event`: what occurred.
+    fn event(&mut self, event: Event);
+}
+
+/// An [`Observer`] that ignores all events.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IgnoreEvents;
+
+impl Observer for IgnoreEvents {
+    /// Ignores the event.
+    ///
+    /// - `_event`: what occurred.
+    fn event(&mut self, _event: Event) {}
+}
+
+/// One guest CPU.
+pub trait Processor: Send {
+    /// Returns the name of the architecture, for example `z/Arch`.
+    fn architecture(&self) -> &'static str;
+
+    /// Does an initial CPU reset. It clears the PSW, the prefix and the control
+    /// registers. It does not change the general registers.
+    fn initial_reset(&mut self);
+
+    /// Does a restart interruption. The CPU can then run again.
+    fn restart(&mut self);
+
+    /// Runs instructions until the budget ends or the CPU cannot continue.
+    ///
+    /// - `budget`: the maximum number of instructions.
+    fn run(&mut self, budget: u64) -> Exit;
+
+    /// Returns the number of instructions that the CPU completed or tried.
+    fn instruction_count(&self) -> u64;
+
+    /// Returns a general register, as 64 bits.
+    ///
+    /// - `register`: the register number, 0 to 15.
+    fn general_register(&self, register: usize) -> u64;
+
+    /// Changes all 64 bits of a general register.
+    ///
+    /// - `register`: the register number, 0 to 15.
+    /// - `value`: the new value.
+    fn set_general_register(&mut self, register: usize, value: u64);
+
+    /// Changes the absolute address of the prefix area. The CPU ignores the
+    /// bits that are smaller than one prefix area.
+    ///
+    /// - `address`: the absolute address.
+    fn set_prefix(&mut self, address: u64);
+
+    /// Returns the PSW in its storage format: 8 or 16 bytes.
+    fn psw(&self) -> Vec<u8>;
+
+    /// Replaces the receiver of events.
+    ///
+    /// - `observer`: the new receiver.
+    fn observe(&mut self, observer: Box<dyn Observer>);
+}
