@@ -2,6 +2,8 @@
 
 //! Arithmetic with integers of 256 bits, for extended floating-point numbers.
 
+use std::ops::{Shl, Shr};
+
 /// An integer of 256 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Wide {
@@ -9,6 +11,54 @@ pub struct Wide {
     pub high: u128,
     /// The low 128 bits.
     pub low: u128,
+}
+
+impl From<u128> for Wide {
+    /// Writes zeros on the left of an integer.
+    ///
+    /// - `low`: the integer.
+    #[inline(always)]
+    fn from(low: u128) -> Self {
+        Self { high: 0, low }
+    }
+}
+
+impl Shl<u32> for Wide {
+    type Output = Self;
+
+    /// Moves the bits to the left. It loses the bits that go out of the integer.
+    ///
+    /// - `count`: the number of bits.
+    #[inline]
+    fn shl(self, count: u32) -> Self {
+        match count {
+            0 => self,
+            1..128 => Self {
+                high: self.high << count | self.low >> (128 - count),
+                low: self.low << count,
+            },
+            _ => Self { high: self.low.checked_shl(count - 128).unwrap_or(0), low: 0 },
+        }
+    }
+}
+
+impl Shr<u32> for Wide {
+    type Output = Self;
+
+    /// Moves the bits to the right. It loses the bits that go out of the integer.
+    ///
+    /// - `count`: the number of bits.
+    #[inline]
+    fn shr(self, count: u32) -> Self {
+        match count {
+            0 => self,
+            1..128 => Self {
+                high: self.high >> count,
+                low: self.low >> count | self.high << (128 - count),
+            },
+            _ => Self::from(self.high.checked_shr(count - 128).unwrap_or(0)),
+        }
+    }
 }
 
 /// Multiplies two integers. The product has all bits.
@@ -66,6 +116,20 @@ pub const fn divide(dividend: Wide, divisor: u128) -> (u128, u128) {
     ((first as u128) << 64 | second as u128, rest >> shift)
 }
 
+/// Divides an integer of 256 bits by an integer of 128 bits. Returns the quotient and the
+/// remainder. The quotient can also have 256 bits.
+///
+/// - `dividend`: the dividend.
+/// - `divisor`: the divisor. It must not be zero.
+pub const fn divide_long(dividend: Wide, divisor: u128) -> (Wide, u128) {
+    if dividend.high == 0 {
+        return (Wide { high: 0, low: dividend.low / divisor }, dividend.low % divisor);
+    }
+    let rest = Wide { high: dividend.high % divisor, low: dividend.low };
+    let (low, remainder) = divide(rest, divisor);
+    (Wide { high: dividend.high / divisor, low }, remainder)
+}
+
 /// Calculates a square root, and ignores the digits after the point.
 ///
 /// - `value`: the integer. Its high half must not be zero.
@@ -119,8 +183,32 @@ mod tests {
         assert_eq!(multiply(u128::MAX, u128::MAX), Wide { high: u128::MAX - 1, low: 1 });
         for (a, b) in numbers().zip(numbers().skip(7)) {
             for rest in [0, b / 2, b - 1] {
-                assert_eq!(divide(add(multiply(a, b), rest), b), (a, rest), "{a:X} {b:X}");
+                let product = add(multiply(a, b), rest);
+                assert_eq!(divide(product, b), (a, rest), "{a:X} {b:X}");
+                assert_eq!(divide_long(product, b), (a.into(), rest), "{a:X} {b:X}");
             }
+        }
+    }
+
+    #[test]
+    fn a_long_quotient_keeps_all_bits() {
+        let dividend = Wide { high: 7, low: 9 };
+        assert_eq!(divide_long(dividend, 1), (dividend, 0));
+        assert_eq!(divide_long(dividend, 2), (Wide { high: 3, low: 1 << 127 | 4 }, 1));
+    }
+
+    #[test]
+    fn shifts_use_both_halves() {
+        for number in numbers() {
+            for count in [0, 1, 64, 127] {
+                let expected = multiply(number, 1 << count);
+                assert_eq!(Wide::from(number) << count, expected);
+                assert_eq!(expected >> count, number.into());
+            }
+            assert_eq!(Wide::from(number) << 130, Wide { high: number << 2, low: 0 });
+            assert_eq!(Wide { high: number, low: 5 } >> 130, (number >> 2).into());
+            assert_eq!(Wide::from(number) << 256, 0.into());
+            assert_eq!(Wide { high: number, low: 0 } >> 256, 0.into());
         }
     }
 

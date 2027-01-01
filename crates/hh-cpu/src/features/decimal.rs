@@ -100,15 +100,8 @@ fn complete<A: Arch>(
     // A zero receives the plus sign, but not if the other digits did not fit.
     let result = if overflow { result } else { result.with_positive_zero() };
     write(cpu, span, length, result)?;
-    if !overflow {
-        cpu.psw.condition = compare_logical(result, Packed::from(0));
-        return Ok(());
-    }
-    cpu.psw.condition = 3;
-    if cpu.psw.program_mask & Psw::DECIMAL_OVERFLOW != 0 {
-        return Err(ProgramCode::DECIMAL_OVERFLOW.into());
-    }
-    Ok(())
+    cpu.psw.condition = if overflow { 3 } else { compare_logical(result, Packed::from(0)) };
+    cpu.trap_if(overflow, Psw::DECIMAL_OVERFLOW, ProgramCode::DECIMAL_OVERFLOW)
 }
 
 /// Returns the number of digits in a packed decimal number.

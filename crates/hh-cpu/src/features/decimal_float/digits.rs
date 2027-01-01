@@ -335,8 +335,5 @@ pub fn to_storage<S: DecimalFloat, D: DigitFormat>(
 
     let is_special = !number.is_finite();
     cpu.psw.condition = if is_special || has_overflow { 3 } else { number.condition() };
-    if has_overflow && cpu.psw.program_mask & Psw::DECIMAL_OVERFLOW != 0 {
-        return Err(ProgramCode::DECIMAL_OVERFLOW.into());
-    }
-    Ok(())
+    cpu.trap_if(has_overflow, Psw::DECIMAL_OVERFLOW, ProgramCode::DECIMAL_OVERFLOW)
 }

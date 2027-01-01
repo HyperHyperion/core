@@ -6,6 +6,7 @@
 
 #[allow(unused_imports, unused_macros, reason = "not all test files use the macro")]
 pub mod tables;
+pub mod vector;
 
 use std::sync::{Arc, Mutex};
 

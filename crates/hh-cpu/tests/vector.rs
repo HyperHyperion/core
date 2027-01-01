@@ -4,73 +4,11 @@
 
 mod support;
 
-use hh_cpu::float::FloatControl;
 use hh_cpu::format::{Register, VectorRegister};
 use hh_cpu::vector::Vector;
 use hh_cpu::{Cr0, FeatureSet, ProgramCode, ZArch};
-use hh_processor::Processor;
-use support::{Machine, START, running_psw};
-
-/// The place of the data-exception code and of the vector-exception code.
-const DATA_CODE: u64 = 0x93;
-/// The bits in control register 0 that permit the vector registers.
-const ON: u64 = Cr0::VECTOR | Cr0::ALL_FLOAT_REGISTERS;
-/// The size of main storage.
-const STORAGE: u64 = 0x1_0000;
-
-/// Runs one instruction. General register 2 contains 0x5000.
-///
-/// - `instruction`: the instruction, as hexadecimal digits.
-/// - `off`: the features that are off.
-/// - `control`: control register 0.
-/// - `registers`: the numbers and the contents of the vector registers.
-/// - returns: the machine, and the program interruption code or zero.
-fn run(
-    instruction: &str,
-    off: &[&str],
-    control: u64,
-    registers: &[(u8, u128)],
-) -> (Machine<ZArch>, u16) {
-    run_float(instruction, off, control, 0, registers)
-}
-
-/// Does the work of [`run`], and sets the floating-point-control register.
-///
-/// - `float_control`: the floating-point-control register.
-fn run_float(
-    instruction: &str,
-    off: &[&str],
-    control: u64,
-    float_control: u32,
-    registers: &[(u8, u128)],
-) -> (Machine<ZArch>, u16) {
-    let mut features = FeatureSet::default();
-    for name in off {
-        features.set(name, false).unwrap();
-    }
-    let mut machine = Machine::<ZArch>::with_storage(&features, STORAGE);
-    machine.write_hex(START, instruction);
-    machine.write(0x1A0, &running_psw::<ZArch>(START));
-    machine.cpu.set_register(Register::new(2), 0x5000_u64);
-    machine.cpu.set_control_register(Register::new(0), control);
-    machine.cpu.float_control = FloatControl(float_control);
-    for &(number, value) in registers {
-        machine.cpu.set_vector(VectorRegister::new(number), Vector::from_bits(value));
-    }
-    machine.cpu.restart();
-    machine.cpu.run(1);
-    let code = machine.take_codes().first().copied().unwrap_or(0);
-    (machine, code)
-}
-
-/// Runs one instruction with the vector registers on, and returns vector register 1.
-///
-/// - `instruction`, `registers`: see [`run`].
-fn result(instruction: &str, registers: &[(u8, u128)]) -> u128 {
-    let (machine, code) = run(instruction, &[], ON, registers);
-    assert_eq!(code, 0, "{instruction}");
-    machine.cpu.vector(VectorRegister::new(1)).bits()
-}
+use support::Machine;
+use support::vector::{DATA_CODE, ON, STORAGE, execute, float_result, prepare, result, run};
 
 #[test]
 fn a_bit_in_control_register_0_permits_the_registers() {
@@ -144,15 +82,10 @@ fn an_access_exception_changes_no_register() {
     let value = 0x1234;
     // VL 1,x(2); VLM 1,4,x(2); VLLEZG 1,x(2): the operand is after the end of storage.
     for instruction in ["E710 2FFF 0F06", "E714 2FF0 0F36", "E710 2FFF 3F04"] {
-        let mut machine = Machine::<ZArch>::with_storage(&FeatureSet::default(), STORAGE);
-        machine.write_hex(START, instruction);
-        machine.write(0x1A0, &running_psw::<ZArch>(START));
+        let mut machine = prepare(instruction, &[], ON);
         machine.cpu.set_register(Register::new(2), STORAGE - 0xFFF - 1);
-        machine.cpu.set_control_register(Register::new(0), ON);
         machine.cpu.set_vector(VectorRegister::new(1), Vector::from_bits(value));
-        machine.cpu.restart();
-        machine.cpu.run(1);
-        assert_eq!(machine.take_codes(), [ProgramCode::ADDRESSING.0], "{instruction}");
+        assert_eq!(execute(&mut machine), ProgramCode::ADDRESSING.0, "{instruction}");
         let register = machine.cpu.vector(VectorRegister::new(1));
         assert_eq!(register.bits(), value, "{instruction}");
     }
@@ -180,19 +113,6 @@ fn string_search_continues_in_the_next_vector() {
     assert_eq!(code, 0);
     assert_eq!(machine.cpu.vector(VectorRegister::new(1)).bits(), 14 << 64);
     assert_eq!(machine.cpu.psw.condition, 3);
-}
-
-/// Runs one floating-point instruction. Returns vector register 1, the
-/// floating-point-control register, and the vector-exception code or zero.
-///
-/// - `instruction`, `registers`: see [`run`].
-/// - `control`: the floating-point-control register.
-fn float_result(instruction: &str, control: u32, registers: &[(u8, u128)]) -> (u128, u32, u8) {
-    let (machine, code) = run_float(instruction, &[], ON, control, registers);
-    assert!(code == 0 || code == ProgramCode::VECTOR_PROCESSING.0, "{instruction}");
-    let exception = if code == 0 { 0 } else { machine.read(DATA_CODE, 1)[0] };
-    let result = machine.cpu.vector(VectorRegister::new(1)).bits();
-    (result, machine.cpu.float_control.0, exception)
 }
 
 /// Makes a vector from two long numbers.

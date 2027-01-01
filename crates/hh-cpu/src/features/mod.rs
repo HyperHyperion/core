@@ -111,7 +111,11 @@ pub use string_instruction::StringInstruction;
 pub use translation_enhancement::{
     EnhancedTranslation1, TranslationEnhancement1, TranslationEnhancement2,
 };
-pub use vector::{VectorEnhancements1, VectorEnhancements2, VectorEnhancements3, VectorFacility};
+pub use vector::{
+    NeuralNetworkAssist, VectorEnhancements1, VectorEnhancements2, VectorEnhancements3,
+    VectorFacility, VectorPackedDecimal, VectorPackedDecimalEnhancements1,
+    VectorPackedDecimalEnhancements2, VectorPackedDecimalEnhancements3,
+};
 pub use z_architecture::ZArchitecture;
 
 /// Returns the features for S/370. The real machines did not have the features
@@ -252,6 +256,11 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&VectorEnhancements1 as _, true),
         (&VectorEnhancements2 as _, true),
         (&VectorEnhancements3 as _, true),
+        (&VectorPackedDecimal as _, true),
+        (&VectorPackedDecimalEnhancements1 as _, true),
+        (&VectorPackedDecimalEnhancements2 as _, true),
+        (&VectorPackedDecimalEnhancements3 as _, true),
+        (&NeuralNetworkAssist as _, true),
     ]);
     features
 }

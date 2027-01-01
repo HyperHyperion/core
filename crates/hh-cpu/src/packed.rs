@@ -16,7 +16,7 @@
 use std::cmp::Ordering;
 use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
 
-use crate::float::wide::Wide;
+use crate::float::wide::{self, Wide};
 use crate::program::{ProgramCode, Trap};
 
 /// The signs of a number that is zero or more.
@@ -68,8 +68,7 @@ impl Packed {
     #[inline]
     pub fn from_bits(all: u128) -> Result<Self, Trap> {
         let (digits, sign) = (all >> 4, all as u8 & 0x0F);
-        let has_invalid_digit = ((digits + SIXES) ^ digits ^ SIXES) & CARRIES != 0;
-        if has_invalid_digit || sign <= 9 {
+        if has_invalid_digit(digits) || sign <= 9 {
             return Err(ProgramCode::DATA.into());
         }
         Ok(Self { digits, negative: MINUS_SIGNS.contains(&sign) })
@@ -89,6 +88,12 @@ impl Packed {
     #[inline]
     pub fn is_zero(self) -> bool {
         self.digits == 0
+    }
+
+    /// Returns true if the sign is minus. Zero can have a minus sign.
+    #[inline]
+    pub fn is_negative(self) -> bool {
+        self.negative
     }
 
     /// Returns the number of digits after the zeros on the left.
@@ -122,6 +127,78 @@ impl Packed {
         let digits = self.digits >> (4 * (count - 1));
         let carry = digits as u8 & 0x0F > 9 - rounding;
         Self { digits: add_digits(digits >> 4, carry.into()), ..self }
+    }
+}
+
+/// The result of an operation that can have more digits than a packed decimal number.
+#[derive(Clone, Copy, Debug)]
+pub struct LongPacked {
+    /// The digits, with four bits for each. The last digit is in the low bits.
+    pub digits: Wide,
+    /// True if the sign is minus. Zero can have a minus sign.
+    pub negative: bool,
+}
+
+impl From<Packed> for LongPacked {
+    /// Writes zeros on the left of a number.
+    ///
+    /// - `number`: the number.
+    #[inline(always)]
+    fn from(number: Packed) -> Self {
+        Self { digits: number.digits.into(), negative: number.negative }
+    }
+}
+
+impl LongPacked {
+    /// Makes a number from a binary magnitude and a sign.
+    ///
+    /// - `magnitude`: the magnitude, with 64 decimal digits or less.
+    /// - `negative`: true if the sign is minus.
+    pub fn new(magnitude: Wide, negative: bool) -> Self {
+        let digits = if magnitude.high == 0 {
+            digits_of_integer(magnitude.low)
+        } else {
+            let (high, low) = wide::divide(magnitude, THIRTY_TWO_DIGITS);
+            Wide { high: from_binary(high), low: from_binary(low) }
+        };
+        Self { digits, negative }
+    }
+
+    /// Multiplies two numbers. The product has all digits.
+    ///
+    /// - `first`, `second`: the numbers.
+    pub fn product(first: Packed, second: Packed) -> Self {
+        let product = wide::multiply(to_binary(first.digits), to_binary(second.digits));
+        Self::new(product, first.negative != second.negative)
+    }
+
+    /// Writes zeros on the right of a number, and then divides it. The quotient has all
+    /// digits before the point.
+    ///
+    /// - `dividend`: the number.
+    /// - `count`: the number of zeros, 0 to 31.
+    /// - `divisor`: the divisor. It must not be zero.
+    pub fn shifted_quotient(dividend: Packed, count: u32, divisor: Packed) -> Self {
+        let dividend = (to_binary(dividend.digits), dividend.negative);
+        let moved = wide::multiply(dividend.0, 10_u128.pow(count));
+        let (quotient, _) = wide::divide_long(moved, to_binary(divisor.digits));
+        Self::new(quotient, dividend.1 != divisor.negative)
+    }
+
+    /// Moves the digits to the left.
+    ///
+    /// - `count`: the number of digits.
+    #[inline]
+    pub fn shift_left(self, count: u32) -> Self {
+        Self { digits: self.digits << (4 * count), ..self }
+    }
+
+    /// Moves the digits to the right. It loses the digits that go out of the number.
+    ///
+    /// - `count`: the number of digits.
+    #[inline]
+    pub fn shift_right(self, count: u32) -> Self {
+        Self { digits: self.digits >> (4 * count), ..self }
     }
 }
 
@@ -255,14 +332,21 @@ impl From<Packed> for i128 {
     }
 }
 
+/// Returns true if one of the digits is more than 9.
+///
+/// - `digits`: the digits, with four bits for each.
+#[inline(always)]
+pub const fn has_invalid_digit(digits: u128) -> bool {
+    // The high bit of the digit is one, and one of the next two bits is one.
+    digits >> 3 & (digits >> 2 | digits >> 1) & ONES != 0
+}
+
 /// Changes 64 decimal digits into a binary integer. A digit that is not valid causes a data
 /// exception. A number that has too many digits also causes a data exception.
 ///
 /// - `digits`: the digits, with four bits for each.
 /// - `maximum`: the maximum number of digits without the zeros on the left, 1 to 38.
 pub fn integer_of_digits(digits: Wide, maximum: u32) -> Result<u128, Trap> {
-    // A digit is more than 9 if its high bit is one and one of the next two bits is one.
-    let has_invalid_digit = |half: u128| half >> 3 & (half >> 2 | half >> 1) & ONES != 0;
     let has_overflow = match maximum.checked_sub(32) {
         Some(count) => digits.high >> (4 * count) != 0,
         None => digits.high != 0 || digits.low >> (4 * maximum) != 0,
@@ -277,6 +361,10 @@ pub fn integer_of_digits(digits: Wide, maximum: u32) -> Result<u128, Trap> {
 ///
 /// - `value`: the integer.
 pub fn digits_of_integer(value: u128) -> Wide {
+    // Almost all numbers are small, and a division is slow.
+    if value < THIRTY_TWO_DIGITS {
+        return Wide { high: 0, low: from_binary(value) };
+    }
     Wide {
         high: from_binary(value / THIRTY_TWO_DIGITS),
         low: from_binary(value % THIRTY_TWO_DIGITS),
@@ -444,6 +532,22 @@ mod tests {
             if b != 0 {
                 assert_eq!(i128::from(first / second), a / b);
                 assert_eq!(i128::from(first % second), a % b);
+            }
+            let product = LongPacked::product(first, second);
+            assert_eq!(product.negative, (a < 0) != (b < 0));
+            if let Some(expected) = a.checked_mul(b) {
+                assert_eq!(product.digits, digits_of_integer(expected.unsigned_abs()));
+            }
+            if b != 0 {
+                // The quotient of a number with 62 digits.
+                let count = 31;
+                let quotient = LongPacked::shifted_quotient(first, count, second);
+                let (left, right) = (a.unsigned_abs(), 10u128.pow(count));
+                let (expected, _) =
+                    wide::divide_long(wide::multiply(left, right), b.unsigned_abs());
+                let high = integer_of_digits(quotient.digits >> 128, 32).unwrap();
+                let low = integer_of_digits(quotient.digits.low.into(), 32).unwrap();
+                assert_eq!(wide::divide(expected, THIRTY_TWO_DIGITS), (high, low));
             }
             for count in 1..32 {
                 let unit = 10i128.pow(count - 1);
