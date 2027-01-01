@@ -53,6 +53,8 @@ impl ProgramCode {
     pub const TRANSLATION_SPECIFICATION: Self = Self(0x0012);
     /// The control registers do not permit the instruction.
     pub const SPECIAL_OPERATION: Self = Self(0x0013);
+    /// A constrained transaction did not obey its rules.
+    pub const TRANSACTION_CONSTRAINT: Self = Self(0x0018);
     /// A vector instruction found an exception that the program did not mask.
     pub const VECTOR_PROCESSING: Self = Self(0x001B);
     /// The trace table has no space for a new entry.

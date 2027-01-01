@@ -43,7 +43,7 @@ const TEXT: &str = "Großrechner, メインフレーム, 😀 and plain text. ";
 const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 
 /// The loops. The storage at 4000 and 6000 contains zeros.
-const LOOPS: [Loop; 49] = [
+const LOOPS: [Loop; 51] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
     Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
@@ -139,6 +139,10 @@ const LOOPS: [Loop; 49] = [
     Loop { name: "VL and VFMADB", code: "E7100A500006 E7211300108F" },
     // VL 1,A50; VFMAXDB 2,1,1,0
     Loop { name: "VL and VFMAXDB", code: "E7100A500006 E721100030EF" },
+    // TBEGINC 0,0; L 1,0(,4); AHI 1,1; ST 1,0(,4); TEND
+    Loop { name: "transaction, 1 page", code: "E56100000000 58104000 A71A0001 50104000 B2F80000" },
+    // TBEGIN 0,0; STM 0,14,0(4); MVC 0(256,6),0(4); TEND
+    Loop { name: "transaction, 2 pages", code: "E56000000000 90E04000 D2FF60004000 B2F80000" },
 ];
 
 /// The decimal operands, and their address: two numbers of 8 bytes, an edit pattern, and a
@@ -193,7 +197,10 @@ fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> 
         storage.store(TABLES + 0x1000 + 8 * page, page << 12).expect("the address is valid");
     }
     let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));
-    cpu.set_control_register(Register::new(0), Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR);
+    cpu.set_control_register(
+        Register::new(0),
+        Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR | Cr0::TRANSACTIONS,
+    );
     cpu.set_control_register(Register::new(1), TABLES);
     cpu.restart();
 

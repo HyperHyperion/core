@@ -198,13 +198,13 @@ impl<const COUNT: usize> Blocks<COUNT> {
     pub fn absolute<A: Arch>(&mut self, cpu: &mut Cpu<A>, address: u64) -> Result<u64, Trap> {
         // Some protection rules apply to only a part of the first two blocks.
         if address < 0x2000 {
-            return cpu.translate(self.space.at(address), self.access);
+            return cpu.reach(self.space.at(address), Cpu::<A>::BLOCK_SIZE, self.access);
         }
         let offset = cpu.block_offset(address);
         let block = address - offset;
         let known = &mut self.blocks[(block / Cpu::<A>::BLOCK_SIZE) as usize % COUNT];
         if known.0 != block {
-            *known = (block, cpu.translate(self.space.at(block), self.access)?);
+            *known = (block, cpu.reach(self.space.at(block), Cpu::<A>::BLOCK_SIZE, self.access)?);
         }
         Ok(known.1 + offset)
     }
@@ -296,7 +296,7 @@ impl<A: Arch> Cpu<A> {
     /// - `at`: the logical address.
     /// - `access`: the type of access.
     #[inline(always)]
-    fn translate(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
+    pub(crate) fn translate(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
         if at.space != Space::REAL && A::translates(&self.psw) {
             // The CPU fetches each instruction. Thus make that path the fastest.
             if at.space == Space::INSTRUCTION {
@@ -306,6 +306,22 @@ impl<A: Arch> Cpu<A> {
         }
         // The compiler removes the rules that do not apply to a real address.
         self.examine(at, &Mapping::of_real(at.address), access)
+    }
+
+    /// Does the function of [`Cpu::translate`] for an operand. In a transaction, the result
+    /// is the address of the private copy.
+    ///
+    /// - `at`: the logical address.
+    /// - `length`: the number of bytes, 1 or more. The function ignores bytes after the end
+    ///   of the block.
+    /// - `access`: the type of access.
+    #[inline(always)]
+    fn reach(&mut self, at: Location, length: u64, access: Access) -> Result<u64, Trap> {
+        let absolute = self.translate(at, access)?;
+        if self.transaction.is_active() {
+            return self.redirect(at, absolute, length, access);
+        }
+        Ok(absolute)
     }
 
     /// Does the function of [`Cpu::translate`] for a virtual address.
@@ -424,10 +440,10 @@ impl<A: Arch> Cpu<A> {
     #[inline]
     pub fn span(&mut self, at: Location, length: u64, access: Access) -> Result<Span, Trap> {
         debug_assert!((1..=Self::BLOCK_SIZE).contains(&length));
-        let first = self.translate(at, access)?;
+        let first = self.reach(at, length, access)?;
         let first_length = self.block_remainder(at.address);
         let second = if length > first_length {
-            self.translate(self.after(at, first_length), access)?
+            self.reach(self.after(at, first_length), length - first_length, access)?
         } else {
             first
         };
@@ -466,7 +482,7 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub fn fetch<M: Operand>(&mut self, at: Location) -> Result<M, Trap> {
         if Self::is_in_one_block(at.address, M::SIZE) {
-            let absolute = self.translate(at, Access::Fetch)?;
+            let absolute = self.reach(at, M::SIZE, Access::Fetch)?;
             return Ok(M::load(&self.storage, absolute)?);
         }
         let mut bytes = [0; 8];
@@ -481,7 +497,7 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub fn store<M: Operand>(&mut self, at: Location, value: M) -> Result<(), Trap> {
         if Self::is_in_one_block(at.address, M::SIZE) {
-            let absolute = self.translate(at, Access::Store)?;
+            let absolute = self.reach(at, M::SIZE, Access::Store)?;
             return Ok(value.store(&self.storage, absolute)?);
         }
         self.store_bytes(at, &value.to_bits().to_be_bytes()[8 - M::SIZE as usize..])
@@ -517,7 +533,7 @@ impl<A: Arch> Cpu<A> {
         into: &mut [u8; N],
     ) -> Result<(), Trap> {
         if Self::is_in_one_block(at.address, N as u64) {
-            let absolute = self.translate(at, Access::Fetch)?;
+            let absolute = self.reach(at, N as u64, Access::Fetch)?;
             return Ok(self.storage.read(absolute, into)?);
         }
         self.fetch_bytes(at, into)
@@ -535,7 +551,7 @@ impl<A: Arch> Cpu<A> {
         from: &[u8; N],
     ) -> Result<(), Trap> {
         if Self::is_in_one_block(at.address, N as u64) {
-            let absolute = self.translate(at, Access::Store)?;
+            let absolute = self.reach(at, N as u64, Access::Store)?;
             return Ok(self.storage.write(absolute, from)?);
         }
         self.store_bytes(at, from)
@@ -610,7 +626,7 @@ impl<A: Arch> Cpu<A> {
         new: W,
     ) -> Result<W, Trap> {
         self.require_alignment(at.address, W::SIZE)?;
-        let absolute = self.translate(at, Access::Store)?;
+        let absolute = self.reach(at, W::SIZE, Access::Store)?;
         Ok(expected.compare_and_swap(new, &self.storage, absolute)?)
     }
 
@@ -626,7 +642,7 @@ impl<A: Arch> Cpu<A> {
             self.store(at, change(old))?;
             return Ok(old);
         }
-        let absolute = self.translate(at, Access::Store)?;
+        let absolute = self.reach(at, W::SIZE, Access::Store)?;
         let mut old = W::load(&self.storage, absolute)?;
         loop {
             let current = old.compare_and_swap(change(old), &self.storage, absolute)?;
@@ -644,7 +660,7 @@ impl<A: Arch> Cpu<A> {
     /// - `access`: the type of access.
     pub fn quadword(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
         self.require_alignment(at.address, 16)?;
-        self.translate(at, access)
+        self.reach(at, 16, access)
     }
 
     /// Changes one byte in storage as one interlocked operation, and returns the
@@ -654,7 +670,7 @@ impl<A: Arch> Cpu<A> {
     /// - `change`: calculates the new byte from the old byte.
     #[inline(always)]
     pub fn update(&mut self, at: Location, change: impl Fn(u8) -> u8) -> Result<u8, Trap> {
-        let absolute = self.translate(at, Access::Store)?;
+        let absolute = self.reach(at, 1, Access::Store)?;
         Ok(self.storage.update(absolute, change)?)
     }
 
@@ -673,6 +689,25 @@ impl<A: Arch> Cpu<A> {
         // The instruction can continue in the next block. Thus examine each
         // halfword, but only if the instruction contains it.
         Self::assemble(|offset| self.fetch(self.after(at, offset)))
+    }
+
+    /// Fetches an instruction in a transaction. The transaction can contain a changed copy of
+    /// the instruction.
+    ///
+    /// - `address`: the logical address of the instruction.
+    pub(crate) fn fetch_in_transaction(&mut self, address: u64) -> Result<Instruction, Trap> {
+        self.require_alignment(address, 2)?;
+        let at = Space::INSTRUCTION.at(address);
+        let first = self.translate(at, Access::Fetch)?;
+        Self::assemble(|offset| {
+            let absolute = if Self::is_in_one_block(address, offset + 2) {
+                first + offset
+            } else {
+                self.translate(self.after(at, offset), Access::Fetch)?
+            };
+            let view = self.transaction_view(absolute);
+            Ok(self.storage.load(view)?)
+        })
     }
 
     /// Makes an instruction from its halfwords.

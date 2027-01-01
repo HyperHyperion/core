@@ -30,6 +30,7 @@ use crate::program::{ProgramCode, Trap};
 use crate::psw::{AddressMode, Psw};
 use crate::space::{Location, Space};
 use crate::timer::Timers;
+use crate::transaction::{Abort, Transaction};
 use crate::translation::{AccessListBuffer, LookasideBuffer};
 use crate::vector::Vector;
 
@@ -74,6 +75,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) translation_address: u64,
     /// The access register of the last access that caused an exception.
     pub(crate) access_identification: u8,
+    /// The current transaction.
+    pub(crate) transaction: Transaction,
     /// The registers of `MVPG`, if it caused the last access exception.
     pub(crate) operand_identification: u8,
     /// The saved results of address translation.
@@ -126,6 +129,7 @@ impl<A: Arch> Cpu<A> {
             translation_address: 0,
             access_identification: 0,
             operand_identification: 0,
+            transaction: Transaction::default(),
             lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
             access_list: AccessListBuffer::default(),
             member: CpuGroup::join(storage.cpus()),
@@ -411,6 +415,11 @@ impl<A: Arch> Cpu<A> {
         self.execute_target.unwrap_or_else(|| self.sequential_address())
     }
 
+    /// Causes an exception if the instruction is the target of an execute instruction.
+    pub fn require_no_execute(&self) -> Result<(), Trap> {
+        if self.execute_target.is_some() { Err(ProgramCode::EXECUTE.into()) } else { Ok(()) }
+    }
+
     /// Returns the address of the last instruction that came from the normal
     /// sequence. This can be an execute instruction.
     #[inline(always)]
@@ -570,12 +579,21 @@ impl<A: Arch> Cpu<A> {
     /// - `target`: the address of the instruction.
     /// - `modifier`: the function adds the one bits of this byte to byte 1.
     pub fn execute_at(&mut self, target: u64, modifier: u8) -> Result<(), Trap> {
-        let fetched = self.fetch_instruction(target)?;
+        let is_transaction = self.transaction.is_active();
+        let fetched = if is_transaction {
+            self.fetch_in_transaction(target)
+                .inspect_err(|_| self.transaction.note_fetch_exception())?
+        } else {
+            self.fetch_instruction(target)?
+        };
         let instruction = Instruction(fetched.0 | u64::from(modifier) << 48);
         // EXECUTE and EXECUTE RELATIVE LONG cannot be the target.
         let first = instruction.byte(0);
         if first == 0x44 || first == 0xC6 && instruction.byte(1) & 15 == 0 {
             return Err(ProgramCode::EXECUTE.into());
+        }
+        if is_transaction {
+            self.examine_instruction(instruction)?;
         }
         self.count += 1;
         self.execute_target = Some(target);
@@ -610,6 +628,22 @@ impl<A: Arch> Cpu<A> {
         }
     }
 
+    /// Runs instructions until the CPU must examine its state. It returns the number of
+    /// instructions.
+    ///
+    /// - `maximum`: the maximum number of instructions, 1 or more.
+    /// - `step`: executes one instruction.
+    #[inline(always)]
+    fn run_interval(&mut self, maximum: u64, step: impl Fn(&mut Self)) -> u64 {
+        for number in 1..=maximum {
+            step(self);
+            if self.attention {
+                return number;
+            }
+        }
+        maximum
+    }
+
     /// Runs instructions until the budget ends or the CPU cannot continue.
     ///
     /// - `budget`: the maximum number of instructions.
@@ -619,6 +653,9 @@ impl<A: Arch> Cpu<A> {
         while remaining > 0 {
             if self.member.has_request() {
                 self.purge_after_request();
+                // The transaction contains results of the translation tables before the
+                // change.
+                self.abort_between_instructions(Abort::OTHER);
             }
             if self.port.has_order() {
                 self.perform_order();
@@ -638,13 +675,12 @@ impl<A: Arch> Cpu<A> {
             if let Some(wait) = self.halt {
                 return wait;
             }
-            for _ in 0..remaining.min(POLL_INTERVAL) {
-                self.step(&instructions);
-                remaining -= 1;
-                if self.attention {
-                    break;
-                }
-            }
+            let interval = remaining.min(POLL_INTERVAL);
+            remaining -= if self.transaction.is_active() {
+                self.run_interval(interval, |cpu| cpu.step_in_transaction(&instructions))
+            } else {
+                self.run_interval(interval, |cpu| cpu.step(&instructions))
+            };
         }
         self.halt.unwrap_or(Exit::Budget)
     }
@@ -653,7 +689,7 @@ impl<A: Arch> Cpu<A> {
     ///
     /// - `length`: the length of the current instruction, in bytes.
     #[inline(always)]
-    fn advance(&mut self, length: u8) {
+    pub(crate) fn advance(&mut self, length: u8) {
         self.length = length;
         self.psw.address = self.psw.address.wrapping_add(length.into()) & self.psw.address_mask;
     }
@@ -666,6 +702,7 @@ impl<A: Arch> Processor for Cpu<A> {
 
     fn reset(&mut self) {
         self.execute_target = None;
+        self.reset_transaction();
         self.port.clear_interruptions();
         self.purge_after_request();
         self.enter_stopped_state();
@@ -692,6 +729,7 @@ impl<A: Arch> Processor for Cpu<A> {
     fn restart(&mut self) {
         self.halt = None;
         self.port.set_operating(true);
+        self.abort_between_instructions(Abort::OTHER);
         self.psw.interruption_code = 0;
         if let Err(trap) = self.exchange_psw(A::RESTART) {
             self.program_interruption(trap);
@@ -707,8 +745,10 @@ impl<A: Arch> Processor for Cpu<A> {
     fn run(&mut self, budget: u64) -> Exit {
         if self.member.enter() {
             self.purge_after_request();
+            self.abort_between_instructions(Abort::OTHER);
         }
         let exit = self.run_active(budget);
+        self.release_others();
         self.publish_activity();
         self.member.leave();
         exit

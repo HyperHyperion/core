@@ -20,6 +20,7 @@ use crate::cpu::Cpu;
 use crate::operand::Operand;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
+use crate::transaction::Abort;
 
 /// The place of the CPU address for an external interruption.
 const EXTERNAL_SENDER: u64 = 0x84;
@@ -46,6 +47,15 @@ impl<A: Arch> Cpu<A> {
         // this error, and the guest cannot continue. Thus ignore the result: the
         // next PSW then comes from `load_from_prefix`, and is not valid.
         let _ = value.store(&self.storage, self.prefix + offset);
+    }
+
+    /// Stores bytes in the prefix area. Protection does not apply.
+    ///
+    /// - `offset`: the offset in the prefix area.
+    /// - `bytes`: the bytes.
+    pub(crate) fn store_bytes_in_prefix(&self, offset: u64, bytes: &[u8]) {
+        // See `store_in_prefix` about the result.
+        let _ = self.storage.write(self.prefix + offset, bytes);
     }
 
     /// Replaces the PSW and makes the necessary changes to the CPU state.
@@ -160,6 +170,7 @@ impl<A: Arch> Cpu<A> {
     /// - `code`: the external interruption code.
     /// - `sender`: the address of the CPU, if a CPU sent the signal.
     pub(crate) fn external_interruption(&mut self, code: u16, sender: Option<u16>) {
+        self.abort_between_instructions(Abort::EXTERNAL);
         self.psw.interruption_code = code;
         if A::stores_interruption_code(&self.psw) {
             self.store_in_prefix(EXTERNAL_CODE, code);
@@ -198,23 +209,29 @@ impl<A: Arch> Cpu<A> {
     ///
     /// - `trap`: the reason for the interruption.
     pub(crate) fn program_interruption(&mut self, trap: Trap) {
-        let code = trap.code;
+        let mut code = trap.code;
         self.execute_target = None;
-        if code.has_data_code() && self.has_all_float_registers() {
-            self.float_control.set_data_exception(trap.data);
-        }
         let length = self.length;
         let failed = Psw {
             address: self.psw.address.wrapping_sub(length.into()) & self.psw.address_mask,
             ..self.psw
         };
-        if code.nullifies() {
-            self.psw.address = failed.address;
+        if self.transaction.is_active() {
+            // The old PSW then points to the start of the transaction.
+            let Some(event) = self.abort_by_exception(trap) else { return };
+            code = event;
+        } else {
+            if code.has_data_code() && self.has_all_float_registers() {
+                self.float_control.set_data_exception(trap.data);
+            }
+            if code.nullifies() {
+                self.psw.address = failed.address;
+            }
         }
         self.record_code(PROGRAM_CODE, code.0);
         if A::stores_interruption_code(&self.psw) {
-            self.store_translation_data(code);
-            if code.has_data_code() {
+            self.store_translation_data(trap.code);
+            if trap.code.has_data_code() {
                 self.store_in_prefix(DATA_EXCEPTION_CODE, u32::from(trap.data));
             }
             if let Some(offset) = A::BREAKING_EVENT {

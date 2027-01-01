@@ -19,6 +19,7 @@ use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Register;
 use crate::psw::Psw;
+use crate::transaction::Abort;
 
 /// The bits of the system mask that permit I/O and external interruptions.
 const INTERRUPTIBLE: u8 = 0x03;
@@ -63,6 +64,7 @@ impl<A: Arch> Cpu<A> {
     /// Does the order in the mailbox of this CPU.
     pub(crate) fn perform_order(&mut self) {
         if let Some(order) = self.port.take_order() {
+            self.abort_between_instructions(Abort::OTHER);
             match order {
                 Order::Start if self.halt == Some(Exit::Stopped) => self.start(),
                 Order::Start => {}

@@ -53,6 +53,7 @@ pub mod storage_key;
 pub mod string_instruction;
 pub mod system_information;
 pub mod tracing;
+pub mod transactional_execution;
 pub mod translation_enhancement;
 pub mod trap;
 pub mod vector;
@@ -126,6 +127,7 @@ pub use storage_key::{
 pub use string_instruction::StringInstruction;
 pub use system_information::{ConfigurationTopology, StoreSystemInformation};
 pub use tracing::{Tracing, TracingLong};
+pub use transactional_execution::{ConstrainedTransactionalExecution, TransactionalExecution};
 pub use translation_enhancement::{
     EnhancedTranslation1, TranslationEnhancement1, TranslationEnhancement2,
 };
@@ -292,6 +294,8 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&MiscellaneousExtensions2 as _, true),
         (&MiscellaneousExtensions3 as _, true),
         (&MiscellaneousExtensions4 as _, true),
+        (&TransactionalExecution as _, true),
+        (&ConstrainedTransactionalExecution as _, true),
         (&VectorFacility as _, true),
         (&VectorEnhancements1 as _, true),
         (&VectorEnhancements2 as _, true),

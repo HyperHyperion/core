@@ -236,6 +236,8 @@ impl Cr0 {
     pub const ENHANCED_TRANSLATION: u64 = 0x0080_0000;
     /// The number of an address space also has an instance number (z/Architecture only).
     pub const SPACE_NUMBER_REUSE: u64 = 0x0008_0000;
+    /// The program can use transactions (z/Architecture only).
+    pub const TRANSACTIONS: u64 = 1 << 55;
     /// The program can use all 16 floating-point registers.
     pub const ALL_FLOAT_REGISTERS: u64 = 0x0004_0000;
     /// The program can use the vector registers (z/Architecture only).

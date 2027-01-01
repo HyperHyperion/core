@@ -107,9 +107,11 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `decimal-float-zoned` | 48 |
 | `message-security-assist-5` | 57 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
+| `constrained-transactional-execution` | 50 |
 | `local-purging` | 51 |
 | `load-store-on-condition-2` | 53 |
 | `reset-reference-bits-multiple` | 66 |
+| `transactional-execution` | 73 |
 | `access-indication` | 75 |
 | `message-security-assist-3` and `-4` | 76 and 77 |
 | `decimal-float-packed` | 80 |
@@ -454,6 +456,8 @@ Entries are different from Hyperion in these cases. The z/Architecture manual gi
 
 `CpuGroup` in `hh-storage` sends purge requests. The CPU that sends a request waits until each CPU that executes instructions completes its instruction and deletes its saved results. It does not wait for a CPU that is stopped. The run loop examines one number between two instructions to find a request.
 
+A CPU can also pause the group. The other CPUs then wait between two instructions until the CPU ends the pause. Transactional execution uses this function.
+
 ## Long operands
 
 Some instructions have operands of many megabytes, for example `MVCL`. Their handlers use `LongOperand`, which reads an address and a length from a pair of registers.
@@ -496,6 +500,37 @@ Make a new `Blocks` value for each instruction. A different instruction can chan
 `PLO` holds a lock while it reads and changes its operands. The locks are in `ProgramLocks` in `hh-storage`, because all CPUs share main storage. The program lock token in register 1 selects one of 32 locks. Two CPUs that use different tokens thus usually do not wait for each other.
 
 The compare-and-swap instructions do not use these locks. They use the atomic instructions of the host.
+
+## Transactional execution
+
+The code is in `crates/hh-cpu/src/transaction`:
+
+| File | Contents |
+| --- | --- |
+| `mod.rs` | The start, the end and the abort of a transaction, and the diagnostic block. |
+| `footprint.rs` | The private copies of the storage that the transaction uses. |
+| `restriction.rs` | The instructions that a transaction must not execute. |
+
+`Cpu::reach` translates the addresses of all operands. In a transaction, it gives the address of a private copy. Thus the instructions do not contain code for transactions, and the run loop has no more work when there is no transaction.
+
+1. At the first access to a line of 256 bytes, the CPU keeps the initial contents of the line and makes a private copy.
+2. Instructions load from the private copies and store into them. The other CPUs do not see the changes.
+3. At the outermost `TEND`, the CPU pauses the other CPUs. It compares main storage with the initial contents of all lines. If they are equal, it writes the changed lines. If not, the transaction aborts because of a conflict.
+4. If the transaction changed no lines, the CPU does not pause the other CPUs.
+
+A transaction can use a maximum of 256 pages. `PrivateArea` in `hh-storage` contains the copies.
+
+A program does not have an abort handler for a constrained transaction. Thus the CPU must complete it at some time. After four aborts, the CPU pauses the other CPUs during the full transaction.
+
+Before a program exception in a transaction, the CPU examines if there is a conflict. Data from different times can cause an exception that is not correct. In this condition, the transaction aborts because of the conflict.
+
+### Differences from Hyperion
+
+| Condition | Hyperion | HyperHyperion |
+| --- | --- | --- |
+| A restricted instruction, or too many levels, in a transaction that is not constrained | Causes a program interruption. | Aborts with code 11 or 13 and condition code 3. There is no interruption. |
+| An operand of more than four octowords in a constrained transaction | Aborts. | Does not examine this limit. The architecture also does not permit such a program. |
+| Abort because of a random number | Uses different abort codes. | Always uses code 255. |
 
 ## Clock, timers and external interruptions
 
