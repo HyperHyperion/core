@@ -11,11 +11,13 @@
 
 mod clock;
 pub mod code_page;
+mod steering;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-pub use clock::Clock;
+pub use clock::{Clock, ClockState};
+pub use steering::{Episode, Steering};
 
 /// The reason why [`Processor::run`] returned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

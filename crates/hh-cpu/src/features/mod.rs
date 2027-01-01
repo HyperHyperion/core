@@ -14,6 +14,7 @@ pub mod bimodal_addressing;
 pub mod binary_float;
 pub mod checksum;
 pub mod clock;
+pub mod clock_steering;
 pub mod compare_move_extended;
 pub mod compare_swap_store;
 pub mod compare_until_substring_equal;
@@ -41,8 +42,10 @@ pub mod load_store_on_condition_2;
 pub mod long_displacement;
 pub mod miscellaneous_extensions;
 pub mod n3_instructions;
+pub mod page_lock;
 pub mod parsing_enhancement;
 pub mod perform_locked_operation;
+pub mod program_status;
 pub mod relative_immediate;
 pub mod storage_key;
 pub mod string_instruction;
@@ -64,7 +67,8 @@ pub use address_translation::{
 pub use bimodal_addressing::BimodalAddressing;
 pub use binary_float::{BinaryFloat, BinaryFloatIntegers, FloatExtension};
 pub use checksum::Checksum;
-pub use clock::{ExtendedClock, StoreClockFast, Timing};
+pub use clock::{ExtendedClock, ExtractCpuTime, StoreClockFast, Timing};
+pub use clock_steering::ClockSteering;
 pub use compare_move_extended::CompareMoveExtended;
 pub use compare_swap_store::{CompareSwapStore, CompareSwapStore2};
 pub use compare_until_substring_equal::CompareUntilSubstringEqual;
@@ -105,10 +109,15 @@ pub use miscellaneous_extensions::{
     MiscellaneousExtensions4,
 };
 pub use n3_instructions::N3Instructions;
+pub use page_lock::{PageEntry, PageLock};
 pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
+pub use program_status::{BreakingEventAddress, ProgramParameter};
 pub use relative_immediate::RelativeImmediate;
-pub use storage_key::{ConditionalStorageKey, StorageKey2K, StorageKeyExtended};
+pub use storage_key::{
+    ConditionalStorageKey, InsertReferenceBitsMultiple, ResetReferenceBitsMultiple, StorageKey2K,
+    StorageKeyExtended,
+};
 pub use string_instruction::StringInstruction;
 pub use tracing::{Tracing, TracingLong};
 pub use translation_enhancement::{
@@ -158,7 +167,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
 ///
 /// - `wide`: true for z/Architecture. The real ESA/390 machines did not have the
 ///   features that depend on it, but the operator can turn them on.
-fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
+fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
     vec![
         (&General, true),
         (&Decimal, true),
@@ -174,6 +183,7 @@ fn modern<A: StackFormat>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&Diagnose, true),
         (&AddressTranslation, true),
         (&BroadcastPurging, true),
+        (&PageLock, true),
         (&AddressSpaceControl, true),
         (&AddressSpaceControlFast, true),
         (&Timing, true),
@@ -248,6 +258,12 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&DecimalFloatPacked as _, true),
         (&FloatSupportEnhancement as _, true),
         (&StoreClockFast as _, true),
+        (&ClockSteering as _, true),
+        (&ExtractCpuTime as _, true),
+        (&ProgramParameter as _, true),
+        (&BreakingEventAddress as _, true),
+        (&ResetReferenceBitsMultiple as _, true),
+        (&InsertReferenceBitsMultiple as _, true),
         (&ExtendedImmediate as _, true),
         (&GeneralInstructionsExtension as _, true),
         (&DistinctOperands as _, true),

@@ -7,10 +7,10 @@ mod support;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use hh_cpu::{Arch, Esa390, S370, ZArch};
+use hh_cpu::{Arch, Esa390, FeatureSet, S370, ZArch};
 use hh_processor::{Clock, CpuIdentity, Event, Exit, Observer, Processor, code_page};
 use hh_storage::{KeyBlock, StorageKey};
-use support::{DONE, Machine, hex, wait_psw};
+use support::{DONE, Machine, hex, running_psw, wait_psw};
 
 /// The wait state at the end of a test program.
 const WAIT: Exit = Exit::Wait { interruptible: false };
@@ -87,6 +87,14 @@ fn psw_key_changes() {
 #[test]
 fn control_instructions_are_privileged() {
     for instruction in [
+        "0107",
+        "B200 0800",
+        "B201 0800",
+        "B262 0012",
+        "B280 0800",
+        "B9AC 0012",
+        "B9AE 0012",
+        "EB00 0800 0071",
         "8000 0800",
         "AC00 0800",
         "AD00 0800",
@@ -195,6 +203,38 @@ fn storage_keys_of_4k_blocks() {
     machine.run("5810 0300 4120 0036 B22B 0021 B22A 0001 B222 0030 B229 0041");
     assert_eq!(machine.take_codes(), [END]);
     assert_eq!((machine.gr(3) >> 28, machine.gr(4)), (3, 0x32));
+}
+
+#[test]
+fn one_instruction_reads_64_reference_bits() {
+    let mut machine = Machine::<ZArch>::with_storage(&FeatureSet::default(), 0x8_0000);
+    for address in [0x4_0000, 0x4_3000, 0x7_F000] {
+        machine.storage.keys().set(address, KeyBlock::FourK, StorageKey::new(0x36));
+    }
+    machine.write_hex(0x300, "0004 5678 0008 0000");
+    // L 1,0x300; IRBM 2,1; RRBM 3,1; IRBM 4,1; L 1,0x304; IRBM 2,1
+    machine.run("5810 0300 B9AC 0021 B9AE 0031 B9AC 0041 5810 0304 B9AC 0021");
+    // The last address is not in main storage.
+    assert_eq!(machine.take_codes(), [5]);
+    let bits = 1 << 63 | 1 << 60 | 1;
+    assert_eq!([2, 3, 4].map(|number| machine.cpu.general_register(number)), [bits, bits, 0]);
+    // The instruction does not change the other bits of the key.
+    let key = machine.storage.keys().get(0x4_3000, KeyBlock::FourK);
+    assert_eq!(key, StorageKey::new(0x32));
+}
+
+#[test]
+fn a_program_can_keep_the_breaking_event_address() {
+    let mut machine = Machine::<ZArch>::new();
+    machine.write_hex(0x300, "0000 0000 1234 5678");
+    machine.write(0x310, &running_psw::<ZArch>(0x400));
+    machine.write_hex(0x400, "B201 0808 B280 0300 B200 0304");
+    // BRC 15,*+6; (2 bytes); STBEAR 0x800; LBEAR 0x300; LPSWEY 0x310
+    machine.run("A7F4 0003 0000 B201 0800 B200 0300 EB00 0310 0071");
+    assert_eq!(machine.take_codes(), [6]);
+    assert_eq!(machine.read(0x800, 16), hex("0000 0000 0000 0200 0000 0000 1234 5678"));
+    // LPSWEY is not a breaking event. Thus the interruption shows the value of LBEAR.
+    assert_eq!(machine.read(0x110, 8), hex("0000 0000 1234 5678"));
 }
 
 #[test]

@@ -16,10 +16,10 @@
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::S;
+use crate::format::{E, Register, S, Ssf};
 use crate::instruction_set::Installer;
-use crate::instruction_set::Opcode::Two;
-use crate::program::Trap;
+use crate::instruction_set::Opcode::{Nibble, Two};
+use crate::program::{ProgramCode, Trap};
 use crate::space::Location;
 
 /// The low bits of the clock comparator that the CPU ignores.
@@ -55,6 +55,7 @@ impl<A: Arch> Feature<A> for ExtendedClock {
 
     fn install(&self, set: &mut Installer<A>) {
         set.add(Two(0xB278), "STCKE", store_clock_extended);
+        set.add(Two(0x0107), "SCKPF", set_programmable_field);
     }
 }
 
@@ -79,6 +80,44 @@ impl Feature<ZArch> for StoreClockFast {
             Ok(())
         });
     }
+}
+
+/// The extract-CPU-time facility: the `ECTG` instruction.
+#[derive(Clone, Copy, Debug)]
+pub struct ExtractCpuTime;
+
+impl Feature<ZArch> for ExtractCpuTime {
+    fn name(&self) -> &'static str {
+        "extract-cpu-time"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        &[31]
+    }
+
+    fn install(&self, set: &mut Installer<ZArch>) {
+        set.add(Nibble(0xC8, 0x1), "ECTG", extract_cpu_time);
+    }
+}
+
+/// `ECTG`: calculates the CPU time since the control program stored a value of the CPU
+/// timer.
+///
+/// - `cpu`: the CPU that executes the instruction. Register 0 receives the first operand
+///   minus the CPU timer, and register 1 receives the second operand.
+/// - `op`: the operands. `r3` contains an address, and receives the doubleword there.
+fn extract_cpu_time(cpu: &mut Cpu<ZArch>, op: Ssf) -> Result<(), Trap> {
+    if cpu.yield_to_timer() {
+        return Ok(());
+    }
+    let start: u64 = cpu.fetch(cpu.operand(op.a1))?;
+    let second: u64 = cpu.fetch(cpu.operand(op.a2))?;
+    let third: u64 = cpu.fetch(cpu.register_operand(op.r3))?;
+    let time = start.wrapping_sub(cpu.cpu_timer() as u64);
+    cpu.set_register(Register::new(0), time);
+    cpu.set_register(Register::new(1), second);
+    cpu.set_register(op.r3, third);
+    Ok(())
 }
 
 /// Returns the operand of a privileged clock instruction. Its address must
@@ -115,6 +154,17 @@ fn store_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     Ok(())
 }
 
+/// `SCKPF`: changes the TOD programmable field of this CPU.
+///
+/// - `cpu`: the CPU that executes the instruction. Register 0 contains the field.
+/// - `_op`: no operands.
+fn set_programmable_field<A: Arch>(cpu: &mut Cpu<A>, _op: E) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let value: u32 = cpu.register(Register::new(0));
+    cpu.programmable_field = value.try_into().map_err(|_| ProgramCode::SPECIFICATION)?;
+    Ok(())
+}
+
 /// `STCKE`: stores the time-of-day clock in 16 bytes: the epoch index, the 64-bit
 /// clock, zeros, and the TOD programmable field.
 ///
@@ -123,7 +173,7 @@ fn store_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
 fn store_clock_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     // Keep the exact value of `unique`, because its low bits make it different
     // from all other values.
-    let clock = u128::from(cpu.clock().unique()) << 56;
+    let clock = u128::from(cpu.clock().unique()) << 56 | u128::from(cpu.programmable_field);
     cpu.store_bytes(cpu.operand(op.a2), &clock.to_be_bytes())?;
     cpu.psw.condition = 0;
     Ok(())

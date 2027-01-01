@@ -89,10 +89,13 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `extended-translation-2-enhancement` | 24 |
 | `parsing-enhancement` | 26 |
 | `move-with-optional-specifications` | 27 |
+| `tod-clock-steering` | 28 |
 | `extended-translation-3-enhancement` | 30 |
+| `extract-cpu-time` | 31 |
 | `compare-and-swap-and-store`, `compare-and-swap-and-store-2` | 32 and 33 |
 | `general-instructions-extension` | 34 |
 | `float-extension` | 37 |
+| `program-parameter` | 40 |
 | `float-support-enhancement` | 41 |
 | `decimal-float` | 42 and 43 |
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
@@ -101,17 +104,20 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
 | `local-purging` | 51 |
 | `load-store-on-condition-2` | 53 |
+| `reset-reference-bits-multiple` | 66 |
 | `access-indication` | 75 |
 | `decimal-float-packed` | 80 |
 | `vector` | 129 |
 | `vector-enhancements-1`, `-2` and `-3` | 135, 148 and 198 |
 | `vector-packed-decimal` | 134 |
+| `insert-reference-bits-multiple` | 145 |
 | `vector-packed-decimal-enhancements-1`, `-2` and `-3` | 152, 192 and 199 |
 | `neural-network-assist` | 165 |
+| `bear-enhancement` | 193 |
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
+The `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -495,6 +501,24 @@ The run loop does not examine the timers for each instruction, because it is slo
 An instruction that stores a timer calls `Cpu::yield_to_timer` first. Thus a program does not see an expired timer before the interruption occurs.
 
 When the CPU is in a wait state that an interruption can end, `Processor::run` returns. `Processor::wait_time` then gives the time until the next timer interruption, so that the host thread can sleep.
+
+### Steering of the clock
+
+The feature `tod-clock-steering` contains `PTFF`. The time-of-day clock is the sum of three parts:
+
+- The physical clock. It shows the time of the host, and a program cannot change it.
+- The TOD offset, which is the result of the steering. Each change of a steering rate starts an episode, and the offset changes with the time in the episode.
+- The TOD epoch difference. `SCK` and the function `STO` change it.
+
+If the steering rate is zero, `Clock::now` adds only one number to the host time. Otherwise, it uses a lock and calculates the offset.
+
+The results are different from Hyperion in these cases. The z/Architecture manual gives the correct result:
+
+- A new episode starts immediately. In Hyperion, it starts at the next use of the clock.
+- The function `STO` replaces the TOD epoch difference. In Hyperion, it starts an episode and replaces the TOD offset.
+- A function code that does not exist causes a specification exception. In Hyperion, the condition code is 3 if the code is for a control function.
+
+The function `STOU` has no effect, because this CPU is not in a virtual machine. `LPP` only examines its operand, because this CPU does not measure programs.
 
 ## Current limits
 

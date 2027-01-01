@@ -12,13 +12,13 @@
 use hh_storage::{KeyBlock, StorageKey};
 
 use super::handlers::{CONDITIONAL_KEY, KEY_MULTIPLE, insert_byte, update_key};
-use crate::arch::{Arch, S370};
+use crate::arch::{Arch, S370, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
 use crate::format::{Register, Rr, Rre, RrfC, S};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{One, Two};
-use crate::program::Trap;
+use crate::program::{ProgramCode, Trap};
 use crate::psw::Psw;
 use crate::translation::LARGE_SEGMENTS;
 
@@ -78,6 +78,69 @@ impl<A: Arch> Feature<A> for ConditionalStorageKey {
     }
 
     fn install(&self, _set: &mut Installer<A>) {}
+}
+
+/// The reset-reference-bits-multiple facility: the `RRBM` instruction.
+#[derive(Clone, Copy, Debug)]
+pub struct ResetReferenceBitsMultiple;
+
+impl Feature<ZArch> for ResetReferenceBitsMultiple {
+    fn name(&self) -> &'static str {
+        "reset-reference-bits-multiple"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        &[66]
+    }
+
+    fn install(&self, set: &mut Installer<ZArch>) {
+        set.add(Two(0xB9AE), "RRBM", reference_bits::<true>);
+    }
+}
+
+/// The insert-reference-bits-multiple facility: the `IRBM` instruction.
+#[derive(Clone, Copy, Debug)]
+pub struct InsertReferenceBitsMultiple;
+
+impl Feature<ZArch> for InsertReferenceBitsMultiple {
+    fn name(&self) -> &'static str {
+        "insert-reference-bits-multiple"
+    }
+
+    fn facilities(&self) -> &'static [u16] {
+        &[145]
+    }
+
+    fn install(&self, set: &mut Installer<ZArch>) {
+        set.add(Two(0xB9AC), "IRBM", reference_bits::<false>);
+    }
+}
+
+/// `RRBM`, `IRBM`: puts the reference bits of 64 blocks of 4K into a register. The first
+/// block has the leftmost bit. A block that main storage does not contain has the bit zero.
+///
+/// - `RESET`: true to set the reference bits of the blocks to zero.
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the operands. `r1` receives the bits. `r2` contains the absolute address of a
+///   byte in the 64 blocks.
+fn reference_bits<const RESET: bool>(cpu: &mut Cpu<ZArch>, op: Rre) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let (size, keys) = (cpu.storage().size(), cpu.storage().keys());
+    let address = cpu.address_register(op.r2);
+    if address >= size {
+        return Err(ProgramCode::ADDRESSING.into());
+    }
+    let first = address & !0x3_FFFF;
+    let bits = (0..64).map(|index| first + (index << 12)).fold(0, |bits: u64, block| {
+        let is_set =
+            block < size && keys.get(block, KeyBlock::FourK).bits() & StorageKey::REFERENCE != 0;
+        if RESET && is_set {
+            keys.reset_bits(block, KeyBlock::FourK, StorageKey::REFERENCE);
+        }
+        bits << 1 | u64::from(is_set)
+    });
+    cpu.set_register(op.r1, bits);
+    Ok(())
 }
 
 /// Returns the absolute address of the block for `SSK` or `ISK`.
