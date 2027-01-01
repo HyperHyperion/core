@@ -253,16 +253,8 @@ fn divide<E: Element>(
         match operation(a.element(index), b.element(index)) {
             Some(value) => result = result.with_element(index, value),
             None if ignores_exceptions => {}
-            None => return Err(vector_processing(index, INTEGER_DIVIDE)),
+            None => return Err(Trap::vector_processing(index, INTEGER_DIVIDE)),
         }
     }
     Ok(result)
-}
-
-/// Makes a vector-processing exception.
-///
-/// - `index`: the number of the element.
-/// - `reason`: the number of the exception.
-fn vector_processing(index: usize, reason: u8) -> Trap {
-    Trap { code: ProgramCode::VECTOR_PROCESSING, data: (index as u8) << 4 | reason }
 }

@@ -162,6 +162,20 @@ formats! {
         m5: Register = |i| i.high(4),
     }
 
+    /// Two vector registers, a 12-bit immediate operand and two masks.
+    VriE {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The immediate operand.
+        i3: u16 = |i| i.halfword(2) >> 4,
+        /// The mask that selects the size of the elements.
+        m4: Register = |i| i.high(4),
+        /// The second mask.
+        m5: Register = |i| i.low(3),
+    }
+
     /// Four vector registers and an immediate byte.
     VriK {
         /// The first operand.
@@ -246,9 +260,9 @@ formats! {
         v3: VectorRegister = |i| i.vector(2),
         /// The fourth operand.
         v4: VectorRegister = |i| i.vector(3),
-        /// The mask that selects the size of the elements.
+        /// The first mask.
         m5: Register = |i| i.low(3),
-        /// The second mask.
+        /// The second mask. It can select the size of the elements.
         m6: Register = |i| i.low(2),
     }
 

@@ -9,12 +9,10 @@
 
 //! Handlers that calculate with binary numbers.
 
-use std::cmp::Ordering;
-
 use crate::arch::Arch;
 use crate::cpu::Cpu;
-use crate::float::binary::{self, BinaryFloat, Calculation, Kind, Number};
-use crate::float::{FloatException, FloatOperands, Rounding, ThreeFloatOperands, read_checked};
+use crate::float::binary::{self, BinaryFloat, Calculation, Number};
+use crate::float::{FloatOperands, ThreeFloatOperands, read_checked};
 use crate::format::{Rre, Rx};
 use crate::instruction_set::Handler;
 use crate::program::Trap;
@@ -117,18 +115,9 @@ pub fn compare<A: Arch, F: FloatOperands, S: BinaryFloat, const SIGNAL: bool>(
     cpu: &mut Cpu<A>,
     op: F,
 ) -> Result<(), Trap> {
-    let [first, second] = operands::<A, F, S>(cpu, op)?.map(S::unpack);
-    cpu.psw.condition = match binary::compare(first, second) {
-        Some(Ordering::Equal) => 0,
-        Some(Ordering::Less) => 1,
-        Some(Ordering::Greater) => 2,
-        None => {
-            if SIGNAL || first.is_signaling() || second.is_signaling() {
-                cpu.float_control.signal(FloatException::Invalid)?;
-            }
-            3
-        }
-    };
+    let numbers = operands::<A, F, S>(cpu, op)?;
+    let order = binary::compare_and_signal(&mut cpu.float_control, numbers, SIGNAL)?;
+    cpu.psw.condition = binary::condition_of(order);
     Ok(())
 }
 
@@ -170,17 +159,8 @@ pub fn change_sign<A: Arch, S: BinaryFloat>(
 pub fn test_class<A: Arch, S: BinaryFloat>(cpu: &mut Cpu<A>, op: Rx) -> Result<(), Trap> {
     cpu.require_binary_float()?;
     let number = read_checked::<A, S>(cpu, op.r1)?.unpack();
-    let class = match number.kind {
-        Kind::Zero => 0,
-        Kind::Finite if number.exponent >= S::MIN_EXPONENT => 1,
-        Kind::Finite => 2,
-        Kind::Nan if number.is_signaling() => 5,
-        Kind::Nan => 4,
-        _ => 3,
-    };
-    // Each class has one bit for the plus sign, and then one bit for the minus sign.
-    let bit = 0x800 >> (2 * class + u32::from(number.negative));
-    cpu.psw.condition = u8::from(cpu.address(op.a2) & bit != 0);
+    let is_selected = cpu.address(op.a2) & u64::from(number.class_bit::<S>()) != 0;
+    cpu.psw.condition = is_selected.into();
     Ok(())
 }
 
@@ -197,8 +177,7 @@ impl<A: Arch> Cpu<A> {
         register: crate::format::Register,
         number: Number,
     ) -> Result<(), Trap> {
-        let result = number.round::<S>(&mut self.float_control, Rounding::TowardZero.into(), 0)?;
-        S::pack(result.number).write(self, register);
+        number.pack_exact::<S>(&mut self.float_control)?.write(self, register);
         Ok(())
     }
 }
