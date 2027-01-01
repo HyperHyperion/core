@@ -1,24 +1,44 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/HyperHyperion/.github/main/profile/logo-dark.svg">
+  <img src="https://raw.githubusercontent.com/HyperHyperion/.github/main/profile/logo.svg" alt="HyperHyperion" width="480">
+</picture>
+
 # HyperHyperion
 
-HyperHyperion is a Rust version of the [Hyperion](https://github.com/SDL-Hercules-390/hyperion) mainframe emulator. The project is at an early stage.
+HyperHyperion is a mainframe emulator for System/370, ESA/390 and z/Architecture. It is a Rust version of [Hyperion](https://github.com/SDL-Hercules-390/hyperion), and its main goal is to be faster.
 
-## Download
+## Status
 
-Get the [latest build](https://github.com/HyperHyperion/core/releases/tag/latest) for Linux. It is made from the newest code and is not a stable release.
+The project is in early development. **There is no program to download yet, and HyperHyperion cannot start an operating system.**
+
+| Part | Status |
+| --- | --- |
+| Processor | Most instructions work, in all three architectures |
+| Channels | Work |
+| Card devices, printers, consoles and 3270 terminals | Work |
+| Disks | In progress |
+| Configuration files, operator commands and the emulator program | Planned |
+| Tapes and network devices | Planned |
+
+The next goal is to start MVS 3.8j and run a batch job.
 
 ## Documentation
 
-- [CPU design](docs/CPU.md): how the CPU operates and how to add a CPU feature
-- [Channel design](docs/CHANNELS.md): how channel programs operate and how to add a device
-- [Devices](docs/DEVICES.md): the devices, their options, and how to add a device type
-- [Network](docs/NETWORK.md): how to connect a guest to the network, and the drivers for Windows
-- [Tests](docs/TESTS.md): how to run the tests, and the Hyperion test scripts
-- [Latest builds](docs/BUILDS.md): how the builds from the main branch are made
+For users:
+
+- [Website](https://hyperhyperion.github.io): the user documentation
+- [Devices](docs/DEVICES.md): the devices and their options
+- [Network](docs/NETWORK.md): how to connect a guest to the network
+
+For developers:
+
+- [CPU design](docs/CPU.md)
+- [Channel design](docs/CHANNELS.md)
+- [Tests](docs/TESTS.md)
+- [Builds](docs/BUILDS.md)
 
 ## License
 
-HyperHyperion is translated from Hyperion, and uses the same license: the [Q Public License, version 1.0](LICENSE).
+HyperHyperion is translated from Hyperion, and uses the same license: the [Q Public License, version 1.0](LICENSE). See the [licensing details](docs/LICENSING.md) for more information.
 
 For license questions, contact [Neo-Desktop](https://github.com/Neo-Desktop) on GitHub.
-
-See the [licensing details](docs/LICENSING.md) for more information.
