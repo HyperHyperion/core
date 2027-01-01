@@ -243,6 +243,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hh-channel"
+version = "0.1.0"
+dependencies = [
+ "hh-storage",
+]
+
+[[package]]
 name = "hh-cpu"
 version = "0.1.0"
 dependencies = [
