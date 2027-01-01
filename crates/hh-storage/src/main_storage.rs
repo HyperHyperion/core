@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: QPL-1.0
+// CONFIG.C     (C) Copyright Jan Jaeger, 2000-2012
+//              (C) and others 2013-2023
+// Translated to Rust from config.c, Hyperion commit
+// e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
+
+//! The bytes of guest storage.
+//!
+//! # Concurrent access
+//!
+//! Guest CPUs and channels read and write the same bytes at the same time. Rust
+//! permits this only for atomic operations. Thus this module uses them for all
+//! accesses:
+//!
+//! - An aligned integer uses one atomic operation of its own width. The guest
+//!   architecture makes such an access block-concurrent.
+//! - An integer that is not aligned uses one atomic operation for each byte. The
+//!   guest architecture does not make such an access block-concurrent.
+//!
+//! Loads use `Acquire` order and stores use `Release` order. On x86-64 hosts
+//! these are ordinary move instructions.
+//!
+//! The Rust memory model does not define a race between atomic operations of
+//! different widths at the same address. A guest can cause such a race. The
+//! supported hosts define the result, and it is the result that the guest
+//! architecture permits.
+
+use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
+use std::error::Error;
+use std::fmt;
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
+
+use crate::StorageKeys;
+
+/// The number of bytes in a page frame.
+pub const PAGE_SIZE: u64 = 4096;
+
+/// The access touches an absolute address that storage does not contain.
+///
+/// The CPU changes this error into an addressing exception.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Addressing {
+    /// The first absolute address of the access.
+    pub address: u64,
+}
+
+impl fmt::Display for Addressing {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "no storage at absolute address {:X}", self.address)
+    }
+}
+
+impl Error for Addressing {}
+
+/// The size given for main storage is not a multiple of the page size, or is
+/// zero, or is larger than the host can address.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidSize {
+    /// The size, in bytes.
+    pub size: u64,
+}
+
+impl fmt::Display for InvalidSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes is not a valid main storage size", self.size)
+    }
+}
+
+impl Error for InvalidSize {}
+
+mod sealed {
+    /// The atomic operations for one integer type. Other crates cannot add types.
+    pub trait Access: Sized {
+        /// The number of bytes in the integer.
+        const SIZE: usize;
+
+        /// Loads a big-endian integer.
+        ///
+        /// - `source`: the host address of the first byte.
+        ///
+        /// # Safety
+        ///
+        /// `source` must point to `SIZE` bytes that stay allocated during the
+        /// call, and that other threads change only with atomic operations.
+        unsafe fn load(source: *mut u8) -> Self;
+
+        /// Stores an integer in big-endian order.
+        ///
+        /// - `target`: the host address of the first byte.
+        ///
+        /// # Safety
+        ///
+        /// `target` has the same conditions as `source` in [`Access::load`].
+        unsafe fn store(self, target: *mut u8);
+    }
+}
+
+use sealed::Access;
+
+/// An unsigned integer that guest storage can hold: `u8`, `u16`, `u32` or `u64`.
+pub trait StorageInt: Access + Copy {}
+
+/// Implements [`StorageInt`] for an integer type and its atomic type.
+macro_rules! storage_int {
+    ($($int:ty => $atomic:ty),* $(,)?) => {$(
+        impl StorageInt for $int {}
+
+        impl Access for $int {
+            const SIZE: usize = size_of::<$int>();
+
+            #[inline(always)]
+            unsafe fn load(source: *mut u8) -> Self {
+                let wide = source.cast::<$int>();
+                if wide.is_aligned() {
+                    // SAFETY: The caller guarantees the bytes, and the address is aligned.
+                    return Self::from_be(unsafe { <$atomic>::from_ptr(wide) }.load(Ordering::Acquire));
+                }
+                let mut bytes = [0; size_of::<$int>()];
+                for (offset, byte) in bytes.iter_mut().enumerate() {
+                    // SAFETY: The caller guarantees the bytes, and a byte is always aligned.
+                    *byte = unsafe { AtomicU8::from_ptr(source.add(offset)) }.load(Ordering::Acquire);
+                }
+                Self::from_be_bytes(bytes)
+            }
+
+            #[inline(always)]
+            unsafe fn store(self, target: *mut u8) {
+                let wide = target.cast::<$int>();
+                if wide.is_aligned() {
+                    // SAFETY: The caller guarantees the bytes, and the address is aligned.
+                    unsafe { <$atomic>::from_ptr(wide) }.store(self.to_be(), Ordering::Release);
+                    return;
+                }
+                for (offset, byte) in self.to_be_bytes().into_iter().enumerate() {
+                    // SAFETY: The caller guarantees the bytes, and a byte is always aligned.
+                    unsafe { AtomicU8::from_ptr(target.add(offset)) }.store(byte, Ordering::Release);
+                }
+            }
+        }
+    )*};
+}
+
+storage_int!(u8 => AtomicU8, u16 => AtomicU16, u32 => AtomicU32, u64 => AtomicU64);
+
+/// Guest main storage, with its storage keys.
+pub struct MainStorage {
+    base: NonNull<u8>,
+    layout: Layout,
+    size: u64,
+    keys: StorageKeys,
+}
+
+// SAFETY: `MainStorage` owns its allocation, and changes it only with atomic operations.
+unsafe impl Send for MainStorage {}
+// SAFETY: See `Send`. No method gives a plain reference to the bytes.
+unsafe impl Sync for MainStorage {}
+
+impl MainStorage {
+    /// Makes main storage that contains zeros, with all storage keys zero.
+    ///
+    /// - `size`: the number of bytes. It must be a multiple of [`PAGE_SIZE`].
+    pub fn new(size: u64) -> Result<Self, InvalidSize> {
+        let invalid = InvalidSize { size };
+        if size == 0 || !size.is_multiple_of(PAGE_SIZE) {
+            return Err(invalid);
+        }
+        let host_size = usize::try_from(size).map_err(|_| invalid)?;
+        let layout = Layout::from_size_align(host_size, PAGE_SIZE as usize).map_err(|_| invalid)?;
+        // SAFETY: The size is not zero.
+        let base = unsafe { alloc_zeroed(layout) };
+        let Some(base) = NonNull::new(base) else { handle_alloc_error(layout) };
+        Ok(Self { base, layout, size, keys: StorageKeys::new(size) })
+    }
+
+    /// Returns the number of bytes in main storage.
+    pub fn size(&self) -> u64 {
+        self.size
+    }
+
+    /// Returns the storage keys.
+    pub fn keys(&self) -> &StorageKeys {
+        &self.keys
+    }
+
+    /// Returns the host address of a guest range, if storage contains all of it.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    /// - `length`: the number of bytes.
+    #[inline(always)]
+    fn host(&self, address: u64, length: usize) -> Result<*mut u8, Addressing> {
+        match address.checked_add(length as u64) {
+            Some(end) if end <= self.size => {
+                // SAFETY: The range is in the allocation, so the offset is too.
+                Ok(unsafe { self.base.as_ptr().add(address as usize) })
+            }
+            _ => Err(Addressing { address }),
+        }
+    }
+
+    /// Loads an integer. Guest storage is big-endian.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    #[inline(always)]
+    pub fn load<T: StorageInt>(&self, address: u64) -> Result<T, Addressing> {
+        let source = self.host(address, T::SIZE)?;
+        // SAFETY: `host` checked the range. All accesses to storage are atomic.
+        Ok(unsafe { T::load(source) })
+    }
+
+    /// Stores an integer. Guest storage is big-endian.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    /// - `value`: the integer to store.
+    #[inline(always)]
+    pub fn store<T: StorageInt>(&self, address: u64, value: T) -> Result<(), Addressing> {
+        let target = self.host(address, T::SIZE)?;
+        // SAFETY: `host` checked the range. All accesses to storage are atomic.
+        unsafe { value.store(target) };
+        Ok(())
+    }
+
+    /// Copies bytes out of storage. If it returns an error, it copies nothing.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    /// - `into`: the buffer to fill.
+    pub fn read(&self, address: u64, into: &mut [u8]) -> Result<(), Addressing> {
+        let source = self.host(address, into.len())?;
+        for (offset, byte) in into.iter_mut().enumerate() {
+            // SAFETY: `host` checked the range. All accesses to storage are atomic.
+            *byte = unsafe { u8::load(source.add(offset)) };
+        }
+        Ok(())
+    }
+
+    /// Copies bytes into storage. If it returns an error, it copies nothing.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    /// - `from`: the bytes to copy.
+    pub fn write(&self, address: u64, from: &[u8]) -> Result<(), Addressing> {
+        let target = self.host(address, from.len())?;
+        for (offset, byte) in from.iter().enumerate() {
+            // SAFETY: `host` checked the range. All accesses to storage are atomic.
+            unsafe { byte.store(target.add(offset)) };
+        }
+        Ok(())
+    }
+
+    /// Sets all bytes and all storage keys to zero.
+    pub fn clear(&self) {
+        for offset in (0..self.size as usize).step_by(size_of::<u64>()) {
+            // SAFETY: The size is a multiple of eight, so the range is in the allocation.
+            unsafe { 0u64.store(self.base.as_ptr().add(offset)) };
+        }
+        self.keys.clear();
+    }
+}
+
+impl Drop for MainStorage {
+    /// Releases the allocation.
+    fn drop(&mut self) {
+        // SAFETY: `new` made the allocation with the same layout.
+        unsafe { dealloc(self.base.as_ptr(), self.layout) };
+    }
+}
+
+impl fmt::Debug for MainStorage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MainStorage").field("size", &self.size).finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Makes two pages of storage for a test.
+    fn storage() -> MainStorage {
+        MainStorage::new(2 * PAGE_SIZE).unwrap()
+    }
+
+    #[test]
+    fn size_must_be_whole_pages() {
+        for size in [0, 1, PAGE_SIZE + 8, u64::MAX - PAGE_SIZE + 1] {
+            assert_eq!(MainStorage::new(size).unwrap_err(), InvalidSize { size });
+        }
+        assert_eq!(storage().size(), 8192);
+    }
+
+    #[test]
+    fn integers_are_big_endian_at_every_alignment() {
+        let storage = storage();
+        for address in 0..16 {
+            storage.store(address, 0x0102_0304_0506_0708u64).unwrap();
+            let mut bytes = [0; 8];
+            storage.read(address, &mut bytes).unwrap();
+            assert_eq!(bytes, [1, 2, 3, 4, 5, 6, 7, 8]);
+            assert_eq!(storage.load::<u64>(address), Ok(0x0102_0304_0506_0708));
+            assert_eq!(storage.load::<u32>(address + 1), Ok(0x0203_0405));
+            assert_eq!(storage.load::<u16>(address + 3), Ok(0x0405));
+            assert_eq!(storage.load::<u8>(address + 7), Ok(8));
+        }
+    }
+
+    #[test]
+    fn access_past_the_end_changes_nothing() {
+        let storage = storage();
+        let last = storage.size() - 4;
+        let error = Err(Addressing { address: last });
+        assert_eq!(storage.store(last, u64::MAX), error);
+        assert_eq!(storage.write(last, &[0xFF; 5]), error);
+        assert_eq!(storage.load::<u32>(last), Ok(0));
+        assert!(storage.load::<u8>(storage.size()).is_err());
+        assert!(storage.load::<u64>(u64::MAX - 3).is_err());
+    }
+
+    #[test]
+    fn clear_sets_bytes_and_keys_to_zero() {
+        let storage = storage();
+        storage.write(4090, &[0xFF; 12]).unwrap();
+        storage.keys().set(0, crate::KeyBlock::FourK, crate::StorageKey::new(0xF6));
+        storage.clear();
+        let mut bytes = [1; 12];
+        storage.read(4090, &mut bytes).unwrap();
+        assert_eq!(bytes, [0; 12]);
+        assert_eq!(storage.keys().get(0, crate::KeyBlock::FourK), crate::StorageKey::new(0));
+    }
+
+    #[test]
+    fn aligned_integers_do_not_tear() {
+        let storage = storage();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..50_000 {
+                    storage.store(8, 0u64).unwrap();
+                    storage.store(8, u64::MAX).unwrap();
+                }
+            });
+            for _ in 0..50_000 {
+                let value = storage.load::<u64>(8).unwrap();
+                assert!(value == 0 || value == u64::MAX, "{value:X}");
+            }
+        });
+    }
+}

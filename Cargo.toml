@@ -1,0 +1,33 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "QPL-1.0"
+repository = "https://github.com/HyperHyperion/core"
+publish = false
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "warn"
+
+[profile.release]
+debug = 1
+lto = "fat"
+codegen-units = 1
+
+# The profile for CI tests. It optimizes like a release, but it does not link
+# the whole program as one unit. Thus a test build is faster.
+[profile.ci]
+inherits = "release"
+debug = 0
+lto = false
+codegen-units = 16
+incremental = true
+debug-assertions = true
+overflow-checks = true
