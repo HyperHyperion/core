@@ -43,6 +43,7 @@ pub mod load_store_on_condition_2;
 pub mod long_displacement;
 pub mod message_security;
 pub mod miscellaneous_extensions;
+pub mod mvs_assist;
 pub mod n3_instructions;
 pub mod page_lock;
 pub mod parsing_enhancement;
@@ -115,6 +116,7 @@ pub use miscellaneous_extensions::{
     MiscellaneousExtensions1, MiscellaneousExtensions2, MiscellaneousExtensions3,
     MiscellaneousExtensions4,
 };
+pub use mvs_assist::{AssistState, MvsAssist, MvsAssist370};
 pub use n3_instructions::N3Instructions;
 pub use page_lock::{PageEntry, PageLock};
 pub use parsing_enhancement::ParsingEnhancement;
@@ -157,6 +159,8 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
         (&Timing, true),
         (&StorageKey2K, true),
         (&SignalProcessor, true),
+        (&MvsAssist, true),
+        (&MvsAssist370, true),
         (&StorageKeyExtended, false),
         (&RelativeImmediate, false),
         (&BimodalAddressing, false),
@@ -179,7 +183,7 @@ pub(crate) fn s370() -> Vec<DefaultFeature<S370>> {
 ///
 /// - `wide`: true for z/Architecture. The real ESA/390 machines did not have the
 ///   features that depend on it, but the operator can turn them on.
-fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
+fn modern<A: StackFormat + PageEntry + AssistState>(wide: bool) -> Vec<DefaultFeature<A>> {
     vec![
         (&General, true),
         (&Decimal, true),
@@ -196,6 +200,7 @@ fn modern<A: StackFormat + PageEntry>(wide: bool) -> Vec<DefaultFeature<A>> {
         (&AddressTranslation, true),
         (&BroadcastPurging, true),
         (&PageLock, true),
+        (&MvsAssist, true),
         (&SignalProcessor, true),
         (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),

@@ -55,6 +55,7 @@ cr
 csxtr
 dfp-080-from-packed
 digest
+fix-page
 ifelse
 ilc
 invpsw

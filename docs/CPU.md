@@ -126,7 +126,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 
 Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
-The `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
+The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -711,6 +711,16 @@ cargo run --release -p hh-crypto --example speed
 | `PRNO` with a seed of more than 512 bytes | Writes past the end of a buffer. | Causes a specification exception. |
 | `KMCTR` with the result in the place of the message | Does not move the address of the counters. | Moves the address. |
 | `KM`, `KMC` and others with overlapping operands | Processes one block at a time. | Processes a maximum of 256 bytes at a time. The architecture does not specify the result, unless the operands are at the same address. |
+
+## MVS assists
+
+The `mvs-assist` and `mvs-assist-370` features do frequent work of the MVS control program. The instructions read and change control blocks that the control program made. All architectures have the instructions for the local lock and the CMS lock. Only S/370 has the other instructions.
+
+If an instruction cannot do its work, it branches to a routine of the control program. The control program gives the address of this routine.
+
+- An instruction for a lock makes sure that it can store the locks-held word before it changes the lock. Thus an access exception cannot occur after the lock changes. Hyperion does not always do this.
+- The instructions that release a lock examine the suspend queue and change the lock as one interlocked operation, if the address of the lock is a multiple of eight. Hyperion uses separate operations.
+- The trace instructions examine their operands but make no trace entry. Hyperion operates the same way.
 
 ## Current limits
 
