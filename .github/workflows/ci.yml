@@ -127,6 +127,17 @@ jobs:
           find target/ci -name 'network-*.exe' -printf '%h\0' | xargs -0 -n 1 cp "$RUNNER_TEMP/wintun/bin/amd64/wintun.dll"
           cargo test --profile ci --locked -p hh-host --test network -- --ignored
 
+      - name: Compare the receive methods
+        run: |
+          mkdir -p rate
+          cp "$RUNNER_TEMP/wintun/bin/amd64/wintun.dll" rate/
+          cargo build --profile ci --locked -p hh-host --example receive_rate
+          cp target/ci/examples/receive_rate.exe rate/try-first.exe
+          git apply --ignore-whitespace wait-first.patch
+          cargo build --profile ci --locked -p hh-host --example receive_rate
+          cp target/ci/examples/receive_rate.exe rate/wait-first.exe
+          for i in 1 2 3; do for m in try wait; do echo "$m first"; rate/$m-first.exe; done; done
+
   package:
     name: Package (${{ matrix.target }})
     # Only a merge to main makes a full release build, and only if the tests pass.

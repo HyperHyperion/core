@@ -1,0 +1,28 @@
+diff --git a/crates/hh-host/src/network/mod.rs b/crates/hh-host/src/network/mod.rs
+index 02bd321..42e4801 100644
+--- a/crates/hh-host/src/network/mod.rs
++++ b/crates/hh-host/src/network/mod.rs
+@@ -117,6 +117,11 @@ impl Adapter {
+     ///   and for 18 more bytes if the adapter moves Ethernet frames.
+     pub fn receive(&self, buffer: &mut [u8]) -> io::Result<Option<usize>> {
+         while !self.stopped.load(Ordering::Acquire) {
++            match self.device.wait_readable_intr(&self.stop) {
++                // A signal to the process also has this result.
++                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
++                result => result?,
++            }
+             // Under load, data is usually available. Thus do not wait first, because
+             // that is one more call to the host for each packet.
+             match platform::try_receive(&self.device, buffer) {
+@@ -126,11 +131,6 @@ impl Adapter {
+                 Err(error) if error.kind() == io::ErrorKind::InvalidInput => continue,
+                 result => return result.map(Some),
+             }
+-            match self.device.wait_readable_intr(&self.stop) {
+-                // A signal to the process also has this result.
+-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+-                result => result?,
+-            }
+         }
+         Ok(None)
+     }
