@@ -99,7 +99,7 @@ pub fn no_operation<A: Arch, F: Format>(_cpu: &mut Cpu<A>, _op: F) -> Result<(),
 /// register 15.
 ///
 /// - `first`, `last`: the registers.
-fn registers(first: Register, last: Register) -> impl Iterator<Item = Register> {
+pub fn registers(first: Register, last: Register) -> impl ExactSizeIterator<Item = Register> {
     let count = (last.number().wrapping_sub(first.number()) & 15) + 1;
     (0..count).map(move |offset| Register::new(first.number() + offset))
 }

@@ -18,11 +18,11 @@ use super::handlers::save_return_address;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
-use crate::format::{E, Rr};
+use crate::format::{E, Register, Rr};
 use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::{One, Two};
 use crate::program::{ProgramCode, Trap};
-use crate::psw::AddressMode;
+use crate::psw::{AddressMode, Psw};
 
 /// The change between the 24-bit and the 31-bit address mode.
 #[derive(Clone, Copy, Debug)]
@@ -42,6 +42,19 @@ impl<A: Arch> Feature<A> for BimodalAddressing {
     }
 }
 
+/// Returns the PSW after a branch to the address in a register, which also selects the
+/// address mode. It returns `None` for register 0, because there is then no branch.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `register`: the register.
+fn psw_after_branch<A: Arch>(cpu: &Cpu<A>, register: Register) -> Option<Psw> {
+    (register.index() != 0).then(|| {
+        let mut next = cpu.psw;
+        next.set_target::<A>(cpu.register(register));
+        next
+    })
+}
+
 /// `BSM`: inserts the address mode into a register, and branches with the mode
 /// that a different register contains. Register 0 stops each of the two
 /// functions.
@@ -50,7 +63,10 @@ impl<A: Arch> Feature<A> for BimodalAddressing {
 /// - `op`: the operands.
 fn branch_and_set_mode<A: Arch>(cpu: &mut Cpu<A>, op: Rr) -> Result<(), Trap> {
     // The two operands can be the same register. Thus read it first.
-    let target: u64 = cpu.register(op.r2);
+    let next = psw_after_branch(cpu, op.r2);
+    if let Some(next) = &next {
+        cpu.trace_mode_switch(next)?;
+    }
     if op.r1.index() != 0 {
         let link: u32 = cpu.register(op.r1);
         let link = match cpu.psw.mode() {
@@ -60,8 +76,8 @@ fn branch_and_set_mode<A: Arch>(cpu: &mut Cpu<A>, op: Rr) -> Result<(), Trap> {
         };
         cpu.set_register(op.r1, link);
     }
-    if op.r2.index() != 0 {
-        cpu.branch_and_set_mode(target);
+    if let Some(next) = next {
+        cpu.branch_to(next);
     }
     Ok(())
 }
@@ -72,14 +88,17 @@ fn branch_and_set_mode<A: Arch>(cpu: &mut Cpu<A>, op: Rr) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 fn branch_save_and_set_mode<A: Arch>(cpu: &mut Cpu<A>, op: Rr) -> Result<(), Trap> {
-    let target: u64 = cpu.register(op.r2);
+    let next = psw_after_branch(cpu, op.r2);
+    if let Some(next) = &next {
+        cpu.trace_branch_and_mode(next)?;
+    }
     save_return_address(cpu, op.r1);
     if cpu.psw.mode().is_64_bit() {
         let link: u64 = cpu.register(op.r1);
         cpu.set_register(op.r1, link | 1);
     }
-    if op.r2.index() != 0 {
-        cpu.branch_and_set_mode(target);
+    if let Some(next) = next {
+        cpu.branch_to(next);
     }
     Ok(())
 }
@@ -112,6 +131,9 @@ pub fn set_addressing_mode<A: Arch, const BITS: u8>(cpu: &mut Cpu<A>, _op: E) ->
     if cpu.psw.address & !mode.mask() != 0 {
         return Err(ProgramCode::SPECIFICATION.into());
     }
-    cpu.psw.set_mode(mode);
+    let mut next = cpu.psw;
+    next.set_mode(mode);
+    cpu.trace_mode_switch(&next)?;
+    cpu.psw = next;
     Ok(())
 }

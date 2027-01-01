@@ -55,6 +55,8 @@ impl ProgramCode {
     pub const SPECIAL_OPERATION: Self = Self(0x0013);
     /// A vector instruction found an exception that the program did not mask.
     pub const VECTOR_PROCESSING: Self = Self(0x001B);
+    /// The trace table has no space for a new entry.
+    pub const TRACE_TABLE: Self = Self(0x0016);
     /// An entry of the ASN tables is not correct.
     pub const ASN_TRANSLATION_SPECIFICATION: Self = Self(0x0017);
     /// The operand of a hexadecimal square root is less than zero.

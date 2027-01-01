@@ -424,8 +424,19 @@ impl<A: Arch> Cpu<A> {
     ///   selects the 64-bit mode. Otherwise, the high bit of the low word selects
     ///   the 31-bit mode. S/370 has only the 24-bit mode.
     pub fn branch_and_set_mode(&mut self, address: u64) {
+        let mut next = self.psw;
+        next.set_target::<A>(address);
+        self.branch_to(next);
+    }
+
+    /// Continues at a different instruction with a PSW that the handler prepared. The PSW
+    /// must be valid, and have the same system mask and the same wait state.
+    ///
+    /// - `next`: the PSW after the branch.
+    #[inline(always)]
+    pub(crate) fn branch_to(&mut self, next: Psw) {
         self.breaking_event = self.sequential_address();
-        self.psw.set_target::<A>(address);
+        self.psw = next;
     }
 
     /// Changes the address mode, and continues at a different instruction. This function
@@ -434,11 +445,20 @@ impl<A: Arch> Cpu<A> {
     /// - `address`: the address of the instruction. In the 64-bit mode, all its bits are the
     ///   address. Otherwise, the high bit of the low word selects the 31-bit mode.
     pub fn branch_in_mode(&mut self, address: u64) {
-        if !self.psw.extended {
+        self.branch_to(self.psw_in_mode(address));
+    }
+
+    /// Returns the PSW after [`Cpu::branch_in_mode`].
+    ///
+    /// - `address`: the address of the instruction.
+    pub(crate) fn psw_in_mode(&self, address: u64) -> Psw {
+        let mut next = self.psw;
+        if !next.extended {
             let is_31_bit = A::HAS_31_BIT_MODE && address & 0x8000_0000 != 0;
-            self.psw.set_mode(if is_31_bit { AddressMode::Bits31 } else { AddressMode::Bits24 });
+            next.set_mode(if is_31_bit { AddressMode::Bits31 } else { AddressMode::Bits24 });
         }
-        self.branch(address);
+        next.address = address & next.address_mask;
+        next
     }
 
     /// Returns the address of the next instruction, with bits that tell the address mode.

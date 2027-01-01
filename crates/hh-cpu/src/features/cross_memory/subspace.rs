@@ -54,6 +54,8 @@ pub(super) fn branch_in_subspace_group<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Re
         }
     }
 
+    let next = cpu.psw_in_mode(cpu.register(op.r2));
+    cpu.trace_subspace(token, &next)?;
     cpu.control[1] =
         if is_base { designation } else { Cpu::<A>::merge_subspace(cpu.control[1], &space) };
     // The table already contains the base space and the last subspace.
@@ -66,11 +68,10 @@ pub(super) fn branch_in_subspace_group<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Re
     let primary = cpu.primary_space().space;
     cpu.set_secondary_space(&primary, cpu.uses_instances());
 
-    let target: u64 = cpu.register(op.r2);
     if op.r1.index() != 0 {
         save_return_address(cpu, op.r1);
     }
-    cpu.branch_in_mode(target);
+    cpu.branch_to(next);
     Ok(())
 }
 
@@ -109,6 +110,8 @@ pub(super) fn branch_and_set_authority<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Re
             | u32::from(cpu.psw.key)
             | REDUCED_AUTHORITY
             | if is_problem_state { PROBLEM } else { 0 };
+        let target: u64 = cpu.register(op.r2);
+        cpu.trace_branch_in_mode(target)?;
         let link = if is_64_bit { cpu.psw.address } else { cpu.return_address() };
         unit.words[low] = link as u32;
         if let Some(high) = high {
@@ -118,17 +121,18 @@ pub(super) fn branch_and_set_authority<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Re
         cpu.psw.key = key;
         cpu.control[3] &= !0xFFFF_0000 | u64::from(given);
         cpu.psw.state |= Psw::PROBLEM;
-        cpu.branch_in_mode(cpu.register(op.r2));
+        cpu.branch_in_mode(target);
         return Ok(());
     }
 
+    let address =
+        high.map_or(0, |high| u64::from(unit.words[high]) << 32) | u64::from(unit.words[low]);
+    cpu.trace_branch_in_mode(address)?;
     unit.words[authority] = state & !REDUCED_AUTHORITY;
     cpu.store_dispatchable_unit(&unit, [authority])?;
     if op.r1.index() != 0 {
         save_return_address(cpu, op.r1);
     }
-    let address =
-        high.map_or(0, |high| u64::from(unit.words[high]) << 32) | u64::from(unit.words[low]);
     cpu.branch_in_mode(address);
     cpu.control[3] = cpu.control[3] & !0xFFFF_0000 | u64::from(state & 0xFFFF_0000);
     let mut psw = Psw { key: state as u8 & 0xF0, ..cpu.psw };

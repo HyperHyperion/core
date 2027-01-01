@@ -58,6 +58,8 @@ The files do not contain these conditions.
 
 Random programs with address translation were also compared with Hyperion: approximately 17,000 instructions with random translation tables, access lists, address-space tables, linkage stacks and control registers. They are not in this repository, because each comparison needs a full image of main storage. `translation.rs` and `cross_memory.rs` contain tests of the same functions.
 
+Each program in `cross_memory.rs`, `translation.rs` and `tracing.rs` was also run on Hyperion with the same main storage and registers. The results are the same, except for the differences that are in [CPU.md](CPU.md) and in the tables of this page.
+
 The results are different from Hyperion for these conditions:
 
 | Condition | Hyperion | HyperHyperion |

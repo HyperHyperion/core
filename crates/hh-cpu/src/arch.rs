@@ -18,6 +18,7 @@ use crate::features;
 use crate::linkage_stack::NewEntry;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
+use crate::tracing::TraceControls;
 use crate::translation::{self, Fault, Page};
 
 /// The places of the old and new PSW of one interruption class, as offsets in
@@ -82,6 +83,8 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     /// The control register 0 bits for the protection functions that the
     /// architecture has.
     const PROTECTION_CONTROLS: u64;
+    /// The fields of control register 12 that control the trace table.
+    const TRACING: TraceControls;
     /// The address bits that can be one in the locations that low-address
     /// protection protects.
     const LOW_ADDRESSES: u64 = 0x1FF;
@@ -219,6 +222,8 @@ impl Cr0 {
     pub const FETCH_OVERRIDE: u64 = 0x0200_0000;
     /// Storage-protection override.
     pub const STORAGE_OVERRIDE: u64 = 0x0100_0000;
+    /// `TRACE` uses a fast clock (z/Architecture only).
+    pub const FAST_TRACE_CLOCK: u64 = 0x8000_0000;
     /// The program can use the secondary address space.
     pub const SECONDARY_SPACE: u64 = 0x0400_0000;
     /// The sizes of segments and pages (not z/Architecture).
@@ -269,6 +274,7 @@ impl Arch for S370 {
     // All channel masks are on, and the machine-check logout is at address 512.
     const RESET_CONTROLS: &'static [(usize, u64)] =
         &[RESET_CR0, (2, 0xFFFF_FFFF), RESET_CR14, (15, 512)];
+    const TRACING: TraceControls = TraceControls::NONE;
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::s370()
@@ -338,6 +344,8 @@ impl Arch for Esa390 {
     const PRIVATE_SPACE: u64 = 0x100;
     const BREAKING_EVENT: Option<u64> = None;
     const PROTECTION_CONTROLS: u64 = Cr0::LOW_ADDRESS | Cr0::FETCH_OVERRIDE | Cr0::STORAGE_OVERRIDE;
+    const TRACING: TraceControls =
+        TraceControls { branch: 0x8000_0000, mode: 0, space: 2, explicit: 1, address: 0x7FFF_FFFC };
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::esa390()
@@ -398,6 +406,13 @@ impl Arch for ZArch {
     const PROTECTION_CONTROLS: u64 = Esa390::PROTECTION_CONTROLS;
     // Addresses 0 to 511 and 4096 to 4607.
     const LOW_ADDRESSES: u64 = 0x11FF;
+    const TRACING: TraceControls = TraceControls {
+        branch: 1 << 63,
+        mode: 1 << 62,
+        space: 2,
+        explicit: 1,
+        address: 0x3FFF_FFFF_FFFF_FFFC,
+    };
 
     fn features() -> Vec<DefaultFeature<Self>> {
         features::z_architecture()
