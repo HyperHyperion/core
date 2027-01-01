@@ -10,11 +10,9 @@
 // Translated to Rust from general1.c and general2.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
-//! Translation of long operands.
-//!
-//! This version does not contain the Unicode instructions of the feature. Each of
-//! them causes an operation exception.
+//! Translation of long operands, and conversion between UTF-8 and UTF-16.
 
+use super::handlers::convert_characters;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
@@ -24,8 +22,9 @@ use crate::instruction_set::Opcode::Two;
 use crate::long_operand::{AMOUNT, LengthSize, LongOperand};
 use crate::program::Trap;
 use crate::search::find;
+use crate::unicode::{Utf8, Utf16};
 
-/// Translation of long operands.
+/// Translation of long operands, and conversion between UTF-8 and UTF-16.
 #[derive(Clone, Copy, Debug)]
 pub struct ExtendedTranslation;
 
@@ -36,6 +35,8 @@ impl<A: Arch> Feature<A> for ExtendedTranslation {
 
     fn install(&self, set: &mut Installer<A>) {
         set.add(Two(0xB2A5), "TRE", translate_extended);
+        set.add(Two(0xB2A6), "CU21", convert_characters::<A, Utf16, Utf8>);
+        set.add(Two(0xB2A7), "CU12", convert_characters::<A, Utf8, Utf16>);
     }
 }
 

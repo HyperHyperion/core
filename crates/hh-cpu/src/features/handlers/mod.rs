@@ -18,7 +18,9 @@
 mod bits;
 mod conditional;
 mod double;
+mod long;
 mod reversed;
+mod translation;
 
 use crate::arch::Arch;
 use crate::cpu::Cpu;
@@ -38,7 +40,11 @@ pub use double::{
     divide, divide_logical, divide_single, multiply, multiply_logical, multiply_long,
     multiply_registers,
 };
+pub use long::{compare_long_extended, move_long_extended};
 pub use reversed::{load_reversed, store_reversed};
+pub use translation::{
+    convert_characters, find_function, translate_and_test, translate_characters,
+};
 
 /// `LA`, `LAY`: writes the operand address to a register.
 ///

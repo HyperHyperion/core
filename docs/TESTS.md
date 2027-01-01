@@ -17,7 +17,14 @@ cargo test
 
 ## Results from Hyperion
 
-The file `crates/hh-cpu/tests/data/integer.txt` contains approximately 970 instructions with random operands, and the results that Hyperion gave for them. It includes each integer instruction that Hyperion and HyperHyperion both have, except those that need a special test program. The test `hyperion.rs` executes each instruction and compares the registers, the condition code, the storage and the exceptions.
+The directory `crates/hh-cpu/tests/data` contains instructions with random operands, and the results that Hyperion gave for them:
+
+| File | Contents |
+| --- | --- |
+| `integer.txt` | Approximately 970 integer instructions. |
+| `characters.txt` | Approximately 220 instructions that convert, move, compare and pack characters. |
+
+The files do not include instructions that need a special test program or a large table in storage. The test `hyperion.rs` executes each instruction and compares the registers, the condition code, the storage and the exceptions.
 
 The results are different from Hyperion for these conditions. In each of them, Hyperion does not do what the Principles of Operation tells it to do:
 
@@ -25,8 +32,13 @@ The results are different from Hyperion for these conditions. In each of them, H
 | --- | --- | --- |
 | `SLA`, `SLAK` | The shift count is more than 31. | Shifts by the count minus 32. |
 | `RISBHG`, `RISBLG` | The first bit number is more than the last bit number. | Also changes the other half of the register. |
+| `CU12`, `CU21` | The mask turns on the full examination. | Accepts some incorrect characters that start with `EF`, and rejects the low surrogates `DF01` to `DFFF`. |
+| `CU24` | The source contains a surrogate pair. | Reads the high surrogate again in the place of the low surrogate. |
+| `CU41` | The character is from `80` to `7FF`, or from `DC00` to `DCFF`. | Writes incorrect bytes, or stops with condition code 2. |
 
-The file does not contain these conditions.
+The two programs can also process a different number of bytes before they set condition code 3. The Principles of Operation permits this.
+
+The files do not contain these conditions.
 
 ## Hyperion test scripts
 

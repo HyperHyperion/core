@@ -36,6 +36,7 @@ mod program;
 mod psw;
 pub mod search;
 mod timer;
+pub mod unicode;
 
 pub use arch::{Arch, Cr0, Esa390, PswSlots, S370, ZArch};
 pub use cpu::Cpu;

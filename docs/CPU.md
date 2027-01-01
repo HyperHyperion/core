@@ -75,11 +75,18 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | Feature | Facility bit |
 | --- | --- |
 | `n3-instructions` (also in ESA/390) | 0 |
+| `extended-translation-2` (also in ESA/390) | 16 |
 | `extended-immediate` | 21 |
+| `extended-translation-3` | 22 |
+| `extended-translation-2-enhancement` | 24 |
+| `parsing-enhancement` | 26 |
+| `extended-translation-3-enhancement` | 30 |
 | `general-instructions-extension` | 34 |
 | `distinct-operands`, `high-word`, `load-store-on-condition`, `population-count`, `interlocked-access-1` | 45 |
 | `miscellaneous-instruction-extensions-1` to `-4` | 49, 58, 61 and 84 |
 | `load-store-on-condition-2` | 53 |
+
+The two enhancement features contain no instructions. They only report their facility bits. The instructions of the other extended-translation features examine these bits with `InstructionSet::has_facility`, and use their mask only if the bit is on.
 
 Five features have facility bit 45. `interlocked-access-1` needs the other four, and reports the bit. Thus the guest sees the bit only if all five are on.
 
@@ -109,7 +116,9 @@ Handlers for other groups of instructions are in `features/handlers`:
 | `bits.rs` | Shifts, rotations, and operations on selected bits. |
 | `conditional.rs` | Instructions that compare and then branch or trap, and loads and stores on a condition. |
 | `double.rs` | Multiplication and division with a pair of registers. |
+| `long.rs` | Moves and comparisons of long operands with condition code 3. |
 | `reversed.rs` | Loads and stores with the low byte first. |
+| `translation.rs` | Instructions that change or find characters with a table, and the Unicode conversions. |
 
 Obey these rules:
 
@@ -128,6 +137,12 @@ Some instructions have operands of many megabytes, for example `MVCL`. Their han
 Thus the registers are always correct when an exception occurs, and an interruption does not wait for a long operand.
 
 The string instructions (`MVST`, `CLST` and `SRST`) stop at the end of a page, as in Hyperion, because Hyperion's tests examine the number of bytes.
+
+## Unicode conversions
+
+`unicode.rs` contains the encodings. Each encoding is a type that implements the `Encoding` trait: `Utf8`, `Utf16` and `Utf32`. One handler, `convert_characters`, executes all six instructions. For example, `CU12` is `convert_characters::<A, Utf8, Utf16>`.
+
+The function `convert` examines 16 code units together. If each of them is a full character in the two encodings, the host converts them with vector instructions. If not, the function converts these characters one at a time. Plain text uses the fast procedure.
 
 ## Host vector instructions
 
@@ -159,7 +174,7 @@ When the CPU is in a wait state that an interruption can end, `Processor::run` r
 - The clock comparator, the CPU timer and the interval timer cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
 - `SSKE` ignores its mask, because the facilities that use it are not installed.
 - The CPU does not use access registers to select an address space, because it does not translate addresses.
-- The `general`, `control`, `extended-translation`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
+- The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed
 

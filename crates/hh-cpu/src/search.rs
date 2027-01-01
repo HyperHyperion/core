@@ -3,10 +3,10 @@
 //! Searches in byte buffers, for which the compiler makes vector instructions.
 //!
 //! A loop that stops at the first match does not become vector instructions. Thus
-//! these functions first examine groups of bytes, and do not stop in a group. Then
-//! they look for the exact byte in the group that contains it.
+//! these functions first examine groups of elements, and do not stop in a group. Then
+//! they look for the exact element in the group that contains it.
 
-/// The number of bytes in a group.
+/// The number of elements in a group.
 const GROUP: usize = 32;
 
 /// Returns the index of the first byte that passes a test.
@@ -18,12 +18,13 @@ pub fn find(bytes: &[u8], test: impl Fn(u8) -> bool + Copy) -> Option<usize> {
     find_pair(bytes, bytes, |byte, _| test(byte))
 }
 
-/// Returns the first index at which the bytes of two buffers pass a test.
+/// Returns the first index at which the elements of two buffers pass a test.
 ///
+/// - `T`: the type of the elements. Usually this is a byte.
 /// - `a`, `b`: the buffers. They have the same length.
 /// - `test`: the test. It must not have a branch, or the search is slow.
 #[inline]
-pub fn find_pair(a: &[u8], b: &[u8], test: impl Fn(u8, u8) -> bool + Copy) -> Option<usize> {
+pub fn find_pair<T: Copy>(a: &[T], b: &[T], test: impl Fn(T, T) -> bool + Copy) -> Option<usize> {
     let (a_groups, _) = a.as_chunks::<GROUP>();
     let (b_groups, _) = b.as_chunks::<GROUP>();
     let without_match = a_groups

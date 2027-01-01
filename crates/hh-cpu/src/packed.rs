@@ -11,8 +11,12 @@
 
 use crate::program::{ProgramCode, Trap};
 
+/// The signs of a number that is zero or more.
+pub const PLUS_SIGNS: [u8; 4] = [0x0A, 0x0C, 0x0E, 0x0F];
+/// The signs of a number that is less than zero.
+pub const MINUS_SIGNS: [u8; 2] = [0x0B, 0x0D];
 /// The sign that the CPU writes for a number that is zero or more.
-const PLUS: u8 = 0x0C;
+pub const PLUS: u8 = 0x0C;
 /// The sign that the CPU writes for a number that is less than zero.
 const MINUS: u8 = 0x0D;
 
@@ -30,9 +34,9 @@ pub fn to_integer(packed: &[u8]) -> Result<i128, Trap> {
         magnitude = magnitude * 10 + i128::from(digit);
     }
     match packed[packed.len() - 1] & 0x0F {
-        0..=9 => Err(ProgramCode::DATA.into()),
-        0x0B | MINUS => Ok(-magnitude),
-        _ => Ok(magnitude),
+        sign if PLUS_SIGNS.contains(&sign) => Ok(magnitude),
+        sign if MINUS_SIGNS.contains(&sign) => Ok(-magnitude),
+        _ => Err(ProgramCode::DATA.into()),
     }
 }
 

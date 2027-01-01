@@ -216,12 +216,20 @@ impl<A: Arch> Cpu<A> {
         Ok(Span { first, first_length, second })
     }
 
+    /// Returns the number of bytes from the start of its block to an address.
+    ///
+    /// - `address`: the logical address.
+    #[inline(always)]
+    pub fn block_offset(&self, address: u64) -> u64 {
+        address % Self::BLOCK_SIZE
+    }
+
     /// Returns the number of bytes from an address to the end of its block.
     ///
     /// - `address`: the logical address.
     #[inline(always)]
     pub fn block_remainder(&self, address: u64) -> u64 {
-        Self::BLOCK_SIZE - address % Self::BLOCK_SIZE
+        Self::BLOCK_SIZE - self.block_offset(address)
     }
 
     /// Returns true if an operand is in one block.
