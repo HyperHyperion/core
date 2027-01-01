@@ -5,6 +5,7 @@ HyperHyperion is a Rust version of the [Hyperion](https://github.com/SDL-Hercule
 ## Documentation
 
 - [CPU design](docs/CPU.md): how the CPU operates and how to add a CPU feature
+- [Latest builds](docs/BUILDS.md): how the builds from the main branch are made
 
 ## License
 
