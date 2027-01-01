@@ -27,6 +27,7 @@ The directory `crates/hh-cpu/tests/data` contains instructions with random opera
 | `hexadecimal_float.txt` | Approximately 470 hexadecimal floating-point instructions. |
 | `integer.txt` | Approximately 970 integer instructions. |
 | `characters.txt` | Approximately 220 instructions that convert, move, compare and pack characters. |
+| `vector_decimal.txt` | Approximately 630 vector instructions for packed decimal numbers and neural networks. |
 | `vector_float.txt` | Approximately 580 vector floating-point instructions. |
 | `vector.txt` | Approximately 640 integer vector instructions. |
 | `locked.txt` | 100 `PLO` and `CSST` instructions. |

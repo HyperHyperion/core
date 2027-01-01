@@ -12,12 +12,20 @@
 //! The lists in this file contain the operations for one element. See
 //! [`vector`](crate::vector) for the code that applies them to all elements.
 
+mod decimal;
 mod float;
 mod integer;
+mod neural;
 mod permute;
 mod shift;
 mod storage;
 mod string;
+
+pub use decimal::{
+    VectorPackedDecimal, VectorPackedDecimalEnhancements1, VectorPackedDecimalEnhancements2,
+    VectorPackedDecimalEnhancements3,
+};
+pub use neural::NeuralNetworkAssist;
 
 use crate::arch::ZArch;
 use crate::cpu::Cpu;

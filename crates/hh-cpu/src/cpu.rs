@@ -319,10 +319,17 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub fn complete<W>(&mut self, outcome: Outcome<W>) -> Result<(), Trap> {
         self.psw.condition = outcome.condition;
-        if outcome.overflow && self.psw.program_mask & Psw::FIXED_POINT_OVERFLOW != 0 {
-            return Err(ProgramCode::FIXED_POINT_OVERFLOW.into());
-        }
-        Ok(())
+        self.trap_if(outcome.overflow, Psw::FIXED_POINT_OVERFLOW, ProgramCode::FIXED_POINT_OVERFLOW)
+    }
+
+    /// Causes an interruption for an exception that the program mask can ignore.
+    ///
+    /// - `exception`: true if the exception occurred.
+    /// - `mask`: the bit of the program mask that permits the interruption.
+    /// - `code`: the program interruption code.
+    #[inline(always)]
+    pub fn trap_if(&self, exception: bool, mask: u8, code: ProgramCode) -> Result<(), Trap> {
+        if exception && self.psw.program_mask & mask != 0 { Err(code.into()) } else { Ok(()) }
     }
 
     /// Calculates an operand address.

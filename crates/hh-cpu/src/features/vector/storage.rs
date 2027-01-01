@@ -11,7 +11,7 @@
 //! Instructions that copy between storage and the vector registers.
 
 use super::{C, ENHANCEMENTS_1};
-use crate::format::{Address, Register, RxeM, VectorRegister, VrsA, VrsB, Vrv, Vrx};
+use crate::format::{Address, Register, RxeM, VectorRegister, VrsA, VrsB, VrsD, Vrv, Vrx, Vsi};
 use crate::instruction_set::Opcode;
 use crate::operand::Operand;
 use crate::program::Trap;
@@ -99,6 +99,27 @@ pub fn install(set: &mut VectorInstaller<'_>) {
 
     // This instruction does not use a vector register. Thus it is always permitted.
     set.0.add(Opcode::Six(0xE7, 0x27), "LCBB", load_count);
+}
+
+/// Adds the instructions of the vector packed-decimal facility. They load and store the right
+/// part of a vector.
+///
+/// - `set`: receives the instructions.
+pub fn install_rightmost(set: &mut VectorInstaller<'_>) {
+    set.add(0xE635, "VLRL", |cpu: &mut C, op: Vsi| {
+        require(op.i3 <= 15)?;
+        load_right(cpu, op.v1, op.a2, usize::from(op.i3) + 1)
+    });
+    set.add(0xE637, "VLRLR", |cpu: &mut C, op: VrsD| {
+        load_right(cpu, op.v1, op.a2, length_of_highest(cpu, op.r3))
+    });
+    set.add(0xE63D, "VSTRL", |cpu: &mut C, op: Vsi| {
+        require(op.i3 <= 15)?;
+        store_right(cpu, op.v1, op.a2, usize::from(op.i3) + 1)
+    });
+    set.add(0xE63F, "VSTRLR", |cpu: &mut C, op: VrsD| {
+        store_right(cpu, op.v1, op.a2, length_of_highest(cpu, op.r3))
+    });
 }
 
 /// Adds the instructions of the second vector-enhancements facility. They load and store
@@ -285,6 +306,34 @@ fn load_left(
     cpu.fetch_bytes(cpu.operand(address), &mut bytes[..length])?;
     cpu.set_vector(register, Vector::from_bits(u128::from_be_bytes(bytes)));
     Ok(())
+}
+
+/// Loads the right bytes of a vector register. The other bytes become zero.
+///
+/// - `cpu`, `register`, `address`, `length`: see [`load_left`].
+fn load_right(
+    cpu: &mut C,
+    register: VectorRegister,
+    address: Address,
+    length: usize,
+) -> Result<(), Trap> {
+    let mut bytes = [0; 16];
+    cpu.fetch_bytes(cpu.operand(address), &mut bytes[16 - length..])?;
+    cpu.set_vector(register, Vector::from_bits(u128::from_be_bytes(bytes)));
+    Ok(())
+}
+
+/// Stores the right bytes of a vector register.
+///
+/// - `cpu`, `register`, `address`, `length`: see [`load_left`].
+fn store_right(
+    cpu: &mut C,
+    register: VectorRegister,
+    address: Address,
+    length: usize,
+) -> Result<(), Trap> {
+    let bytes = cpu.vector(register).bits().to_be_bytes();
+    cpu.store_bytes(cpu.operand(address), &bytes[16 - length..])
 }
 
 /// `LCBB`: puts the number of bytes that `VLBB` loads into a general register.

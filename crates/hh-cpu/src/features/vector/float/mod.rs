@@ -148,14 +148,14 @@ fn set_elements<E: Element>(
 ///
 /// - `trap`: the data exception.
 /// - `index`: the number of the element.
-fn at_element(trap: Trap, index: usize) -> Trap {
+pub(super) fn at_element(trap: Trap, index: usize) -> Trap {
     debug_assert_eq!(trap.code, ProgramCode::DATA);
     // The left bit that is one shows the IEEE exception. 1 is an invalid operation, and 5 is
     // an inexact result.
     Trap::vector_processing(index, trap.data.leading_zeros() as u8 + 1)
 }
 
-/// Returns the vector that [``condition_of_mask`](super::integer::condition_of_mask) examines.
+/// Returns the vector that [`condition_of_mask`](super::integer::condition_of_mask) examines.
 ///
 /// - `E`: the type of the elements.
 /// - `mask`: a vector in which each element is a true or false value.

@@ -53,6 +53,28 @@ impl Instruction {
         let high = self.byte(4) >> (3 - field) & 1;
         VectorRegister::new(high << 4 | low.number())
     }
+
+    /// Returns a vector register from the high half of byte 4. Its high bit is the last bit of this
+    /// byte.
+    #[inline(always)]
+    const fn last_vector(self) -> VectorRegister {
+        VectorRegister::new((self.byte(4) & 1) << 4 | self.high(4).number())
+    }
+
+    /// Returns the immediate byte that is in two halves: the low half of byte 3, and the high
+    /// half of byte 4.
+    #[inline(always)]
+    const fn middle_byte(self) -> u8 {
+        self.low(3).number() << 4 | self.high(4).number()
+    }
+
+    /// Returns the immediate halfword that ends before the register bits in byte 4.
+    #[inline(always)]
+    const fn middle_halfword(self) -> u16 {
+        (self.low(2).number() as u16) << 12
+            | (self.byte(3) as u16) << 4
+            | self.high(4).number() as u16
+    }
 }
 
 formats! {
@@ -176,6 +198,68 @@ formats! {
         m5: Register = |i| i.low(3),
     }
 
+    /// Three vector registers, a mask and an immediate byte.
+    VriF {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The third operand.
+        v3: VectorRegister = |i| i.vector(2),
+        /// The immediate byte.
+        i4: u8 = |i| i.middle_byte(),
+        /// The mask.
+        m5: Register = |i| i.high(3),
+    }
+
+    /// Two vector registers, two immediate bytes and a mask.
+    VriG {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The first immediate byte.
+        i3: u8 = |i| i.middle_byte(),
+        /// The second immediate byte.
+        i4: u8 = |i| i.byte(2),
+        /// The mask.
+        m5: Register = |i| i.high(3),
+    }
+
+    /// A vector register, a 16-bit immediate operand and four immediate bits.
+    VriH {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The immediate operand.
+        i2: u16 = |i| i.halfword(2),
+        /// The immediate bits.
+        i3: u8 = |i| i.high(4).number(),
+    }
+
+    /// A vector register, a general register, an immediate byte and a mask.
+    VriI {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        r2: Register = |i| i.low(1),
+        /// The immediate byte.
+        i3: u8 = |i| i.middle_byte(),
+        /// The mask.
+        m4: Register = |i| i.high(3),
+    }
+
+    /// Two vector registers, an immediate byte and a mask.
+    VriJ {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The immediate byte.
+        i3: u8 = |i| i.middle_byte(),
+        /// The mask.
+        m4: Register = |i| i.high(3),
+    }
+
     /// Four vector registers and an immediate byte.
     VriK {
         /// The first operand.
@@ -188,6 +272,16 @@ formats! {
         v4: VectorRegister = |i| i.vector(3),
         /// The immediate byte.
         i5: u8 = |i| i.byte(3),
+    }
+
+    /// Two vector registers and a 16-bit immediate operand.
+    VriL {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(1),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(2),
+        /// The immediate operand.
+        i3: u16 = |i| i.middle_halfword(),
     }
 
     /// Two vector registers and three masks.
@@ -274,6 +368,78 @@ formats! {
         r2: Register = |i| i.low(1),
         /// The third operand.
         r3: Register = |i| i.high(2),
+    }
+
+    /// A vector register and a 16-bit immediate operand.
+    VrrG {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(1),
+        /// The immediate operand.
+        i2: u16 = |i| i.middle_halfword(),
+    }
+
+    /// Two vector registers and a mask, without a register for a result.
+    VrrH {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(1),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(2),
+        /// The mask.
+        m3: Register = |i| i.high(3),
+    }
+
+    /// A general register, a vector register and two masks.
+    VrrI {
+        /// The first operand.
+        r1: Register = |i| i.high(1),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The first mask.
+        m3: Register = |i| i.high(3),
+        /// The second mask.
+        m4: Register = |i| i.low(3),
+    }
+
+    /// Three vector registers and a mask.
+    VrrJ {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The third operand.
+        v3: VectorRegister = |i| i.vector(2),
+        /// The mask.
+        m4: Register = |i| i.high(3),
+    }
+
+    /// Two vector registers and a mask.
+    VrrK {
+        /// The first operand.
+        v1: VectorRegister = |i| i.vector(0),
+        /// The second operand.
+        v2: VectorRegister = |i| i.vector(1),
+        /// The mask.
+        m3: Register = |i| i.high(3),
+    }
+
+    /// A vector register, an address, and a general register with the length.
+    VrsD {
+        /// The first operand.
+        v1: VectorRegister = |i| i.last_vector(),
+        /// The address of the second operand.
+        a2: Address = |i| i.base::<false>(),
+        /// The third operand.
+        r3: Register = |i| i.low(1),
+    }
+
+    /// A vector register, an address and an immediate byte.
+    Vsi {
+        /// The first operand.
+        v1: VectorRegister = |i| i.last_vector(),
+        /// The address of the second operand.
+        a2: Address = |i| i.base::<false>(),
+        /// The immediate byte.
+        i3: u8 = |i| i.byte(1),
     }
 }
 

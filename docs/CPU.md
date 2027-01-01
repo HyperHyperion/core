@@ -105,8 +105,11 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `decimal-float-packed` | 80 |
 | `vector` | 129 |
 | `vector-enhancements-1`, `-2` and `-3` | 135, 148 and 198 |
+| `vector-packed-decimal` | 134 |
+| `vector-packed-decimal-enhancements-1`, `-2` and `-3` | 152, 192 and 199 |
+| `neural-network-assist` | 165 |
 
-Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging` and `access-indication`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
+Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
 
 The `decimal`, `compression`, `perform-locked-operation` and `dat-enhancement-2` features have no facility bit.
 
@@ -280,6 +283,13 @@ The line contains the operation code, the mnemonic, the types of the elements an
 | `float/compare.rs` | Comparisons of floating-point numbers, and tests of their classes. |
 | `float/convert.rs` | Changes of the size, and conversions between integers and floating-point numbers. |
 | `float/select.rs` | The larger and the smaller number, with the rules of each programming language. |
+| `decimal/mod.rs` | The controls and the results that all packed-decimal instructions have. |
+| `decimal/arithmetic.rs` | Calculations with packed decimal numbers, and shifts of their digits. |
+| `decimal/convert.rs` | Conversions between binary integers and packed decimal numbers. |
+| `decimal/inspect.rs` | Comparisons and tests of packed and zoned numbers, and changes of their signs. |
+| `decimal/zoned.rs` | Conversions between packed and zoned numbers. |
+| `decimal/hexadecimal.rs` | Conversions between packed and hexadecimal floating-point numbers. |
+| `neural.rs` | The query function of `NNPA`, and conversions of its 16-bit numbers. |
 
 Obey these rules:
 
@@ -294,6 +304,18 @@ An element has the same result as the instruction for one number, and the code o
 `set_elements` in `features/vector/float/mod.rs` obeys these rules. It gives a copy of the floating-point-control register to the operation of each element, and writes the results only if all elements are correct.
 
 If the host can calculate the results, `all_on_host` in `arithmetic.rs` processes all elements together, and the compiler makes vector instructions of the host. The conditions are the same as for one number. If one result is possibly not correct, the CPU calculates all elements again with the exact method.
+
+### Packed decimal numbers in vectors
+
+A register contains one number with 31 digits and a sign. The type `Packed` of the `decimal` feature contains it, and does the additions, divisions and comparisons. The type `LongPacked` has 64 digits, and contains results that are too long for a register, for example a product.
+
+The type `Control` contains the number of digits in the result, the mask, and the bit that ignores an overflow. `Control::complete` writes each result. It removes the digits that do not fit, selects the sign, sets the condition code, and causes the interruption.
+
+### Numbers for neural networks
+
+The CPU can convert numbers to and from the 16-bit format that `NNPA` uses. It does not do calculations with tensors, and `NNPA` reports this to the program. Hyperion has the same functions.
+
+Each conversion has two functions. The function with `ordinary` in its name is correct for normal numbers and for zero. It has no branches, so the host converts all elements together. If one element is different, the CPU calculates all elements again with the other function, which also finds the exceptions. This makes the conversion of 8 normal numbers from 16 to 16 bits approximately eight times as fast.
 
 ### Differences from Hyperion
 
@@ -320,8 +342,20 @@ These instructions follow the architecture, and thus the results are different f
 | `VFMAX`, `VFMIN` with `M6` = 8 | Do not ignore the signs of two finite numbers. |
 | `VFMAX`, `VFMIN` with `M6` = 9 to 12 | Keep the sign of the result. The correct sign is plus. |
 | `VFMAX` with `M6` = 3 | Gives the smaller number for a negative number and minus zero. |
+| `VAP`, `VSP`, `VCP`, `VDP` and others | Use zero as the operand if the instruction makes its sign positive, and the sign code is not valid. |
+| `VPSOP` | Uses the sign in vector register 1, and not the sign of the operand. |
+| `VPSOP` | Can find an overflow incorrectly if the number has one digit more or less than the result. |
+| `VSRP` | Shifts to the left if the program wants a shift of 49 to 64 digits to the right. |
+| `VSRP` | Does not report an overflow for a shift of more than 31 digits to the left. |
+| `VPKZR` | Causes the fixed-point-overflow interruption. The correct one is the decimal-overflow interruption. |
+| `VCVD`, `VCVDG`, `VCVDQ` | Keep a minus sign if only the digits that do not fit are not zero. |
+| `VCVB`, `VCVBG` | Report an overflow for a negative zero. |
+| `VCSPH` | Loses digits of large and small numbers. |
+| `VTP`, `VTZ` | Do not examine all digits for some lengths, and use incorrect bytes for a separate sign. |
+| `VCNF`, `VCRNF` | Do not report the exception for a number that becomes too large when it is rounded, and for the magnitude 2^-31. |
+| `VCNF`, `VCFN` and others | Put the vector-exception code into the floating-point-control register without an interruption. |
 
-Three Hyperion scripts contain the incorrect results, and thus do not pass: `zvector-e7-01-MinMaxAvg`, `zvector-e7-09-multiply` and `zvector-e7-10-multiplyAdd`.
+Five Hyperion scripts contain the incorrect results, and thus do not pass: `zvector-e6-20-NNPconvert`, `zvector-e6-21-VCRNF`, `zvector-e7-01-MinMaxAvg`, `zvector-e7-09-multiply` and `zvector-e7-10-multiplyAdd`.
 
 ## Address translation
 
