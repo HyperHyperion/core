@@ -81,6 +81,13 @@ impl<'a> Argument<'a> {
         (1..).zip(arguments).skip(skip).map(|(position, text)| Self { position, text })
     }
 
+    /// Returns true if the argument is a word. Lowercase and uppercase letters are the same.
+    ///
+    /// - `word`: the word.
+    pub(crate) fn is(self, word: &str) -> bool {
+        self.text.eq_ignore_ascii_case(word)
+    }
+
     /// Returns the value of an argument such as `lpp=66`. The result is `None` if the name is
     /// different.
     ///

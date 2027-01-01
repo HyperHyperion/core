@@ -11,6 +11,7 @@ pub mod card_reader;
 pub mod carriage;
 pub mod output;
 pub mod printer;
+pub mod terminal;
 pub mod typewriter;
 
 /// The number of columns in a card.

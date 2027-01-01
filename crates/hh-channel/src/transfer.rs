@@ -140,6 +140,26 @@ impl<'a> Transfer<'a> {
         self.transfer(Buffer::Fetch(data))
     }
 
+    /// Gets all data of the program for the device.
+    ///
+    /// - `limit`: the largest number of bytes. The command does not use the other bytes.
+    pub fn take_all(&mut self, limit: usize) -> Vec<u8> {
+        let mut data = Vec::new();
+        while data.len() < limit {
+            let start = data.len();
+            // If the command word has no more bytes, one byte examines if the data chain has
+            // another command word.
+            let part = self.remaining().clamp(1, limit - start);
+            data.resize(start + part, 0);
+            let count = self.take(&mut data[start..]);
+            data.truncate(start + count);
+            if count < part {
+                break;
+            }
+        }
+        data
+    }
+
     /// Moves data, and returns the number of bytes that it moved.
     ///
     /// - `data`: the buffer of the device.

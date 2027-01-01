@@ -5,6 +5,7 @@
 //! Only this crate calls the host. Thus the other crates are the same on all
 //! hosts.
 
+pub mod acceptor;
 pub mod network;
 pub mod program;
 pub mod socket;

@@ -3,8 +3,9 @@
 //! Tests of the console typewriter.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use hh_devices::typewriter::{Station, Typewriter};
+use hh_devices::typewriter::{Input, Station, Typewriter, WindowTypewriter};
 
 use crate::guest;
 
@@ -29,24 +30,27 @@ impl Station for Window {
 #[test]
 fn a_line_waits_until_the_program_reads_it() {
     let window = Window::default();
-    let typewriter = Typewriter::new(Box::new(window.clone()), true, Default::default());
+    let typewriter = WindowTypewriter::new(Box::new(window.clone()), true, Default::default());
     assert!(typewriter.enter("old"));
     assert!(typewriter.enter("new\t\u{20AC}"));
-    assert_eq!(typewriter.take_line(), Some(guest("new  ")));
-    typewriter.begin_input();
+    let read = || typewriter.wait_for_input(Duration::ZERO).unwrap();
+    assert_eq!(read(), Some(Input::Data(guest("new  "))));
+    typewriter.ask().unwrap();
     assert_eq!(*window.0.lock().unwrap(), ["?"]);
-    assert_eq!(typewriter.take_line(), None);
+    assert_eq!(read(), None);
     assert!(!typewriter.enter("text"), "the program waits for the line");
-    typewriter.end_input();
-    assert_eq!(typewriter.take_line(), Some(guest("text")));
+    assert_eq!(read(), Some(Input::Data(guest("text"))));
+    typewriter.ask().unwrap();
+    typewriter.end_use();
+    assert!(typewriter.enter("next"), "the channel program ended");
 }
 
 #[test]
 fn the_text_can_have_more_lines() {
     let window = Window::default();
-    let typewriter = Typewriter::new(Box::new(window.clone()), false, Default::default());
-    typewriter.print(&mut guest("one\r\ntwo\n\nlast\u{7}"));
-    typewriter.ring();
-    typewriter.begin_input();
+    let typewriter = WindowTypewriter::new(Box::new(window.clone()), false, Default::default());
+    typewriter.print(&mut guest("one\r\ntwo\n\nlast\u{7}"), true).unwrap();
+    typewriter.ring().unwrap();
+    typewriter.ask().unwrap();
     assert_eq!(*window.0.lock().unwrap(), ["one", "two", "", "last ", "!"]);
 }

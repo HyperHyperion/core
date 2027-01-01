@@ -7,28 +7,26 @@
 //! that are part of the program.
 
 // A program that does not have all device types does not use all helper functions.
-#[cfg_attr(
-    not(all(
-        feature = "card-punch",
-        feature = "card-reader",
-        feature = "printer",
-        feature = "typewriter"
-    )),
-    allow(dead_code)
-)]
+#[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
 mod arguments;
 #[cfg(feature = "card-punch")]
 mod card_punch;
 #[cfg(feature = "card-reader")]
 mod card_reader;
+#[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
 mod device;
+#[cfg(feature = "display")]
+mod display;
 #[cfg(feature = "printer")]
 mod printer;
+#[cfg(any(feature = "display", feature = "typewriter"))]
+mod terminal;
 #[cfg(feature = "typewriter")]
 mod typewriter;
 
 pub use arguments::ConfigurationError;
 pub use device::{Device, DeviceClass, DeviceType, Environment, Panel, PanelError};
+pub use hh_devices::terminal::{Logo, TerminalServer};
 pub use hh_devices::typewriter::Station;
 
 use hh_channel::DeviceLine;
@@ -39,10 +37,14 @@ const DEVICE_TYPES: &[&dyn DeviceType] = &[
     &card_punch::CardPunchType,
     #[cfg(feature = "card-reader")]
     &card_reader::CardReaderType,
+    #[cfg(feature = "display")]
+    &display::DisplayType,
     #[cfg(feature = "printer")]
     &printer::PrinterType,
     #[cfg(feature = "typewriter")]
-    &typewriter::TypewriterType,
+    &typewriter::TerminalTypewriterType,
+    #[cfg(feature = "typewriter")]
+    &typewriter::WindowTypewriterType,
 ];
 
 /// Returns the names of all device types.

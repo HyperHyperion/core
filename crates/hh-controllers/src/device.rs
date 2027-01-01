@@ -7,6 +7,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hh_channel::Outcome;
 use hh_channel::{ControlUnit, DeviceLine, UnitStatus};
+use hh_devices::terminal::TerminalServer;
 use hh_devices::typewriter::Station;
 use hh_text::CodePage;
 
@@ -21,6 +22,8 @@ pub struct Environment<'a> {
     pub identifies_old_devices: bool,
     /// Makes the window in which the operator uses a console typewriter.
     pub station: &'a dyn Fn() -> Box<dyn Station>,
+    /// The server to which the clients of the terminals connect.
+    pub terminals: &'a TerminalServer,
 }
 
 /// The class of a device, for the operator.
@@ -34,6 +37,8 @@ pub enum DeviceClass {
     Printer,
     /// Consoles.
     Console,
+    /// Display terminals and their printers.
+    Display,
 }
 
 impl fmt::Display for DeviceClass {
@@ -44,6 +49,7 @@ impl fmt::Display for DeviceClass {
             Self::CardPunch => "PCH",
             Self::Printer => "PRT",
             Self::Console => "CON",
+            Self::Display => "DSP",
         })
     }
 }

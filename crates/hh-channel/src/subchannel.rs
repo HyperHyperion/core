@@ -688,12 +688,16 @@ impl DeviceLine {
         self.0.get_or_init(|| new.clone()).ptr_eq(&new)
     }
 
+    /// Returns the subchannel. It is `None` if the device is not part of the machine.
+    pub fn subchannel(&self) -> Option<Arc<Subchannel>> {
+        self.0.get().and_then(Weak::upgrade)
+    }
+
     /// Gives a status that is not the result of a command, such as [`UnitStatus::ATTENTION`],
     /// to the program. If the result is [`Outcome::Busy`], the device must try again later.
     ///
     /// - `status`: the status.
     pub fn present(&self, status: UnitStatus) -> Outcome {
-        let subchannel = self.0.get().and_then(Weak::upgrade);
-        subchannel.map_or(Outcome::NotOperational, |subchannel| subchannel.present(status))
+        self.subchannel().map_or(Outcome::NotOperational, |subchannel| subchannel.present(status))
     }
 }

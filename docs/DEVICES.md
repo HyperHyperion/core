@@ -56,6 +56,36 @@ The value of `cctape` or `fcb` can be the name of a form: `legacy`, `fcb2std2`, 
 
 The operator uses this console in the same window as the commands of the emulator. The first argument is the text that the operator types before a line for this console. The argument `noprompt` removes the message that tells the operator to type a line.
 
+## Terminals: 3270, 3287, 1052 and 3215
+
+The operators and the users connect to these devices with a terminal program that uses the Telnet protocol. For the 3270 display and the 3287 printer, use a TN3270 program such as x3270 or c3270. For the 1052 and 3215 typewriters, use a Telnet program.
+
+All terminals use the same address, which is usually port 3270. The type of the terminal program selects the type of the device. The client gets the first device that has no other client.
+
+| Argument | Function |
+| --- | --- |
+| `noprompt` | 1052 and 3215: remove the message that tells the operator to type a line. It must be the first argument. |
+| group | A name of 1 to 8 letters and digits. Only clients that ask for this group get the device. Use `*` for no group. |
+| address | The address of the client that can use the device. |
+| mask | The bits of the address that must be the same. |
+
+For example, `3270 TSO 192.168.1.0 255.255.255.0` permits only clients of one network that ask for the group `TSO`.
+
+A client can add a group or a device number to the type of its terminal, after the character `@`. For example, `IBM-3278-2@TSO` asks for the group, and `IBM-3278-2@0C0` asks for device 00C0. In x3270, put this text before the address: `TSO@localhost:3270`.
+
+### Logo
+
+A display shows a logo until a program uses it. Each line of a logo file is text or an order:
+
+| Order | Function |
+| --- | --- |
+| `@SBA 2,10` | Go to a line and a column. The first line and the first column have the number 0. |
+| `@SF HP` | Start a field. `H` is bright, `P` is protected, and `I` is for input. |
+| `@NL` | Go to the next line. |
+| `@ALIGN` | Put each text at the `LEFT`, the `RIGHT` or the `CENTER` of a new line. `NONE` ends this. |
+
+The text can have symbols, such as `$(HOSTNAME)` or `$(CCUU)`. The symbols `CCUU`, `CUU`, `CSS` and `SUBCHAN` contain the numbers of the terminal.
+
 ## Sockets
 
 The address of a socket is a port, `host:port`, or the path of a Unix socket. If the address is only a port, all computers on the network can connect to it. Use `127.0.0.1:port` to permit only programs on the same computer.
@@ -66,10 +96,18 @@ A device has one client at a time. Other clients wait until the first one closes
 
 | Crate | Contents |
 | --- | --- |
-| `hh-text` | The code pages, which convert characters between the guest and the host. |
+| `hh-text` | The code pages, which convert characters between the guest and the host, and the symbols in a text. |
 | `hh-devices` | The devices. They know files and cards, but not channels. |
 | `hh-controllers` | The control units. They do the channel commands with the devices. |
 | `hh-host` | Sockets and programs of the host. |
+
+The module `terminal` of `hh-devices` has these parts:
+
+- `telnet` reads and writes the bytes of the Telnet protocol. It has no connection.
+- `data_stream` finds positions in the data of a 3270 display.
+- `logo` makes the first screen.
+- `TerminalServer` accepts the clients. Each client has a thread that reads its data.
+- `Terminal` keeps the input until the program reads it. The thread of the client waits while a channel program uses the terminal. Thus the program gets the input in the correct sequence.
 
 Thus a test can use a device without a channel program, and two control units can use the same device.
 
@@ -96,3 +134,8 @@ Thus a test can use a device without a channel program, and two control units ca
 - With `multifile`, the card reader finds the format of each file. Hyperion uses the format of the first file for all files.
 - If a socket device has a client, Hyperion rejects other clients. HyperHyperion lets them wait.
 - The port of a socket must be a number. Hyperion also accepts the name of a service.
+- If a typewriter gets two lines at the same time, the program reads one after the other. Hyperion ends the connection. HyperHyperion also ignores the characters after column 150, and does not end the connection.
+- An empty line from a typewriter is a line with no characters. Hyperion asks the operator for a different line.
+- A data chain that writes to a display is one record. Hyperion sends one record for each part.
+- A client must tell the type of its terminal in 30 seconds.
+- The addresses of the terminal server must have a port number, and the clients can also use version 6 of the Internet Protocol. A device with an address in the configuration accepts only clients with version 4.
