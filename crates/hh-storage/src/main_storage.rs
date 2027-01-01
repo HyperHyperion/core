@@ -16,6 +16,7 @@
 //!   architecture makes such an access block-concurrent.
 //! - An integer that is not aligned uses one atomic operation for each byte. The
 //!   guest architecture does not make such an access block-concurrent.
+//! - A block of bytes uses vector instructions. See the `block` module.
 //!
 //! Loads use `Acquire` order and stores use `Release` order. On x86-64 hosts
 //! these are ordinary move instructions.
@@ -32,6 +33,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use crate::StorageKeys;
+use crate::block::{self, Block};
 
 /// The number of bytes in a page frame.
 pub const PAGE_SIZE: u64 = 4096;
@@ -284,37 +286,34 @@ impl MainStorage {
         }
     }
 
-    /// Copies bytes out of storage. If it returns an error, it copies nothing.
+    /// Copies bytes out of storage, with host vector instructions. If it returns an error, it copies nothing.
     ///
     /// - `address`: the absolute address of the first byte.
     /// - `into`: the buffer to fill.
     pub fn read(&self, address: u64, into: &mut [u8]) -> Result<(), Addressing> {
         let source = self.host(address, into.len())?;
-        for (offset, byte) in into.iter_mut().enumerate() {
-            // SAFETY: `host` checked the range. All accesses to storage are atomic.
-            *byte = unsafe { u8::load(source.add(offset)) };
-        }
+        // SAFETY: `host` checked the range. All accesses to storage are atomic. A
+        // buffer with a unique reference cannot overlap guest storage.
+        unsafe { block::load(Block { source, target: into.as_mut_ptr(), length: into.len() }) };
         Ok(())
     }
 
-    /// Copies bytes into storage. If it returns an error, it copies nothing.
+    /// Copies bytes into storage, with host vector instructions. If it returns an error, it copies nothing.
     ///
     /// - `address`: the absolute address of the first byte.
     /// - `from`: the bytes to copy.
     pub fn write(&self, address: u64, from: &[u8]) -> Result<(), Addressing> {
         let target = self.host(address, from.len())?;
-        for (offset, byte) in from.iter().enumerate() {
-            // SAFETY: `host` checked the range. All accesses to storage are atomic.
-            unsafe { byte.store(target.add(offset)) };
-        }
+        // SAFETY: See `read`.
+        unsafe { block::store(Block { source: from.as_ptr(), target, length: from.len() }) };
         Ok(())
     }
 
     /// Sets all bytes and all storage keys to zero.
     pub fn clear(&self) {
-        for offset in (0..self.size as usize).step_by(size_of::<u64>()) {
-            // SAFETY: The size is a multiple of eight, so the range is in the allocation.
-            unsafe { 0u64.store(self.base.as_ptr().add(offset)) };
+        const ZEROS: [u8; PAGE_SIZE as usize] = [0; PAGE_SIZE as usize];
+        for page in (0..self.size).step_by(ZEROS.len()) {
+            self.write(page, &ZEROS).expect("the size is a multiple of the page size");
         }
         self.keys.clear();
     }

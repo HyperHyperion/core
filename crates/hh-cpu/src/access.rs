@@ -13,6 +13,8 @@
 //! logical address is a real address. Prefixing changes the real address into an
 //! absolute address. This version does not contain address translation.
 
+use std::ops::Range;
+
 use hh_storage::{Addressing, KeyBlock};
 
 use crate::arch::{Arch, Cr0};
@@ -62,6 +64,16 @@ impl Span {
         } else {
             self.second + (offset - self.first_length)
         }
+    }
+
+    /// Returns the absolute address and the offsets of each part of the operand.
+    /// The second part is empty if the operand is in one block.
+    ///
+    /// - `length`: the number of bytes in the operand.
+    #[inline(always)]
+    fn parts(&self, length: usize) -> [(u64, Range<usize>); 2] {
+        let first = length.min(self.first_length as usize);
+        [(self.first, 0..first), (self.second, first..length)]
     }
 }
 
@@ -255,10 +267,7 @@ impl<A: Arch> Cpu<A> {
     /// - `into`: the buffer to fill, 1 to 256 bytes.
     pub fn fetch_bytes(&mut self, address: u64, into: &mut [u8]) -> Result<(), Trap> {
         let span = self.span(address, into.len() as u64, Access::Fetch)?;
-        for (offset, byte) in (0..).zip(into) {
-            *byte = self.storage.load(span.at(offset))?;
-        }
-        Ok(())
+        self.read_span(span, into)
     }
 
     /// Writes bytes to storage. If it causes an exception, it writes nothing.
@@ -267,8 +276,33 @@ impl<A: Arch> Cpu<A> {
     /// - `from`: the bytes, 1 to 256.
     pub fn store_bytes(&mut self, address: u64, from: &[u8]) -> Result<(), Trap> {
         let span = self.span(address, from.len() as u64, Access::Store)?;
-        for (offset, byte) in (0..).zip(from) {
-            self.storage.store(span.at(offset), *byte)?;
+        self.write_span(span, from)
+    }
+
+    /// Reads an operand after the CPU examined access to it.
+    ///
+    /// - `span`: the absolute addresses of the operand.
+    /// - `into`: the buffer to fill. It has the same length as the operand.
+    #[inline]
+    pub fn read_span(&self, span: Span, into: &mut [u8]) -> Result<(), Trap> {
+        for (address, offsets) in span.parts(into.len()) {
+            if !offsets.is_empty() {
+                self.storage.read(address, &mut into[offsets])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes an operand after the CPU examined access to it.
+    ///
+    /// - `span`: the absolute addresses of the operand.
+    /// - `from`: the bytes. They have the same length as the operand.
+    #[inline]
+    pub fn write_span(&self, span: Span, from: &[u8]) -> Result<(), Trap> {
+        for (address, offsets) in span.parts(from.len()) {
+            if !offsets.is_empty() {
+                self.storage.write(address, &from[offsets])?;
+            }
         }
         Ok(())
     }

@@ -21,6 +21,7 @@ use crate::cpu::Cpu;
 use crate::format::Register;
 use crate::operation::compare_logical;
 use crate::program::Trap;
+use crate::search::first_difference;
 
 /// The number of bytes after which an instruction stops. The architecture calls
 /// this the CPU-determined amount. The program continues the instruction, or the
@@ -190,7 +191,7 @@ pub fn compare_long<A: Arch>(
         let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
         fetch_or_pad(cpu, first, pad, a)?;
         fetch_or_pad(cpu, second, pad, b)?;
-        let equal = a.iter().zip(&*b).take_while(|(a, b)| a == b).count() as u64;
+        let equal = first_difference(a, b).map_or(part, |index| index as u64);
         first.advance(cpu, equal.min(first.length));
         second.advance(cpu, equal.min(second.length));
         if equal < part {

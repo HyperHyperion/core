@@ -20,6 +20,7 @@ use crate::instruction_set::Installer;
 use crate::instruction_set::Opcode::Two;
 use crate::operation::compare_logical;
 use crate::program::{ProgramCode, Trap};
+use crate::search::{find, find_pair};
 
 /// Instructions for strings that end with a special byte.
 #[derive(Clone, Copy, Debug)]
@@ -92,7 +93,7 @@ fn search_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         let part = string_part(cpu, address).min(length);
         let bytes = &mut buffer[..part as usize];
         cpu.fetch_bytes(address, bytes)?;
-        if let Some(offset) = bytes.iter().position(|&byte| byte == special) {
+        if let Some(offset) = find(bytes, |byte| byte == special) {
             cpu.set_address_register(op.r1, address + offset as u64);
             cpu.psw.condition = 1;
             return Ok(());
@@ -121,7 +122,7 @@ fn compare_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
         cpu.fetch_bytes(first, a)?;
         cpu.fetch_bytes(second, b)?;
-        let end = a.iter().zip(&*b).position(|(&a, &b)| a != b || a == special);
+        let end = find_pair(a, b, |a, b| (a != b) | (a == special));
         let count = end.map_or(part, |offset| offset as u64);
         first = cpu.wrap(first.wrapping_add(count));
         second = cpu.wrap(second.wrapping_add(count));
@@ -155,7 +156,7 @@ fn move_string<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
         let part = string_part(cpu, target).min(string_part(cpu, source)).min(remaining);
         let bytes = &mut buffer[..part as usize];
         cpu.fetch_bytes(source, bytes)?;
-        if let Some(offset) = bytes.iter().position(|&byte| byte == special) {
+        if let Some(offset) = find(bytes, |byte| byte == special) {
             cpu.store_bytes(target, &bytes[..=offset])?;
             cpu.set_address_register(op.r1, target + offset as u64);
             cpu.psw.condition = 1;
