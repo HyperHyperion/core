@@ -30,7 +30,10 @@ mod s370;
 mod z;
 
 pub(crate) use access_list::{AccessListBuffer, PRIMARY_LIST};
-pub(crate) use esa390::{invalid_page_bit as invalid_page_bit_esa390, walk as walk_esa390};
+pub(crate) use esa390::{
+    invalid_page_bit as invalid_page_bit_esa390, page_entry as page_entry_esa390,
+    walk as walk_esa390,
+};
 pub(crate) use lookaside::LookasideBuffer;
 pub(crate) use s370::{invalid_page_bit as invalid_page_bit_s370, walk as walk_s370};
 pub(crate) use z::{LARGE_SEGMENTS, walk as walk_z};

@@ -40,12 +40,17 @@ pub(crate) fn invalid_page_bit(
     Ok(((entry + 2) & 0x7FFF_FFFF, 0x04))
 }
 
-/// Reads the tables. See [`Arch::walk`].
+/// Reads the segment table. It returns the real address of the page-table entry, and true if
+/// the segment is common.
 ///
 /// - `cpu`: the CPU.
 /// - `designation`: the segment-table designation.
 /// - `block`: the virtual address of a block.
-pub(crate) fn walk(cpu: &Cpu<Esa390>, designation: u64, block: u64) -> Result<Page, Fault> {
+pub(crate) fn page_entry(
+    cpu: &Cpu<Esa390>,
+    designation: u64,
+    block: u64,
+) -> Result<(u64, bool), Fault> {
     require_format(cpu.control[0])?;
     let address = (designation & Esa390::TABLE_ORIGIN) + (block >> 20 & 0x7FF) * 4;
     // The table length has units of 16 entries.
@@ -69,6 +74,16 @@ pub(crate) fn walk(cpu: &Cpu<Esa390>, designation: u64, block: u64) -> Result<Pa
     if block >> 16 & 15 > (entry & 15).into() {
         return Err(Fault { code: ProgramCode::PAGE_TRANSLATION, place: Place::Length(address) });
     }
+    Ok((address, is_common))
+}
+
+/// Reads the tables. See [`Arch::walk`].
+///
+/// - `cpu`: the CPU.
+/// - `designation`: the segment-table designation.
+/// - `block`: the virtual address of a block.
+pub(crate) fn walk(cpu: &Cpu<Esa390>, designation: u64, block: u64) -> Result<Page, Fault> {
+    let (address, is_common) = page_entry(cpu, designation, block)?;
     let page: u32 = cpu.table_entry(cpu.absolute(address))?;
     if page & 0x400 != 0 {
         return Err(Fault { code: ProgramCode::PAGE_TRANSLATION, place: Place::Page(address) });

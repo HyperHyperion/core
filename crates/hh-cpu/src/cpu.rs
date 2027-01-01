@@ -62,6 +62,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) execute_target: Option<u64>,
     /// The address of the last instruction that did not continue in sequence.
     pub(crate) breaking_event: u64,
+    /// The TOD programmable field. It is a part of each value that `STCKE` stores.
+    pub(crate) programmable_field: u16,
     /// The absolute address of the prefix area.
     pub(crate) prefix: u64,
     /// The address and the address space of the last access that caused an exception.
@@ -111,6 +113,7 @@ impl<A: Arch> Cpu<A> {
             length: 0,
             execute_target: None,
             breaking_event: 1,
+            programmable_field: 0,
             prefix: 0,
             translation_address: 0,
             access_identification: 0,
@@ -648,6 +651,7 @@ impl<A: Arch> Processor for Cpu<A> {
         self.length = 0;
         self.execute_target = None;
         self.breaking_event = 1;
+        self.programmable_field = 0;
         self.prefix = 0;
         self.halt = None;
         self.control = [0; 16];

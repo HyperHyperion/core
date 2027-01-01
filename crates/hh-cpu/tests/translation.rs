@@ -13,6 +13,44 @@ use hh_processor::Processor;
 use support::tables::*;
 use support::{Machine, hex};
 
+/// Locks and unlocks a page.
+///
+fn lock_page<A: Tables>() {
+    let mut machine = machine::<A>();
+    let entry = PRIMARY + 0x1000 + (DATA >> 12) * A::ENTRY as u64;
+    set_page(&machine, PRIMARY, DATA, DATA + 0x2000);
+    set_page(&machine, PRIMARY, DATA + 0x1000, DATA | A::INVALID);
+    // LA 2,18(9); LA 0,200; LKPG 1,2; IPM 3; LKPG 4,2; IPM 5
+    let lock = "4120 9018 4100 0200 B262 0012 B222 0030 B262 0042 B222 0050";
+    assert_eq!(run(&mut machine, 0, lock), []);
+    assert_eq!((machine.gr(1), machine.gr(4)), (DATA as u32 + 0x2018, 0));
+    assert_eq!([3, 5].map(|register| machine.gr(register) >> 28), [0, 1]);
+    assert_eq!(machine.read(entry, A::ENTRY), A::page(DATA + 0x2001));
+
+    // SR 0,0; LKPG 4,2; IPM 3; LKPG 4,2; IPM 5
+    let unlock = "1B00 B262 0042 B222 0030 B262 0042 B222 0050";
+    assert_eq!(run(&mut machine, 0, unlock), []);
+    assert_eq!([3, 5].map(|register| machine.gr(register) >> 28), [0, 1]);
+    assert_eq!(machine.read(entry, A::ENTRY), A::page(DATA + 0x2000));
+
+    // An invalid page, and an address that is not in the tables.
+    machine.cpu.set_register(Register::new(2), DATA + 0x1000);
+    machine.cpu.set_register(Register::new(6), 0x7000_0000u64);
+    // LA 0,200; LKPG 4,2; IPM 3; LKPG 4,6; IPM 5; LA 0,100; LKPG 4,2
+    let invalid = "4100 0200 B262 0042 B222 0030 B262 0046 B222 0050 4100 0100 B262 0042";
+    assert_eq!(run(&mut machine, 0, invalid), [6]);
+    assert_eq!([3, 5].map(|register| machine.gr(register) >> 28), [3, 3]);
+    // The instruction needs address translation.
+    machine.run("B262 0042");
+    assert_eq!(machine.take_codes(), [0x13]);
+}
+
+#[test]
+fn one_cpu_can_lock_a_page() {
+    lock_page::<Esa390>();
+    lock_page::<ZArch>();
+}
+
 for_each_architecture!(
     operands_use_the_tables,
     an_invalid_page_causes_an_interruption,
