@@ -73,3 +73,28 @@ jobs:
       - name: Run the Hyperion test scripts
         if: contains(steps.select.outputs.packages, 'hh-qa') || steps.select.outputs.packages == '--workspace'
         run: cargo run --profile ci --locked -p hh-qa -- --expect crates/hh-qa/passing.txt hyperion/tests
+
+  package:
+    name: Package (${{ matrix.target }})
+    # Only a merge to main makes a full release build, and only if the tests pass.
+    if: github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build the package
+        run: python3 scripts/package.py ${{ matrix.target }} dist

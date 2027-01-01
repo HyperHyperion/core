@@ -25,6 +25,11 @@ def run(*command):
     return subprocess.run(command, check=True, capture_output=True, text=True).stdout
 
 
+def workspace_packages():
+    """Returns the packages of the workspace, from `cargo metadata`."""
+    return json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1"))["packages"]
+
+
 def dependents(packages):
     """Returns the direct dependents of each workspace crate, by name.
 
@@ -64,8 +69,7 @@ def select(files, packages):
 def main():
     """Compares the work tree with BASE and prints the arguments on one line."""
     files = run("git", "diff", "--name-only", f"{sys.argv[1]}...HEAD").splitlines()
-    metadata = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1"))
-    print(" ".join(select(files, metadata["packages"])))
+    print(" ".join(select(files, workspace_packages())))
 
 
 if __name__ == "__main__":
