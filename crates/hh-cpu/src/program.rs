@@ -188,6 +188,14 @@ impl Trap {
     pub const fn data(data: u8) -> Self {
         Self { code: ProgramCode::DATA, data }
     }
+
+    /// Makes a vector-processing exception.
+    ///
+    /// - `index`: the number of the element that causes the exception.
+    /// - `reason`: the number of the exception, 1 to 15.
+    pub const fn vector_processing(index: usize, reason: u8) -> Self {
+        Self { code: ProgramCode::VECTOR_PROCESSING, data: (index as u8) << 4 | reason }
+    }
 }
 
 impl From<ProgramCode> for Trap {
