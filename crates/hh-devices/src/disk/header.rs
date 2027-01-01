@@ -23,12 +23,33 @@ pub const SERIAL_LENGTH: usize = 12;
 /// The serial number of a disk: digits in the character set of the host.
 pub type SerialNumber = [u8; SERIAL_LENGTH];
 
+/// The kind of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// The tracks are not compressed.
+    Plain,
+    /// The tracks are compressed.
+    Compressed,
+    /// The file contains only the changes of a compressed disk.
+    Shadow,
+}
+
+/// The texts at the start of a file: the text for the kind, and if the file can be larger than
+/// the usual limit.
+const IDENTIFIERS: [(&[u8; 8], Kind, bool); 6] = [
+    (b"CKD_P370", Kind::Plain, false),
+    (b"CKD_P064", Kind::Plain, true),
+    (b"CKD_C370", Kind::Compressed, false),
+    (b"CKD_C064", Kind::Compressed, true),
+    (b"CKD_S370", Kind::Shadow, false),
+    (b"CKD_S064", Kind::Shadow, true),
+];
+
 /// The header. The numbers in the file start with their lowest byte.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct VolumeHeader {
-    /// The tracks are in the compressed format.
-    pub(super) is_compressed: bool,
-    /// The file can be larger than 2 GB.
+    pub(super) kind: Kind,
+    /// The file can be larger than 2 GB, or than 4 GB if it is compressed.
     pub(super) is_large: bool,
     pub(super) heads: u32,
     pub(super) track_size: u32,
@@ -58,21 +79,15 @@ impl VolumeHeader {
     ///
     /// - `bytes`: the bytes of the header.
     fn from_bytes(bytes: &[u8; HEADER_LENGTH]) -> io::Result<Self> {
-        let (is_compressed, is_large) = match &bytes[..8] {
-            b"CKD_P370" => (false, false),
-            b"CKD_P064" => (false, true),
-            b"CKD_C370" => (true, false),
-            b"CKD_C064" => (true, true),
-            b"CKD_S370" | b"CKD_S064" => {
-                return Err(invalid("the file contains only the changes of a disk image"));
-            }
-            _ => return Err(invalid("the file is not an image of a disk with tracks")),
-        };
+        let (_, kind, is_large) = IDENTIFIERS
+            .into_iter()
+            .find(|(text, ..)| bytes.starts_with(*text))
+            .ok_or_else(|| invalid("the file is not an image of a disk with tracks"))?;
         let word = |start: usize| {
             u32::from_le_bytes(*bytes[start..].first_chunk().expect("the header has the field"))
         };
         let header = Self {
-            is_compressed,
+            kind,
             is_large,
             heads: word(8),
             track_size: word(12),
@@ -90,13 +105,11 @@ impl VolumeHeader {
     /// Returns the bytes of the header.
     pub(super) fn to_bytes(&self) -> [u8; HEADER_LENGTH] {
         let mut bytes = [0; HEADER_LENGTH];
-        let kind = match (self.is_compressed, self.is_large) {
-            (false, false) => b"CKD_P370",
-            (false, true) => b"CKD_P064",
-            (true, false) => b"CKD_C370",
-            (true, true) => b"CKD_C064",
-        };
-        bytes[..8].copy_from_slice(kind);
+        let (text, ..) = IDENTIFIERS
+            .into_iter()
+            .find(|(_, kind, is_large)| (*kind, *is_large) == (self.kind, self.is_large))
+            .expect("each kind has a text");
+        bytes[..8].copy_from_slice(text);
         bytes[8..12].copy_from_slice(&self.heads.to_le_bytes());
         bytes[12..16].copy_from_slice(&self.track_size.to_le_bytes());
         bytes[16] = self.device_type;

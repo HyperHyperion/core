@@ -128,10 +128,16 @@ impl TrackBuilder {
     /// Ends the track, and returns its image.
     ///
     /// - `size`: the number of bytes in the image.
-    pub fn finish(mut self, size: usize) -> Vec<u8> {
+    pub fn finish(self, size: usize) -> Vec<u8> {
+        let mut image = self.end();
+        assert!(image.len() <= size, "the records are too long for the track");
+        image.resize(size, 0);
+        image
+    }
+
+    /// Ends the track, and returns its image without the bytes after the end.
+    pub fn end(mut self) -> Vec<u8> {
         self.image.extend_from_slice(&END_OF_TRACK);
-        assert!(self.image.len() <= size, "the records are too long for the track");
-        self.image.resize(size, 0);
         self.image
     }
 }

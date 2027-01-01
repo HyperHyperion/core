@@ -11,5 +11,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+bzip2 = "0.6"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 hh-host = { path = "../hh-host" }
 hh-text = { path = "../hh-text" }

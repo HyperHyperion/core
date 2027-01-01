@@ -12,6 +12,7 @@
 //! operator protects.
 
 mod cache;
+mod compressed;
 pub mod create;
 mod header;
 pub mod model;
@@ -24,7 +25,9 @@ use std::ops::Range;
 use std::path::Path;
 
 use cache::TrackCache;
-use header::VolumeHeader;
+use compressed::CompressedImage;
+pub use compressed::Compression;
+use header::{Kind, VolumeHeader};
 pub use header::{SERIAL_LENGTH, SerialNumber};
 
 /// The dimensions of a disk.
@@ -116,13 +119,26 @@ impl std::error::Error for DiskError {}
 /// Opens a disk image. The start of the file shows its format.
 ///
 /// - `path`: the name of the file. If the disk has more than one file, this is the first one.
-/// - `access`: what the program can do with the disk.
-pub fn open(path: &Path, access: Access) -> io::Result<Box<dyn TrackStore>> {
+/// - `shadows`: the name of the shadow files, which get the changes of a compressed disk. One
+///   character of the name is the position of the file.
+/// - `access`: what the program can do with the file. If this is [`Access::ReadOnly`] and the disk
+///   has shadow files, the program can write, but only to a shadow file.
+pub fn open(
+    path: &Path,
+    shadows: Option<&Path>,
+    access: Access,
+) -> io::Result<Box<dyn TrackStore>> {
     let header = VolumeHeader::read(path)?;
-    if header.is_compressed {
-        return Err(invalid("this version does not support compressed disk images"));
+    match (header.kind, shadows) {
+        (Kind::Compressed, _) => {
+            Ok(Box::new(CompressedImage::open(path, &header, shadows, access)?))
+        }
+        (Kind::Plain, None) => Ok(Box::new(plain::PlainImage::open(path, header, access)?)),
+        (Kind::Plain, Some(_)) => {
+            Err(invalid("only a compressed disk image can have shadow files"))
+        }
+        (Kind::Shadow, _) => Err(invalid("the file contains only the changes of a disk image")),
     }
-    Ok(Box::new(plain::PlainImage::open(path, header, access)?))
 }
 
 /// Makes the error for a disk image that is not correct.

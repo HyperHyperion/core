@@ -24,7 +24,7 @@ mod sense;
 mod subsystem;
 mod write;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use hh_channel::{Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus, code};
@@ -58,7 +58,13 @@ impl DeviceType for TrackDiskType {
     ) -> Result<Device, ConfigurationError> {
         let file = arguments.first().ok_or(ConfigurationError::Missing("the disk image"))?;
         let options = Options::read(arguments)?;
-        let store = open(Path::new(file), options.access).map_err(host_error(file))?;
+        let shadows = options.shadows.as_deref();
+        let store = open(Path::new(file), shadows, options.access).map_err(host_error(file))?;
+        // The changes go to a shadow file. Thus the program can write, but the first file stays.
+        let access = match options.access {
+            Access::ReadOnly if shadows.is_some() => Access::ReadWrite,
+            access => access,
+        };
         let (geometry, file_count) = (store.geometry(), store.file_count());
         let serial = options.serial.unwrap_or_else(|| store.serial());
         let wrong_image = |reason: &str| ConfigurationError::Argument {
@@ -89,8 +95,8 @@ impl DeviceType for TrackDiskType {
         let text = description(
             file,
             &[
-                ("ro", options.access != Access::ReadWrite),
-                ("fw", options.access == Access::PretendsToWrite),
+                ("ro", access != Access::ReadWrite),
+                ("fw", access == Access::PretendsToWrite),
                 (&format!("[cu {}]", control_unit.name), true),
                 (&format!("[{} cyls]", geometry.cylinders), true),
                 (&format!("[{file_count} files]"), file_count > 1),
@@ -98,7 +104,7 @@ impl DeviceType for TrackDiskType {
         );
         let error = HostError::default();
         let unit = DiskUnit {
-            disk: Disk::new(store, options.access),
+            disk: Disk::new(store, access),
             sense: Sense::new(control_unit.sense_length),
             properties,
             state: DiskState {
@@ -122,6 +128,8 @@ struct Options {
     access: Access,
     control_unit: Option<&'static ControlUnitModel>,
     serial: Option<SerialNumber>,
+    /// The name of the shadow files.
+    shadows: Option<PathBuf>,
 }
 
 impl Options {
@@ -145,6 +153,10 @@ impl Options {
                         argument.error(format!("a serial number has {SERIAL_LENGTH} digits"))
                     })?;
                 options.serial = Some(serial);
+                continue;
+            }
+            if let Some(name) = argument.value("sf") {
+                options.shadows = Some(name.trim_matches('"').into());
                 continue;
             }
             match argument.text.to_ascii_lowercase().as_str() {

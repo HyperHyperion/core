@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use hh_host::file::{read_at, write_at};
 
-use super::header::{HEADER_LENGTH, VolumeHeader};
+use super::header::{HEADER_LENGTH, Kind, VolumeHeader};
 use super::{Access, Geometry, SerialNumber, TrackStore, invalid};
 
 /// The largest number of files of one disk.
@@ -107,7 +107,7 @@ fn examine(
     let data_size = size.saturating_sub(HEADER_LENGTH as u64);
     let cylinders = u32::try_from(data_size / cylinder_size).unwrap_or(u32::MAX);
     let is_complete = data_size.is_multiple_of(cylinder_size);
-    if header.is_compressed || cylinders == 0 || !is_complete || cylinders > 0x1_0000 {
+    if header.kind != Kind::Plain || cylinders == 0 || !is_complete || cylinders > 0x1_0000 {
         return Err(invalid("the size of the file does not agree with its header"));
     }
     let last_cylinder = u32::from(header.last_cylinder);
