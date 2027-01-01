@@ -52,14 +52,20 @@ impl<A: Arch> Cpu<A> {
             self.length = 0;
             return Err(ProgramCode::SPECIFICATION.into());
         }
-        self.halt = if psw.has_state(Psw::WAIT) {
-            Some(Exit::Wait { interruptible: A::is_interruptible(&psw) })
-        } else if A::translates(&psw) {
+        self.halt = self.halt_reason();
+        Ok(())
+    }
+
+    /// Returns the reason why the CPU cannot execute instructions with the
+    /// current PSW, or `None` if it can.
+    pub(crate) fn halt_reason(&self) -> Option<Exit> {
+        if self.psw.has_state(Psw::WAIT) {
+            Some(Exit::Wait { interruptible: A::is_interruptible(&self.psw) })
+        } else if A::translates(&self.psw) {
             Some(Exit::Unsupported("dynamic address translation"))
         } else {
             None
-        };
-        Ok(())
+        }
     }
 
     /// Replaces the PSW for an instruction, such as `LPSWE`.

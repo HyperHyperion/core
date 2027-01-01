@@ -1,0 +1,380 @@
+// SPDX-License-Identifier: QPL-1.0
+// SCRIPT.C     (C) Copyright Roger Bowler, 1999-2012
+//              (C) Copyright Jan Jaeger,   1999-2012
+//              (C) Copyright Ivan Warren, 2003-2012
+//              (C) Copyright "Fish" (David B. Trout), 2002-2012
+//              (C) Copyright TurboHercules, SAS 2010-2011
+// HSCMISC.C    (C) Copyright Roger Bowler, 1999-2012
+//              (C) Copyright Jan Jaeger, 1999-2012
+//              (C) and others 2013-2024
+// LOADMEM.C    (C) Copyright Roger Bowler, 1999
+//              (C) Copyright Paul Leisy, 2001
+//              (C) Copyright TurboHercules SAS, 2010-2012
+// Translated to Rust from script.c, hscmisc.c and loadmem.c, Hyperion commit
+// e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
+
+//! Reads a test script and does its commands on a machine.
+
+use std::array;
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use hh_machine::{Architecture, Machine};
+use hh_processor::{Event, Exit, Observer};
+
+use crate::judge::{Judge, Verdict};
+use crate::operand::{StorageOperand, address, storage_size};
+use crate::{Unsupported, without_comment};
+
+/// The number of instructions between two tests of the time limit.
+const BUDGET: u64 = 1_000_000;
+/// The time limit if `runtest` does not give one, in seconds.
+const DEFAULT_SECONDS: f64 = 30.0;
+/// The runner multiplies each time limit by this factor, as `runtest` does.
+const TIME_FACTOR: f64 = 2.0;
+/// The smallest time limit in seconds, for a host that is very busy.
+const MIN_SECONDS: f64 = 2.0;
+/// The size of a page in a storage display.
+const PAGE_SIZE: u64 = 0x1000;
+/// The number of bytes in one line of a storage display.
+const LINE_SIZE: u64 = 16;
+
+/// The result of one script.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// All results are correct.
+    Passed,
+    /// The results are not correct.
+    Failed(Verdict),
+    /// The script uses a function that this version does not contain.
+    Unsupported {
+        /// The line number in the script.
+        line: usize,
+        /// The function.
+        reason: Unsupported,
+    },
+}
+
+/// Runs one script on a new machine.
+///
+/// - `path`: the script. Its directory is the value of the symbol `testpath`.
+pub fn run_file(path: &Path) -> Outcome {
+    let mut runner = match Runner::new() {
+        Ok(runner) => runner,
+        Err(reason) => return Outcome::Unsupported { line: 0, reason },
+    };
+    let directory = path.parent().unwrap_or(Path::new("."));
+    runner.symbols.insert("testpath".to_owned(), directory.display().to_string());
+    if let Err(reason) = runner.script(path) {
+        return Outcome::Unsupported { line: runner.line, reason };
+    }
+    let verdict = runner.judge.finish();
+    if verdict.failures.is_empty() && verdict.completed > 0 {
+        Outcome::Passed
+    } else {
+        Outcome::Failed(verdict)
+    }
+}
+
+/// Keeps the code of the last program interruption. The command `ostailor`
+/// selects the codes.
+struct ProgramRecorder {
+    /// The bit `1 << (code - 1)` is one for each code that the recorder keeps.
+    mask: u64,
+    last: Option<u16>,
+}
+
+impl ProgramRecorder {
+    /// The codes that a usual operating system does not cause as an error:
+    /// translation exceptions, trace table, space switch and monitor event.
+    const DEFAULT: u64 = !(1 << 0x0F | 1 << 0x10 | 1 << 0x15 | 1 << 0x1B | 1 << 0x3F);
+}
+
+impl Observer for ProgramRecorder {
+    fn event(&mut self, event: Event) {
+        let Event::ProgramInterruption { code, .. } = event;
+        let number = code & 0xFF;
+        if number != 0 && self.mask >> ((number - 1) & 0x3F) & 1 != 0 {
+            self.last = Some(code);
+        }
+    }
+}
+
+/// Does the lines of one script.
+struct Runner {
+    machine: Machine,
+    programs: Arc<Mutex<ProgramRecorder>>,
+    symbols: HashMap<String, String>,
+    judge: Judge,
+    line: usize,
+}
+
+impl Runner {
+    /// Makes a runner with a new machine.
+    fn new() -> Result<Self, Unsupported> {
+        let recorder = ProgramRecorder { mask: ProgramRecorder::DEFAULT, last: None };
+        let programs = Arc::new(Mutex::new(recorder));
+        let machine = Machine::new(programs.clone()).map_err(unsupported)?;
+        Ok(Self { machine, programs, symbols: HashMap::new(), judge: Judge::default(), line: 0 })
+    }
+
+    /// Does all lines of a file.
+    ///
+    /// - `path`: the file.
+    fn script(&mut self, path: &Path) -> Result<(), Unsupported> {
+        let bytes = fs::read(path).map_err(|e| unsupported(format!("{}: {e}", path.display())))?;
+        for (index, line) in String::from_utf8_lossy(&bytes).lines().enumerate() {
+            self.line = index + 1;
+            self.judge.set_line(self.line);
+            let line = self.replace_symbols(line.trim());
+            let (name, rest) = line.split_once(char::is_whitespace).unwrap_or((&line, ""));
+            if name.starts_with('*') {
+                // A line with one asterisk is a comment.
+                if name.len() > 1 && !name.starts_with("**") {
+                    self.judge.order(name, rest.trim())?;
+                }
+            } else if !name.is_empty() && !name.starts_with('#') {
+                self.command(&name.to_ascii_lowercase(), rest.trim())?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Replaces each `$(name)` with the value of the symbol. A symbol that does
+    /// not exist stays in the line.
+    ///
+    /// - `line`: the line from the script.
+    fn replace_symbols(&self, line: &str) -> String {
+        let mut result = String::new();
+        let mut rest = line;
+        while let Some(start) = rest.find("$(") {
+            let Some(length) = rest[start..].find(')') else { break };
+            let end = start + length + 1;
+            let value = self.symbols.get(&rest[start + 2..end - 1]);
+            result.push_str(&rest[..start]);
+            result.push_str(value.map_or(&rest[start..end], String::as_str));
+            rest = &rest[end..];
+        }
+        result + rest
+    }
+
+    /// Does an operator command.
+    ///
+    /// - `name`: the command, in lowercase.
+    /// - `rest`: the remainder of the line.
+    fn command(&mut self, name: &str, rest: &str) -> Result<(), Unsupported> {
+        let arguments = arguments(rest);
+        let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+        match (name, &arguments[..]) {
+            ("sysclear", []) | ("sysreset", ["clear"]) => {
+                self.machine.reset_clear().map_err(unsupported)
+            }
+            ("archlvl" | "archmode", [name]) => {
+                let architecture: Architecture = name.parse().map_err(unsupported)?;
+                self.machine.set_architecture(architecture).map_err(unsupported)
+            }
+            ("mainsize", [size]) => {
+                let size = storage_size(size)
+                    .ok_or_else(|| Unsupported(format!("main storage size {size}")))?;
+                self.machine.set_storage_size(size).map_err(unsupported)
+            }
+            ("loadcore", [file]) => self.load(Path::new(file), 0),
+            ("loadcore", [file, place]) => {
+                let place =
+                    address(place).ok_or_else(|| Unsupported(format!("address {place}")))?;
+                self.load(Path::new(file), place)
+            }
+            ("r", _) => self.storage(rest, |machine, real| machine.cpu().absolute_address(real)),
+            ("abs", _) => self.storage(rest, |_, absolute| absolute),
+            ("gpr", []) => {
+                let cpu = self.machine.cpu();
+                self.judge.registers(array::from_fn(|number| cpu.general_register(number)));
+                Ok(())
+            }
+            ("runtest", arguments) => self.run_test(arguments),
+            ("defsym", [name, value]) => {
+                self.symbols.insert((*name).to_owned(), (*value).to_owned());
+                Ok(())
+            }
+            ("script", [file]) => {
+                let line = self.line;
+                self.script(Path::new(file))?;
+                self.line = line;
+                Ok(())
+            }
+            ("ostailor", [system]) => {
+                self.programs().mask = match *system {
+                    "null" => u64::MAX,
+                    "quiet" => 0,
+                    "default" => ProgramRecorder::DEFAULT,
+                    _ => return Err(Unsupported(format!("ostailor {system}"))),
+                };
+                Ok(())
+            }
+            // The machine has one CPU. Messages do not change a result.
+            ("numcpu", ["1"]) | ("diag8cmd" | "msglvl" | "msglevel", _) => Ok(()),
+            _ => Err(Unsupported(format!("the command {name} {}", without_comment(rest)))),
+        }
+    }
+
+    /// Returns the recorder of program interruptions.
+    fn programs(&self) -> MutexGuard<'_, ProgramRecorder> {
+        self.programs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes a file to main storage.
+    ///
+    /// - `file`: the file, which contains an image of storage.
+    /// - `address`: the absolute address of the first byte.
+    fn load(&self, file: &Path, address: u64) -> Result<(), Unsupported> {
+        let image = fs::read(file).map_err(|e| unsupported(format!("{}: {e}", file.display())))?;
+        self.machine.storage().write(address, &image).map_err(unsupported)
+    }
+
+    /// Changes or shows main storage. After a change, the display shows the new
+    /// bytes.
+    ///
+    /// - `operand`: the operand of the command.
+    /// - `absolute`: changes an address into an absolute address.
+    fn storage(
+        &mut self,
+        operand: &str,
+        absolute: impl Fn(&Machine, u64) -> u64,
+    ) -> Result<(), Unsupported> {
+        let parsed = StorageOperand::parse(operand)
+            .ok_or_else(|| Unsupported(format!("the storage operand {operand}")))?;
+        let storage = self.machine.storage();
+        let (start, end) = match parsed {
+            StorageOperand::Display { start, end } => (start, end),
+            StorageOperand::Change { start, data } => {
+                for (address, byte) in (start..).zip(&data) {
+                    let address = absolute(&self.machine, address);
+                    storage.write(address, &[*byte]).map_err(unsupported)?;
+                }
+                (start, start + data.len() as u64 - 1)
+            }
+        };
+        // The judge examines only the last line of the display.
+        let start = start.max(end & !(LINE_SIZE - 1));
+        let page = absolute(&self.machine, end & !(PAGE_SIZE - 1));
+        let mut line = vec![0; (end - start + 1) as usize];
+        storage.read(page + start % PAGE_SIZE, &mut line).map_err(unsupported)?;
+        let key = storage.keys().get(page, self.machine.architecture().key_block());
+        self.judge.storage(line, key.bits());
+        Ok(())
+    }
+
+    /// Starts the CPU and waits until it stops, or until the time limit.
+    ///
+    /// - `arguments`: a start method and a time limit in seconds. Both are
+    ///   optional.
+    fn run_test(&mut self, arguments: &[&str]) -> Result<(), Unsupported> {
+        let is_word = |text: &&&str| text.starts_with(|c: char| c.is_ascii_alphabetic());
+        let method = arguments.first().filter(is_word).copied();
+        let seconds = match &arguments[usize::from(method.is_some())..] {
+            [] => DEFAULT_SECONDS,
+            [seconds] => seconds.parse().map_err(unsupported)?,
+            _ => return Err(Unsupported(format!("runtest {}", arguments.join(" ")))),
+        };
+        let limit = Duration::try_from_secs_f64((seconds * TIME_FACTOR).max(MIN_SECONDS))
+            .map_err(unsupported)?;
+
+        match method {
+            Some("start") => self.machine.cpu_mut().start(),
+            Some("restart") | None => self.machine.cpu_mut().restart(),
+            Some(old_psw) => {
+                self.copy_old_psw(old_psw)?;
+                self.machine.cpu_mut().restart();
+            }
+        }
+        let begin = Instant::now();
+        let exit = loop {
+            let exit = self.machine.cpu_mut().run(BUDGET);
+            if exit != Exit::Budget || begin.elapsed() >= limit {
+                break exit;
+            }
+        };
+
+        let program = self.programs().last.take();
+        if let Some(code) = program {
+            self.judge.program_interruption(code);
+        }
+        match exit {
+            Exit::Wait { interruptible: false } => {
+                self.judge.wait_state(&self.machine.cpu().psw());
+            }
+            Exit::ProgramLoop => self.judge.program_loop(),
+            // Nothing causes an interruption at this time, so the wait does not end.
+            Exit::Budget | Exit::Wait { interruptible: true } => self.judge.timeout(),
+            Exit::Unsupported(function) => return Err(Unsupported(function.to_owned())),
+        }
+        Ok(())
+    }
+
+    /// Copies an old PSW to the restart new PSW. Thus the program continues after
+    /// an interruption.
+    ///
+    /// - `class`: the class of the interruption.
+    fn copy_old_psw(&self, class: &str) -> Result<(), Unsupported> {
+        const CLASSES: [&str; 5] = ["external", "svc", "program", "machine", "io"];
+        let index = CLASSES
+            .iter()
+            .position(|name| name.eq_ignore_ascii_case(class))
+            .ok_or_else(|| Unsupported(format!("runtest {class}")))?;
+        let (first, length, restart) = match self.machine.architecture() {
+            Architecture::ZArch => (0x130, 16, 0x1A0),
+            Architecture::S370 | Architecture::Esa390 => (0x18, 8, 0),
+        };
+        let prefix = self.machine.cpu().absolute_address(0);
+        let mut psw = vec![0; length];
+        let storage = self.machine.storage();
+        storage.read(prefix + first + (index * length) as u64, &mut psw).map_err(unsupported)?;
+        storage.write(prefix + restart, &psw).map_err(unsupported)
+    }
+}
+
+/// Changes an error into the reason why the runner cannot do a script.
+///
+/// - `error`: the error.
+fn unsupported(error: impl ToString) -> Unsupported {
+    Unsupported(error.to_string())
+}
+
+/// Divides the operands of a command into words. Quotation marks keep a word
+/// together, and a `#` at the start of a word starts a comment.
+///
+/// - `text`: the operands.
+fn arguments(text: &str) -> Vec<String> {
+    let mut result = Vec::new();
+    let mut rest = text.trim_start();
+    while !rest.is_empty() && !rest.starts_with('#') {
+        let quoted = rest.strip_prefix('"').and_then(|rest| rest.split_once('"'));
+        let (word, next) =
+            quoted.or_else(|| rest.split_once(char::is_whitespace)).unwrap_or((rest, ""));
+        result.push(word.to_owned());
+        rest = next.trim_start();
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn divides_operands() {
+        assert_eq!(arguments("\"a b/c.core\"  0x0 # text"), ["a b/c.core", "0x0"]);
+        assert_eq!(arguments(" svc .1"), ["svc", ".1"]);
+        assert!(arguments("# text").is_empty());
+    }
+
+    #[test]
+    fn replaces_symbols() {
+        let mut runner = Runner::new().unwrap();
+        runner.command("defsym", "testpath \"/tests\"").unwrap();
+        assert_eq!(runner.replace_symbols("a $(testpath)/b $(c) $("), "a /tests/b $(c) $(");
+    }
+}
