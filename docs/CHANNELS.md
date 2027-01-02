@@ -58,7 +58,7 @@ The data go directly between the buffer of the device and main storage, with hos
 3. In `is_immediate`, return true for each command that does not move data.
 4. In `identifier`, return the answer to the command `SENSE ID`.
 5. If a command waits, use `Transfer::wait`. It returns true if the program halts the operation. The command must then end.
-6. Make a `DeviceLine`. Give it and the device to `ChannelSubsystem::attach`. The device uses a copy of the line to ask for attention.
+6. Make a `DeviceLine`. Give it and the device to `ChannelSubsystem::attach`. The device uses a copy of the line to ask for attention. If the device must always know that the program halted or cleared the subchannel, give a function to `DeviceLine::on_reset`.
 
 The trait contains the commands `NO OPERATION`, `SENSE` and `SENSE ID`. A device can replace them. [Devices](DEVICES.md) tells you how to make a device that the configuration can use.
 

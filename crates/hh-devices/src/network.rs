@@ -9,6 +9,9 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
+pub use hh_host::link::{
+    HEADER_SIZE, LONGEST_MESSAGE, Link, LinkConfig, LinkServer, LinkUser, Message,
+};
 pub use hh_host::network::{Adapter, AdapterConfig, Layer};
 pub use hh_host::pair::{Pair, resolve};
 pub use inbox::Inbox;

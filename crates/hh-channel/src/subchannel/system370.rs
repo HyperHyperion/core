@@ -107,10 +107,16 @@ impl Subchannel {
                 return Answer::NotOperational;
             }
             if !state.is_running() {
-                return if state.is_pending() {
+                let is_pending = state.is_pending();
+                let status = state.response.status;
+                drop(state);
+                // Some devices must always know about the halt function.
+                return if self.line().reset() {
+                    Answer::Stopping
+                } else if is_pending {
                     Answer::Accepted
                 } else {
-                    Answer::Status(state.response.status)
+                    Answer::Status(status)
                 };
             }
         }

@@ -12,11 +12,14 @@ use hh_channel::{
     UnitStatus,
 };
 use hh_controllers::{
-    ConfigurationError, Environment, Groups, Panel, Station, TerminalServer, create,
+    ConfigurationError, Environment, Groups, LinkServer, Location, Panel, Station, TerminalServer,
+    create,
 };
 use hh_storage::{MainStorage, PAGE_SIZE};
 use hh_text::CodePage;
 
+/// The number of the device.
+const DEVICE: u16 = 0x00C;
 /// The address of the channel program.
 const PROGRAM: u32 = 0x1000;
 /// The address of the data that the first command uses.
@@ -131,7 +134,7 @@ pub const GOOD: End = End { unit: UnitStatus::COMPLETE, channel: ChannelStatus(0
 /// command used all its data.
 ///
 /// - `unit`: the status.
-pub fn ends(unit: UnitStatus) -> End {
+pub const fn ends(unit: UnitStatus) -> End {
     End { unit, ..GOOD }
 }
 
@@ -177,6 +180,8 @@ impl Bench {
             station: &|| Box::new(window.clone()),
             terminals: &terminals,
             groups: &Groups::default(),
+            links: &LinkServer::default(),
+            location: Location { number: DEVICE, ..Location::default() },
             tell: Arc::new({
                 let window = window.clone();
                 move |text| window.show(&text)
@@ -185,7 +190,7 @@ impl Bench {
         let arguments = arguments.iter().map(|&text| text.to_owned()).collect::<Vec<_>>();
         let line = DeviceLine::default();
         let device = create(name, &arguments, &line, &environment)?;
-        let subchannel = channels.attach(0, 0x00C, &line, device.unit).unwrap();
+        let subchannel = channels.attach(0, DEVICE, &line, device.unit).unwrap();
         Ok(Self { storage, channels, subchannel, panel: device.panel, window, terminals, arrived })
     }
 

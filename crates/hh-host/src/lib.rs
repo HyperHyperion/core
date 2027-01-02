@@ -7,6 +7,7 @@
 
 pub mod acceptor;
 pub mod file;
+pub mod link;
 pub mod network;
 pub mod pair;
 pub mod program;

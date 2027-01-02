@@ -269,7 +269,7 @@ impl ChannelSubsystem {
         unit: Box<dyn ControlUnit>,
     ) -> Option<Arc<Subchannel>> {
         let subchannel = self.subchannel_for(set, device)?;
-        let is_new = line.connect(&subchannel);
+        let is_new = subchannel.connect(line);
         debug_assert!(is_new, "the line belongs to a different subchannel");
         subchannel.set_unit(Some((device, unit)));
         self.report_device(&subchannel);
@@ -294,7 +294,7 @@ impl ChannelSubsystem {
     ) -> Option<T> {
         let subchannel = self.find_device(set, device)?;
         let result = subchannel.exchange_unit(exchange)?;
-        let is_new = line.connect(&subchannel);
+        let is_new = subchannel.connect(line);
         debug_assert!(is_new, "the line belongs to a different subchannel");
         Some(result)
     }

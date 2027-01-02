@@ -449,7 +449,7 @@ impl Emulator {
         device_type: &str,
         arguments: &[String],
     ) -> Result<(), DeviceError> {
-        self.shared.devices.attach(address, device_type, arguments)
+        self.shared.devices.attach(address, 0, device_type, arguments)
     }
 
     /// Adds all devices of one statement. If a device is not correct, the function continues
@@ -459,9 +459,12 @@ impl Emulator {
     pub(crate) fn attach_all(&self, config: &DeviceConfig) -> Reply {
         let errors: Vec<_> = config
             .devices()
-            .filter_map(|(number, arguments)| {
+            .zip(0..)
+            .filter_map(|((number, arguments), index)| {
                 let address = DeviceAddress { set: config.numbers.channel_set, number };
-                let error = self.attach(address, &config.device_type, &arguments).err()?;
+                let result =
+                    self.shared.devices.attach(address, index, &config.device_type, &arguments);
+                let error = result.err()?;
                 Some(format!("device {address} is not available: {error}"))
             })
             .collect();
