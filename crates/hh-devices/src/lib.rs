@@ -9,6 +9,7 @@
 pub mod card_punch;
 pub mod card_reader;
 pub mod carriage;
+pub mod communication;
 mod compression;
 pub mod disk;
 pub mod network;

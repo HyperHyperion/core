@@ -317,6 +317,15 @@ impl Events {
 ///
 /// - `data`: the data.
 pub(crate) fn record(data: &[u8]) -> Vec<u8> {
+    let mut bytes = binary(data);
+    bytes.extend([code::COMMAND, code::END_OF_RECORD]);
+    bytes
+}
+
+/// Makes the bytes for a part of a record of binary data.
+///
+/// - `data`: the data.
+pub(crate) fn binary(data: &[u8]) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(data.len() + data.len() / 16 + 2);
     for part in data.split_inclusive(|&byte| byte == code::COMMAND) {
         bytes.extend(part);
@@ -324,7 +333,6 @@ pub(crate) fn record(data: &[u8]) -> Vec<u8> {
             bytes.push(code::COMMAND);
         }
     }
-    bytes.extend([code::COMMAND, code::END_OF_RECORD]);
     bytes
 }
 

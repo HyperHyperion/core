@@ -305,6 +305,33 @@ In layer 3 mode, the host also gets a route to an address of the program that is
 
 HyperHyperion ignores the option `iface`, which selects the driver of Hyperion, and the options for debug messages.
 
+## Communications controllers: 3705
+
+This device is a controller 3705 with its control program. It uses Systems Network Architecture (SNA). Access methods such as VTAM and TCAM use it to connect terminals at a distance. The controller has one terminal:
+
+```
+0660 3705 lport=37051 locncpnm=N07 rmtncpnm=N08 unitsz=252 ackspeed=1000
+```
+
+A person connects to the port with a TN3270 program or with a Telnet program. The controller then calls the access method, and the access method connects the terminal to an application. If the person ends the connection, the access method gets a message. If the access method ends the session with the terminal, the controller ends the connection. The next person waits until the first one goes away.
+
+Two controllers are in the network: the local one is on the channel, and the remote one has the terminal. The definitions in the access method must have the same names, subareas and identification as the configuration.
+
+| Argument | Function |
+| --- | --- |
+| `lport=37051` | The port for the terminal. This argument is necessary. |
+| `lhost=127.0.0.1` | The address of the host that the port uses. The default is all addresses. |
+| `locncpnm=MHP3705` | The name of the control program in the local controller. |
+| `rmtncpnm=MHPRMT1` | The name of the control program in the remote controller. |
+| `locsuba=7` | The subarea of the local controller, from 1 to 31. |
+| `rmtsuba=8` | The subarea of the remote controller, from 1 to 31. |
+| `idblk=017` | The type of the terminal unit, as three hexadecimal digits. |
+| `idnum=00017` | The number of the terminal unit, as five hexadecimal digits. |
+| `unitsz=256` | The size of the blocks that the access method reads. It must agree with the definition there. Use 252 for TCAM, and also for VTAM. |
+| `ackspeed=0` | The speed at which the controller asks the program to read. 0 is a slow method that all programs accept. VTAM also accepts `ackspeed=1000`, which is much faster. |
+| `emu3791=yes` | The device is a controller 3791 on the channel. It has no remote controller, and it does not call. |
+| `debug=yes` | Show each message of the program and of the controller to the operator. |
+
 ## Groups of devices
 
 Some adapters are a group of devices, and the arguments of all devices in the group must be the same. An OSA card works only after all its devices are attached. To change the arguments, detach all devices of the group, and then attach them again.
@@ -358,6 +385,12 @@ The module `network` of `hh-devices` has these parts:
 - `OpenSystemsAdapter` is the adapter OSA. `protocol` contains the sequence of messages that starts the card, `message` contains their format, and `command` contains the commands for the network. `addresses` selects the packets for the program, and `packet` contains the headers of the packets.
 - `Link` connects two emulators for CTCE. `LinkServer` contains the ports of a machine, because many links can use the same port.
 
+The module `communication` of `hh-devices` has these parts:
+
+- `unit` contains the format of the messages between the program and a controller 3705.
+- `network` contains the state of the controllers and of the terminal. It has no connection to the host. Thus a test can send all messages of an access method.
+- `FrontEnd` connects the network to a port. `TerminalServer::open_port` makes the port, and reads the protocol of the clients.
+
 The module `compression` contains the compression methods for disks and tapes.
 
 The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
@@ -365,6 +398,8 @@ The module `disk` of `hh-controllers` does the channel commands. Each group of c
 The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
 
 The module `network_card` of `hh-controllers` has the commands of OSA cards, and moves the packets between the data queues and the adapter.
+
+The module `communication_controller` of `hh-controllers` has the commands of the controller 3705. Its `Pacer` asks the program to read the messages.
 
 The module `channel_adapter` of `hh-controllers` has the commands of the network adapters. `Link` is the side that is different for each type. LCS implements it. CTCI and CTCT implement `PacketLink`, which sends and receives packets, and `Packets` makes a `Link` from it. `Groups` finds the group for a new device. The module `enhanced` has the commands of CTCE. Its module `state` contains the state of the two sides and the effect of each command, without a network. Thus a test can examine all sequences of messages.
 
@@ -482,3 +517,14 @@ These conditions are different:
 - The card sends a packet as a broadcast only if its address is a broadcast address.
 - If the header of a packet is not for the selected layer, the program gets the buffer back with an error state.
 - The adapter of the host opens when the program selects the layer. When the program stops the network, the adapter stays, but moves no data.
+
+### Communications controllers
+
+- If a client connects again immediately, the access method possibly did not complete the end of the last connection. Hyperion then calls too early, and the access method ends the new connection. HyperHyperion waits for the access method, for a maximum of 3 seconds.
+- A client can connect before the program starts the controllers. The controller calls when the program permits calls. In Hyperion, the client must connect again.
+- After an error of the connection, the access method gets a message. Hyperion sends it only if the client closes the connection.
+- A Telnet client can negotiate the options of the protocol in all sequences. Hyperion accepts only one sequence.
+- A client with the type 3287 is a 3270 printer. In Hyperion it is a typewriter.
+- A long line from a typewriter becomes a chain of messages. Hyperion ignores the characters that do not agree with the size of a block.
+- Hyperion uses each value of `emu3791` that is not `1` as `yes`. HyperHyperion accepts only `yes`, `no`, `1` and `0`.
+- The controller ignores input of a terminal that the program did not start.
