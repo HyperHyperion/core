@@ -185,6 +185,9 @@ struct State {
     /// The last call through the leased line had no answer. The line then waits for a call of the
     /// other end, and does not immediately repeat its own call.
     has_no_answer: bool,
+    /// A connection started after the program enabled the line. The other end can close it before
+    /// the operation of the program continues. The call was then also successful.
+    was_connected: bool,
     /// The time of the last input.
     last_input: Instant,
 }
@@ -222,6 +225,7 @@ impl Shared {
             .spawn(move || shared.serve(&*reader, number))?;
         state.connection = Some(stream);
         (state.wants_call, state.calling, state.has_no_answer) = (false, None, false);
+        state.was_connected = true;
         self.changed.notify_all();
         Ok(())
     }
@@ -349,6 +353,7 @@ impl Line {
             calling: None,
             calls: 0,
             has_no_answer: false,
+            was_connected: false,
             last_input: Instant::now(),
         };
         let address = options.address.clone();
@@ -420,7 +425,7 @@ impl Line {
     /// - `failure`: the result if there is no answer.
     fn wait_for_connection(&self, is_halted: &dyn Fn() -> bool, failure: Ending) -> Ending {
         let result = self.wait(is_halted, None, |state| {
-            if state.connection.is_some() {
+            if state.connection.is_some() || state.was_connected {
                 state.is_enabled = true;
                 Some(Ending::Complete)
             } else {
@@ -441,6 +446,7 @@ impl Line {
     pub fn enable(&self, is_halted: &dyn Fn() -> bool) -> Ending {
         let options = &self.shared.options;
         let mut state = self.shared.lock();
+        state.was_connected = false;
         match options.remote {
             None if options.address.is_none() => return Ending::CannotAnswer,
             None => state.wants_call = state.connection.is_none(),
@@ -467,6 +473,7 @@ impl Line {
             return Ending::IsEnabled;
         }
         let Some(remote) = read_number(number) else { return Ending::Intervention };
+        state.was_connected = false;
         self.shared.call(&mut state, remote);
         drop(state);
         self.wait_for_connection(is_halted, Ending::Intervention)

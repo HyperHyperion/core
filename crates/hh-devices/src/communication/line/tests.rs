@@ -248,6 +248,19 @@ fn a_line_calls_a_different_line() {
 }
 
 #[test]
+fn a_call_is_successful_if_the_other_end_closes_it_immediately() {
+    let called = open(options(Some("127.0.0.1:0"), None));
+    let caller = open(options(None, None));
+    let mut state = caller.shared.lock();
+    caller.shared.call(&mut state, address(&called));
+    // The start and the end of the connection each change its number.
+    let is_open = |state: &mut State| state.number < 2;
+    drop(caller.shared.changed.wait_while(state, is_open).unwrap());
+    assert_eq!(caller.wait_for_connection(RUN, Ending::Intervention), Ending::Complete);
+    assert_eq!(caller.prepare(RUN), Ending::Intervention);
+}
+
+#[test]
 fn a_leased_line_has_a_fixed_other_end() {
     let unused = {
         let line = open(options(Some("127.0.0.1:0"), None));
