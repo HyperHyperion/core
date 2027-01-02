@@ -2,6 +2,7 @@
 
 //! Tests of the control units. Each test runs channel programs on a real channel subsystem.
 
+mod adapters;
 mod cards;
 mod disks;
 mod paper;

@@ -8,6 +8,7 @@
 pub mod acceptor;
 pub mod file;
 pub mod network;
+pub mod pair;
 pub mod program;
 pub mod socket;
 pub mod standard;

@@ -18,7 +18,7 @@ use std::time::Duration;
 use socket2::{SockRef, TcpKeepalive};
 
 /// The longest time that [`Stream::read`] waits for data.
-const READ_LIMIT: Duration = Duration::from_millis(100);
+pub(crate) const READ_LIMIT: Duration = Duration::from_millis(100);
 /// The time before the thread calls the listener again after an error.
 const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// The longest time to wait until the thread closes the address.

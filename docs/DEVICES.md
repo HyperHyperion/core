@@ -155,6 +155,40 @@ A display shows a logo until a program uses it. Each line of a logo file is text
 
 The text can have symbols, such as `$(HOSTNAME)` or `$(CCUU)`. The symbols `CCUU`, `CUU`, `CSS` and `SUBCHAN` contain the numbers of the terminal.
 
+## Channel-to-channel adapters for TCP/IP: CTCI and CTCT
+
+The type CTCI connects the program to the network of the host. It is a group of two devices: the program reads from the first one and writes to the second one. Thus the configuration has two device numbers:
+
+```
+0E20.2 CTCI 192.168.200.2 192.168.200.1
+```
+
+The first address is for the program, and the second one is for the host. HyperHyperion makes a network adapter with these addresses. [Network adapters](NETWORK.md) tells you how to prepare the host.
+
+| Argument | Function |
+| --- | --- |
+| `-t 1500` or `--mtu=1500` | The largest number of bytes in a packet. |
+| `-s 255.255.255.0` or `--netmask=255.255.255.0` | The network mask. The default is a network with only two computers. |
+| `-x tun5` or `--if=tun5` | The name of the adapter on the host. |
+
+If you prepared an adapter on the host, give only its name: `0E20.2 CTCI tun5`. HyperHyperion then does not change its addresses and its state.
+
+HyperHyperion ignores the options `-n`, `-d`, `-k`, `-i` and `-m`, which are for the drivers that Hyperion uses.
+
+The type CTCT connects the program to a different emulator, which can be Hyperion. It is one device:
+
+```
+0E40 CTCT 3088 192.168.1.20 3089 1500
+```
+
+The arguments are the port of this side, the address of the other side, its port, and the largest number of bytes in a packet. The two emulators can start in any sequence. The packets are not encrypted. Thus use this type only in a network that you trust.
+
+You can also write these types as `3088 CTCI` and `3088 CTCT`.
+
+## Groups of devices
+
+Some adapters are a group of devices, and the arguments of all devices in the group must be the same. To change the arguments, detach all devices of the group, and then attach them again.
+
 ## Sockets
 
 The address of a socket is a port, `host:port`, or the path of a Unix socket. If the address is only a port, all computers on the network can connect to it. Use `127.0.0.1:port` to permit only programs on the same computer.
@@ -193,11 +227,20 @@ The module `tape` of `hh-devices` has these parts:
 - `Tape` adds the functions that do not depend on the format, such as the block numbers and the end of the tape.
 - `format` contains the headers of the AWS and FakeTape formats, and `blocks` uses them. `optical` reads the format of Optical Media Attach.
 
+The module `network` of `hh-devices` has these parts:
+
+- `HostNetwork` opens an adapter of the host. Its thread gets the data from the host.
+- `Inbox` keeps the data until the program reads them. It is one buffer in the format for the program. Thus each packet needs only one copy.
+- `block` contains the format of the blocks of CTCI and CTCT.
+- `Pair` connects two emulators.
+
 The module `compression` contains the compression methods for disks and tapes.
 
 The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
 
 The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
+
+The module `channel_adapter` of `hh-controllers` has the commands of all channel-to-channel adapters for TCP/IP. CTCI and CTCT each implement `Link`, which sends and receives packets. `Groups` finds the group for a new device.
 
 Thus a test can use a device without a channel program, and two control units can use the same device.
 
@@ -266,3 +309,14 @@ These conditions are different:
 - The display shows only the messages of the program, and not the short messages of the drive, such as `REWINDNG`.
 
 On a 3590, the command `mt eod` of Linux reports an error at the end of the data. The cause is the driver `tape_3590` of Linux, which does not see a tape mark when it moves the tape.
+
+### Channel-to-channel adapters
+
+Linux on Z used CTCI with its driver `ctcm`: it sent and received 20 MB, and the data were the same.
+
+These conditions are different:
+
+- CTCI gives only packets with version 4 of the Internet Protocol to the program. Hyperion also gives it packets with version 6, but marks them as version 4.
+- CTCT accepts a connection from all ports of the other computer. Hyperion examines the port.
+- If a CTCT connection ends, the side that waited accepts a new connection, and the devices need the operator until then.
+- If you detach one device of a group, the other ones stay. Hyperion removes all of them.

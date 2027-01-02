@@ -11,7 +11,9 @@ use hh_channel::{
     ChannelMode, ChannelStatus, ChannelSubsystem, DeviceLine, Outcome, Request, Subchannel,
     UnitStatus,
 };
-use hh_controllers::{ConfigurationError, Environment, Panel, Station, TerminalServer, create};
+use hh_controllers::{
+    ConfigurationError, Environment, Groups, Panel, Station, TerminalServer, create,
+};
 use hh_storage::{MainStorage, PAGE_SIZE};
 use hh_text::CodePage;
 
@@ -174,6 +176,7 @@ impl Bench {
             identifies_old_devices: false,
             station: &|| Box::new(window.clone()),
             terminals: &terminals,
+            groups: &Groups::default(),
             tell: Arc::new({
                 let window = window.clone();
                 move |text| window.show(&text)

@@ -79,7 +79,9 @@ fn reply_to_frame(frame: &mut [u8], guest: Ipv4Addr) -> bool {
 /// - `network`: the third byte of the network address, different for each test.
 fn exchange(mut config: AdapterConfig, network: u8) {
     let guest = Ipv4Addr::new(10, 213, network, 2);
-    config.addresses.push((Ipv4Addr::new(10, 213, network, 1).into(), 24));
+    // The network can have only two computers.
+    let prefix = if config.peer.is_some() { 32 } else { 24 };
+    config.addresses.push((Ipv4Addr::new(10, 213, network, 1).into(), prefix));
     let layer = config.layer;
     let adapter = Adapter::open(&config).unwrap();
     if let Some(name) = &config.name {
@@ -188,4 +190,12 @@ fn an_adapter_of_the_user_stays() {
     open(false);
     assert!(stays);
     assert!(!exists());
+}
+
+#[test]
+#[ignore = "opens a network adapter"]
+fn a_network_can_have_only_the_host_and_the_guest() {
+    let mut config = AdapterConfig::new(Layer::Ip);
+    config.peer = Some(Ipv4Addr::new(10, 213, 3, 2));
+    exchange(config, 3);
 }

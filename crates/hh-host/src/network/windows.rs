@@ -5,6 +5,7 @@
 //! Wintun moves IP packets, and TAP-Windows moves Ethernet frames.
 
 use std::io;
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
 
 use tun_rs::SyncDevice;
@@ -15,9 +16,14 @@ use super::{AdapterConfig, Layer};
 ///
 /// - `config`: the properties of the adapter.
 pub(super) fn open(config: &AdapterConfig) -> io::Result<SyncDevice> {
-    let builder = config.builder().mtu_v4(config.mtu);
-    // IPv6 has its own MTU, and the host can have IPv6 off.
-    let builder = if config.has_ipv6() { builder.mtu_v6(config.mtu) } else { builder };
+    let mut builder = config.builder();
+    if !config.is_prepared {
+        builder = builder.mtu_v4(config.mtu);
+        // IPv6 has its own MTU, and the host can have IPv6 off.
+        if config.has_ipv6() {
+            builder = builder.mtu_v6(config.mtu);
+        }
+    }
     let builder = match config.layer {
         Layer::Ip => builder.wintun_file(wintun_library()?),
         // The library deletes the adapter when it closes, unless it is persistent.
@@ -25,6 +31,25 @@ pub(super) fn open(config: &AdapterConfig) -> io::Result<SyncDevice> {
         Layer::Ethernet => builder.persist(exists(config.name.as_deref())?),
     };
     builder.build_sync()
+}
+
+/// Gives the host its address on a network that has only the host and the guest.
+///
+/// Windows has no address of the other computer. Thus this function makes the network as large
+/// as necessary to contain the two addresses.
+///
+/// - `device`: the device.
+/// - `address`: the address of the host.
+/// - `prefix`: the prefix length of the network.
+/// - `peer`: the address of the guest.
+pub(super) fn connect_peer(
+    device: &SyncDevice,
+    address: Ipv4Addr,
+    prefix: u8,
+    peer: Ipv4Addr,
+) -> io::Result<()> {
+    let common = (address.to_bits() ^ peer.to_bits()).leading_zeros() as u8;
+    device.add_address_v4(address, prefix.min(common))
 }
 
 /// Returns what the user can do if the adapter does not open.
