@@ -119,6 +119,19 @@ impl Inbox {
         !data.is_empty()
     }
 
+    /// Returns true if the area accepts data now.
+    ///
+    /// - `length`: the number of bytes.
+    pub fn has_space(&self, length: usize) -> bool {
+        let state = self.state();
+        !state.is_closed && state.data.len() + length <= state.limit
+    }
+
+    /// Returns true if there are no data.
+    pub fn is_empty(&self) -> bool {
+        self.state().data.is_empty()
+    }
+
     /// Removes all data.
     pub fn clear(&self) {
         self.state().data.clear();

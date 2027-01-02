@@ -14,6 +14,8 @@
 //! end of the block.
 
 mod command;
+mod llc;
+mod node;
 mod table;
 
 use std::collections::BTreeSet;
@@ -25,7 +27,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use self::command::Code;
-pub use self::table::{Connection, Port, Role, Table, TableError, prefix};
+use self::node::Node;
+pub use self::node::Start;
+pub use self::table::{Connection, Mode, Port, Role, Table, TableError, prefix};
 use super::ethernet::{self, Frame, MacAddress, Target};
 use super::{AdapterConfig, HostNetwork, Inbox, Layer};
 
@@ -130,6 +134,9 @@ struct ConnectionState {
     has_started: AtomicBool,
     /// The program sent the command to start the network.
     has_network: AtomicBool,
+    /// The state for Systems Network Architecture, if the connection uses it. It replaces the
+    /// parts before this one.
+    node: Option<Node>,
 }
 
 impl ConnectionState {
@@ -142,6 +149,7 @@ impl ConnectionState {
             inbox: Inbox::new(LONGEST_BLOCK - END),
             has_started: AtomicBool::new(false),
             has_network: AtomicBool::new(false),
+            node: (config.mode == Mode::Sna).then(|| Node::new(config.port)),
         }
     }
 
@@ -162,6 +170,43 @@ fn append(block: &mut Vec<u8>, kind: u8, port: u8, data: &[u8]) {
     let [high, low] = next.to_be_bytes();
     block.extend([high, low, kind, port]);
     block.extend_from_slice(data);
+}
+
+/// A frame in a block.
+struct BlockFrame {
+    /// The position after the frame.
+    next: usize,
+    kind: u8,
+    port: u8,
+}
+
+/// Finds a frame in a block from the program. The result is `None` at the end of the block.
+///
+/// - `block`: the block.
+/// - `at`: the position of the frame.
+fn frame_at(block: &[u8], at: usize) -> Result<Option<BlockFrame>, WriteError> {
+    let rest = &block[at..];
+    if rest.is_empty() || rest.starts_with(&[0; END]) {
+        return Ok(None);
+    }
+    let Some(&[high, low, kind, port]) = rest.first_chunk::<HEADER>() else {
+        return Err(WriteError::Block(at));
+    };
+    let next = usize::from(u16::from_be_bytes([high, low]));
+    let is_correct = (at + HEADER..=block.len()).contains(&next);
+    is_correct.then_some(Some(BlockFrame { next, kind, port })).ok_or(WriteError::Block(at))
+}
+
+/// Sends a frame to the host. If the network of the host is not in operation, the frame is lost.
+/// This is the same as a cable that is not connected.
+///
+/// - `send`: sends the frame.
+/// - `data`: the frame.
+fn transmit(send: impl FnOnce(&[u8]) -> io::Result<()>, data: &[u8]) -> Result<(), WriteError> {
+    match send(data) {
+        Err(error) if error.kind() == io::ErrorKind::NetworkDown => Ok(()),
+        result => result.map_err(WriteError::Host),
+    }
 }
 
 /// The part of an adapter that has no connection with the host.
@@ -189,6 +234,7 @@ impl Exchange {
         let find = |is_correct: &dyn Fn(&Connection) -> bool| {
             self.connections.iter().find(|connection| {
                 connection.config.port == port
+                    && connection.config.mode == Mode::Ip
                     && is_correct(&connection.config)
                     && connection.is_ready()
             })
@@ -203,16 +249,34 @@ impl Exchange {
         exact.or_else(|| by_role(Role::Primary)).or_else(|| by_role(Role::Secondary))
     }
 
+    /// Finds the connection that gets a frame for Systems Network Architecture.
+    ///
+    /// - `port`: the port.
+    /// - `data`: the frame.
+    fn find_node(&self, port: usize, data: &[u8]) -> Option<&Node> {
+        let is_own = data.starts_with(&self.ports[port].mac().0);
+        let mut connections = self.connections.iter().filter(|other| other.config.port == port);
+        connections
+            .find_map(|connection| connection.node.as_ref().filter(|node| node.receives()))
+            .filter(|_| is_own)
+    }
+
     /// Gives a frame from the network to the program. It waits if the program is too slow.
     ///
     /// - `port`: the port.
     /// - `data`: the frame.
-    fn deliver(&self, port: usize, data: &[u8]) {
+    /// - `send`: sends an answer to the host.
+    fn deliver(&self, port: usize, data: &[u8], send: &dyn Fn(&[u8]) -> io::Result<()>) {
         let Some(frame) = Frame::new(data) else { return };
         if frame.ipv4_group().is_some_and(|group| !self.ports[port].wants(group)) {
             return;
         }
-        if let Some(connection) = self.find(port, frame.target()) {
+        let target = frame.target();
+        if target == Target::Sna
+            && let Some(node) = self.find_node(port, data)
+        {
+            node.receive(data, self.ports[port].mac(), send);
+        } else if let Some(connection) = self.find(port, target) {
             // The inbox refuses frames that are too long for a block.
             let add = |block: &mut Vec<u8>| append(block, ETHERNET, port as u8, data);
             connection.inbox.add(HEADER + data.len(), add);
@@ -234,36 +298,25 @@ impl Exchange {
     ) -> Result<(), WriteError> {
         let connection = &self.connections[connection];
         let mut at = 0;
-        while at < block.len() {
-            let error = WriteError::Block(at);
-            let Some(&[high, low]) = block[at..].first_chunk() else { return Err(error) };
-            let next = usize::from(u16::from_be_bytes([high, low]));
-            if next == 0 {
-                break;
-            }
-            let Some(frame) = block.get_mut(at..next) else { return Err(error) };
-            let Some((&mut [_, _, kind, slot], data)) = frame.split_first_chunk_mut::<HEADER>()
-            else {
-                return Err(error);
-            };
-            match kind {
+        while let Some(frame) = frame_at(block, at)? {
+            let data = &mut block[at + HEADER..frame.next];
+            match frame.kind {
                 ETHERNET => {
                     if Frame::new(data).is_none() {
-                        return Err(error);
+                        return Err(WriteError::Block(at));
                     }
                     let mac = self.ports[connection.config.port].mac();
                     ethernet::complete_source(data, mac);
                     ethernet::complete_checksums(data);
-                    match send(data) {
-                        // This is the same as a cable that is not connected. The frame is lost.
-                        Err(error) if error.kind() == io::ErrorKind::NetworkDown => {}
-                        result => result.map_err(WriteError::Host)?,
-                    }
+                    transmit(&mut send, data)?;
                 }
-                COMMAND => self.command(connection, slot, data, is_stopped).ok_or(error)?,
+                COMMAND => {
+                    let result = self.command(connection, frame.port, data, is_stopped);
+                    result.ok_or(WriteError::Block(at))?;
+                }
                 other => return Err(WriteError::Type(other)),
             }
-            at = next;
+            at = frame.next;
         }
         Ok(())
     }
@@ -378,8 +431,9 @@ impl Station {
         for port in 0..PORTS {
             if config.table.connections.iter().any(|connection| connection.port == port) {
                 let exchange = Arc::clone(&station.exchange);
-                let network =
-                    HostNetwork::open(&config.host(port), move |data| exchange.deliver(port, data));
+                let network = HostNetwork::open(&config.host(port), move |adapter, data| {
+                    exchange.deliver(port, data, &|answer| adapter.send(answer));
+                });
                 let network = network?;
                 // The host and the program must have different addresses.
                 let mac = MacAddress(network.mac()?).next();
@@ -426,17 +480,33 @@ impl Station {
         has_data
     }
 
+    /// Returns a connection for Systems Network Architecture. The result is `None` if the
+    /// connection has a different mode.
+    ///
+    /// - `connection`: the position of the connection.
+    pub fn node(&self, connection: usize) -> Option<NodeConnection<'_>> {
+        let connection = &self.exchange.connections[connection];
+        let port = connection.config.port;
+        Some(NodeConnection {
+            node: connection.node.as_ref()?,
+            mac: self.exchange.ports[port].mac(),
+            network: self.networks[port].as_ref().expect("the port of a connection is open"),
+        })
+    }
+
     /// Describes a connection for the operator.
     ///
     /// - `connection`: the position of the connection.
     pub fn describe(&self, connection: usize) -> String {
-        let Connection { port, role, address, .. } = self.exchange.connections[connection].config;
+        let Connection { mode, port, role, address, .. } =
+            self.exchange.connections[connection].config;
         let role = match role {
             Role::Usual => "",
             Role::Primary => " primary",
             Role::Secondary => " secondary",
         };
-        let mut text = format!("port {port}{role}");
+        let mode = if mode == Mode::Sna { "SNA " } else { "" };
+        let mut text = format!("{mode}port {port}{role}");
         if let Some(address) = address {
             text += &format!(" {address}");
         }
@@ -447,6 +517,51 @@ impl Station {
             }
         }
         text
+    }
+}
+
+/// A connection for Systems Network Architecture.
+#[derive(Clone, Copy)]
+pub struct NodeConnection<'a> {
+    node: &'a Node,
+    /// The address of the program.
+    mac: MacAddress,
+    network: &'a HostNetwork,
+}
+
+impl NodeConnection<'_> {
+    /// Does a command to write.
+    ///
+    /// - `start`: the first command of the channel program.
+    /// - `block`: the block.
+    pub fn write(self, start: Start, block: &[u8]) -> Result<(), WriteError> {
+        self.node.write(start, block, self.mac, &|data| self.network.send(data))
+    }
+
+    /// Gets a block for the program. It does not wait.
+    ///
+    /// - `start`: the first command of the channel program.
+    /// - `block`: the area for the block. The function replaces its contents.
+    pub fn read(self, start: Start, block: &mut Vec<u8>) {
+        self.node.read(start, block);
+    }
+
+    /// Returns the connection to its initial state.
+    pub fn reset(self) {
+        self.node.reset();
+    }
+
+    /// Returns the area with the messages that the program did not read.
+    pub fn inbox(self) -> Arc<Inbox> {
+        Arc::clone(self.node.inbox())
+    }
+
+    /// Selects the function that the adapter calls if a different computer sends data. Only the
+    /// first function has an effect.
+    ///
+    /// - `wake`: the function. The thread that receives the frames calls it.
+    pub fn on_data(self, wake: impl Fn() + Send + Sync + 'static) {
+        self.node.on_data(Box::new(wake));
     }
 }
 

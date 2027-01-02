@@ -243,7 +243,7 @@ HyperHyperion does not give the host an address on this network. Give it an addr
 
 If you prepared an adapter on the host, give only its name: `0E20.2 LCS tap5`. HyperHyperion then does not change its addresses and its state.
 
-HyperHyperion ignores the options `-n`, `-s`, `-t`, `-d`, `-k`, `-i` and `-w`, which are for the drivers and the messages of Hyperion. The mode SNA is not available yet.
+HyperHyperion ignores the options `-n`, `-s`, `-t`, `-d`, `-k`, `-i` and `-w`, which are for the drivers and the messages of Hyperion.
 
 An adapter can have more than one connection, and four ports. Each port is one network adapter on the host. Write this in a file:
 
@@ -261,6 +261,16 @@ Then give the file to all devices of the table: `0E20.6 LCS -o lcs.oat`.
 - The connection with the role `PRI` gets the frames that are for no other connection of its port. `SEC` replaces it if the program does not use it. `NO` is the default.
 - `HWADD` gives the Ethernet address of the host on a port.
 - `ROUTE` tells the host that it can find a network through a port.
+
+### Systems Network Architecture
+
+The option `-e SNA` selects the mode for Systems Network Architecture (SNA). VTAM uses this mode for an external communication adapter (XCA). The program uses only one device, and no IP address:
+
+```
+0E20 LCS -e SNA
+```
+
+In a file with connections, write only the port: `0E26 SNA 0`. Connections with the modes IP and SNA can use the same port. The program gets the frames that are for the Ethernet address of the adapter.
 
 ## Network cards: OSA
 
@@ -344,7 +354,7 @@ The module `network` of `hh-devices` has these parts:
 - `block` contains the format of the blocks of CTCI and CTCT.
 - `Pair` connects two emulators for CTCT.
 - `ethernet` finds the computer for which a frame is, and calculates checksums.
-- `Station` is the adapter LCS. `command` contains the commands of the program and the replies, and `table` reads the file with the connections.
+- `Station` is the adapter LCS. `command` contains the commands of the program and the replies, and `table` reads the file with the connections. `node` is the mode SNA, and `llc` contains the headers of its frames.
 - `OpenSystemsAdapter` is the adapter OSA. `protocol` contains the sequence of messages that starts the card, `message` contains their format, and `command` contains the commands for the network. `addresses` selects the packets for the program, and `packet` contains the headers of the packets.
 - `Link` connects two emulators for CTCE. `LinkServer` contains the ports of a machine, because many links can use the same port.
 
@@ -454,6 +464,10 @@ These conditions are different:
 - If a program sends a part of a packet without checksums, the adapter calculates only the checksum of the header.
 - The table of connections cannot contain symbols, such as `$(CUU)`.
 - You can use the option `-x` together with `-m` or `-o`.
+- In the mode SNA, the adapter examines the sequence numbers of the frames. If a frame is lost, the adapter accepts no frame after it until the other computer sends the lost frame again. It discards repeated frames. Hyperion accepts all frames.
+- In the mode SNA, the program gets the status "attention" again if it did not read all messages. Hyperion tries 20 times.
+
+The tests of the mode SNA connect two adapters, and a test program does the work of VTAM. No test with VTAM was possible.
 
 ### Network cards
 

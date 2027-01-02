@@ -23,10 +23,12 @@
 //! The module [`enhanced`] contains the type CTCE, which operates in the same way as a real
 //! adapter.
 
+mod attention;
 mod enhanced;
 mod function;
 mod host;
 mod lan;
+mod node;
 mod pair;
 
 use std::io;
@@ -84,7 +86,7 @@ impl DeviceType for ChannelAdapterType {
         match name {
             HOST => host::create(arguments, environment),
             ENHANCED => enhanced::create(arguments, line, environment),
-            LAN => lan::create(arguments, environment),
+            LAN => lan::create(arguments, line, environment),
             _ => pair::create(arguments, environment),
         }
     }
@@ -119,6 +121,18 @@ trait Link: Send {
     fn is_ready(&self) -> bool {
         true
     }
+
+    /// Prepares the adapter for a channel program.
+    fn begin(&mut self) {}
+
+    /// Releases the adapter after a channel program.
+    fn end(&mut self) {}
+
+    /// Tells the adapter about a command before the adapter does it. Some commands have an effect
+    /// on the next ones.
+    ///
+    /// - `function`: what the command does.
+    fn control(&mut self, _function: Function) {}
 
     /// Sends the contents of a block.
     ///
@@ -275,6 +289,14 @@ impl<L: Link> ControlUnit for AdapterUnit<L> {
         &self.identifier
     }
 
+    fn begin(&mut self) {
+        self.link.begin();
+    }
+
+    fn end(&mut self) {
+        self.link.end();
+    }
+
     fn read_sense(&mut self, data: &mut Transfer<'_>) -> UnitStatus {
         // The basic mode does not have this command.
         if !self.is_extended {
@@ -290,6 +312,7 @@ impl<L: Link> ControlUnit for AdapterUnit<L> {
         if (function.is_read() || function == Function::Write) && !self.link.is_ready() {
             return self.sense.fail(Sense::INTERVENTION_REQUIRED);
         }
+        self.link.control(function);
         match function {
             Function::Write => self.write(data),
             Function::Read | Function::ReadBackward => {
