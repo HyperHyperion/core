@@ -12,7 +12,7 @@ use hh_host::acceptor::{Stream, is_temporary};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::control::{Shared, Work};
+use crate::control::{Shared, Work, is_same};
 use crate::methods::{self, METHODS, parameters};
 use crate::protocol::{EventData, Failure, Request, VERSION, notification, response};
 
@@ -281,14 +281,4 @@ fn send_events(shared: &Shared, output: &Output, mut after: u64, _work: &Work) {
             return;
         }
     }
-}
-
-/// Compares two tokens. The time does not show how many characters are the same.
-///
-/// - `correct`: the correct token.
-/// - `token`: the token of the client.
-fn is_same(correct: &str, token: &str) -> bool {
-    let differences =
-        correct.bytes().zip(token.bytes()).fold(0, |sum, (one, other)| sum | (one ^ other));
-    correct.len() == token.len() && differences == 0
 }

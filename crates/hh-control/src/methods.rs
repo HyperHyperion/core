@@ -24,7 +24,10 @@ pub struct Method {
 /// The methods. `client` contains `hello` and `subscribe`, because they change the connection.
 pub const METHODS: &[Method] = &[
     Method { name: "command", function: command },
-    Method { name: "commands", function: |_, _| list::<CommandData, _>(Emulator::commands()) },
+    Method {
+        name: "commands",
+        function: |emulator, _| list::<CommandData, _>(emulator.commands()),
+    },
     Method { name: "cpus", function: |emulator, _| list::<CpuData, _>(emulator.cpus()?) },
     Method { name: "registers", function: registers },
     Method { name: "devices", function: |emulator, _| list::<DeviceData, _>(emulator.devices()) },

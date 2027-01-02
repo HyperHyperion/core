@@ -15,10 +15,10 @@ use std::thread;
 use std::time::Duration;
 
 use crossterm::event::{self, Event as Input, KeyEvent, KeyEventKind};
-use hh_control::{Control, EventLog};
+use hh_control::{Control, EventLog, WebServer};
 use hh_host::standard::StandardStream;
 use hh_system::config::{MachineConfig, Step};
-use hh_system::{Emulator, Event, Listener, Reply, Symbols};
+use hh_system::{Emulator, Event, Extension, Listener, Reply, Symbols};
 use jiff::ZonedDateTime;
 
 use crate::arguments::Arguments;
@@ -68,6 +68,8 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let log = Arc::new(EventLog::new(Some(listener)));
     let emulator = Emulator::new(&config, symbols, log.clone())?;
     notes.iter().for_each(|note| log.event(Event::Message(note.to_string())));
+    let server: Arc<dyn Extension> = Arc::new(WebServer::new(log.clone()));
+    emulator.extend(&server);
     let end = sender.clone();
     ctrlc::set_handler(move || drop(end.send(News::End)))?;
 
@@ -106,7 +108,7 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     // If the terminal does not exist anymore, the devices must also write their last changes.
     session.emulator.end();
     // The clients get the last events.
-    drop(control);
+    drop((control, server));
     Ok(result?)
 }
 

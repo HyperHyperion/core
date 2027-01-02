@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: QPL-1.0 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HyperHyperion</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 70rem; padding: 1rem; }
+  header { align-items: baseline; display: flex; flex-wrap: wrap; gap: 0 2rem; }
+  h1 { font-size: 1.3rem; }
+  table { border-collapse: collapse; }
+  th, td { padding: .1rem 1.5rem .1rem 0; text-align: left; }
+  td, pre, input { font-family: ui-monospace, monospace; font-size: 13px; }
+  div { overflow-x: auto; }
+  pre { border: 1px solid #8886; height: 60vh; overflow: auto; padding: .5rem; }
+  form { display: flex; gap: .5rem; }
+  input { flex: 1; min-width: 0; padding: .4rem; }
+</style>
+</head>
+<body>
+<header><h1>HyperHyperion</h1><span id="rates"></span><span id="problem" role="alert"></span></header>
+<div><table>
+  <thead><tr><th>CPU</th><th>Architecture</th><th>State</th><th>PSW</th></tr></thead>
+  <tbody id="cpus"></tbody>
+</table></div>
+<pre id="log" tabindex="0" aria-label="Messages"></pre>
+<form id="form">
+  <input id="command" aria-label="Operator command" placeholder="Operator command" autocomplete="off" autofocus>
+  <button>Send</button>
+</form>
+<script>
+  const find = (id) => document.getElementById(id);
+
+  // Gets a page with JSON. With data, the request does a command.
+  async function get(name, data) {
+    const options = data ? { method: "POST", body: new URLSearchParams(data) } : {};
+    const response = await fetch("/cgi-bin/api/v1/" + name, options);
+    if (!response.ok) throw new Error(await response.text());
+    return response.json();
+  }
+
+  // Shows the messages. The view stays at the end if it was there before.
+  function showLog({ syslog }) {
+    const log = find("log");
+    const text = syslog.join("\n");
+    if (log.textContent === text) return;
+    const isAtEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 5;
+    log.textContent = text;
+    if (isAtEnd) log.scrollTop = log.scrollHeight;
+  }
+
+  // Shows the CPUs, one in each row.
+  function showCpus({ cpus }) {
+    find("cpus").replaceChildren(...cpus.map((cpu) => {
+      const row = document.createElement("tr");
+      for (const text of [cpu.cpuid, cpu.mode, cpu.started ? "started" : "stopped", cpu.PSW]) {
+        row.insertCell().textContent = text;
+      }
+      return row;
+    }));
+  }
+
+  // Does a function, and shows its problem.
+  async function attempt(work) {
+    try {
+      await work();
+      find("problem").textContent = "";
+    } catch (error) {
+      find("problem").textContent = error.message;
+    }
+  }
+
+  // Shows the current state every two seconds.
+  async function refresh() {
+    await attempt(async () => {
+      showLog(await get("syslog", { msgcount: 500 }));
+      showCpus(await get("cpus"));
+      const { mipsrate, siosrate } = await get("rates");
+      find("rates").textContent = (mipsrate / 1e6).toFixed(2) + " MIPS, " + siosrate + " I/O per second";
+    });
+    setTimeout(refresh, 2000);
+  }
+
+  find("form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const command = find("command").value;
+    find("command").value = "";
+    attempt(async () => showLog(await get("syslog", { command, msgcount: 500 })));
+  });
+  refresh();
+</script>
+</body>
+</html>

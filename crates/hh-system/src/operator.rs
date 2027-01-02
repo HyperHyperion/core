@@ -12,6 +12,7 @@ mod display;
 mod general;
 
 use std::error::Error;
+use std::sync::Arc;
 use std::{fmt, thread};
 
 use hh_machine::{LoadError, Machine, MachineError};
@@ -60,6 +61,24 @@ command_errors!(
 /// The response to a command: some lines of text.
 pub type Reply = Result<Vec<String>, CommandError>;
 
+/// Commands of a different part of the program, such as a network interface.
+pub trait Extension: Send + Sync {
+    /// Returns the descriptions of the commands.
+    fn commands(&self) -> &'static [CommandInfo];
+
+    /// Does a command.
+    ///
+    /// - `emulator`: the system.
+    /// - `name`: the name, in lowercase letters.
+    /// - `arguments`: the arguments.
+    fn run(
+        &self,
+        emulator: &Emulator,
+        name: &str,
+        arguments: &[&str],
+    ) -> Result<Vec<String>, String>;
+}
+
 /// The function of a command.
 #[derive(Clone, Copy)]
 enum Function {
@@ -81,6 +100,13 @@ struct CommandEntry {
     /// One sentence that tells what the command does.
     summary: &'static str,
     function: Function,
+}
+
+impl CommandEntry {
+    /// Returns the description of the command.
+    fn info(&self) -> CommandInfo {
+        CommandInfo { names: self.names, usage: self.usage, summary: self.summary }
+    }
 }
 
 /// All commands.
@@ -197,8 +223,27 @@ impl Context {
                     function(context, machine, &arguments)
                 })
             }
-            None => self.run_property(name, arguments),
+            None => match self.extension(name) {
+                Some((extension, _)) => {
+                    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+                    let name = name.to_ascii_lowercase();
+                    Ok(extension.run(&self.emulator, &name, &arguments)?)
+                }
+                None => self.run_property(name, arguments),
+            },
         }
+    }
+
+    /// Finds a command of an extension.
+    ///
+    /// - `name`: the name. Lowercase and uppercase letters are the same.
+    fn extension(&self, name: &str) -> Option<(Arc<dyn Extension>, CommandInfo)> {
+        self.emulator.extensions().into_iter().find_map(|extension| {
+            let has_name =
+                |info: &&CommandInfo| info.names.iter().any(|one| one.eq_ignore_ascii_case(name));
+            let info = *extension.commands().iter().find(has_name)?;
+            Some((extension, info))
+        })
     }
 
     /// Gives a line to a console in the window of the operator. If no console uses the prefix,
@@ -291,12 +336,7 @@ impl Context {
 
 /// Returns a description of all commands.
 pub(crate) fn describe() -> Vec<CommandInfo> {
-    let describe = |&CommandEntry { names, usage, summary, .. }: &CommandEntry| CommandInfo {
-        names,
-        usage,
-        summary,
-    };
-    COMMANDS.into_iter().flatten().map(describe).collect()
+    COMMANDS.into_iter().flatten().map(CommandEntry::info).collect()
 }
 
 /// Returns the command with a name.

@@ -151,6 +151,10 @@ The rules apply to all messages of the system and of its consoles, but not to th
 | `HHC00010A` | A console waits for a line. |
 | `HHC00809I` | A CPU is in a wait state that no interruption can end. |
 
+## The web server
+
+The commands `http`, `httpport` and `httproot` control the [web server](WEB.md).
+
 ## For developers
 
 The crate `hh-system` contains the running system:
@@ -161,4 +165,4 @@ The crate `hh-system` contains the running system:
 
 One host thread owns the machine. A command that needs the full machine, such as a reset, goes to this thread. The CPUs wait during the command. Other commands, such as `i`, do not stop the CPUs.
 
-To add a command, add a `CommandEntry` to one of the tables in `crates/hh-system/src/operator`, and add the command to this document. A test examines if this document contains all commands.
+To add a command, add a `CommandEntry` to one of the tables in `crates/hh-system/src/operator`, and add the command to this document. A test examines if this document contains all commands. A different crate can add commands with `Emulator::extend`. The web server does this.

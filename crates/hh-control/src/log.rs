@@ -62,6 +62,22 @@ impl EventLog {
         self.lock().has_ended
     }
 
+    /// Returns the last lines of the events.
+    ///
+    /// - `count`: the largest number of lines.
+    pub(crate) fn last_lines(&self, count: usize) -> Vec<String> {
+        let (mut lines, state) = (Vec::new(), self.lock());
+        for entry in state.entries.iter().rev() {
+            if lines.len() >= count {
+                break;
+            }
+            lines.extend(entry.event.to_string().lines().rev().map(str::to_owned));
+        }
+        lines.truncate(count);
+        lines.reverse();
+        lines
+    }
+
     /// Returns the next events. If there are none, this function waits for a short time.
     ///
     /// - `after`: the number of the last event that the caller has. The first event of the
