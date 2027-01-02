@@ -147,7 +147,7 @@ fn open(source: &ImageSource) -> Result<Image> {
 /// Shows the names of new files.
 ///
 /// - `files`: the names.
-fn report(files: &[PathBuf]) {
+pub fn report(files: &[PathBuf]) {
     files.iter().for_each(|file| println!("{} is ready", file.display()));
 }
 

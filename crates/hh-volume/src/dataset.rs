@@ -9,10 +9,13 @@
 //! The labels of a data set in the table of contents.
 
 use std::fmt;
+use std::io;
+use std::str::FromStr;
 
 use hh_text::CodePage;
 
-use crate::{Position, half};
+use crate::layout::{Space, Unit};
+use crate::{Position, half, invalid};
 
 /// The number of bytes in the name of a data set, which is the key of its label.
 pub(crate) const NAME_LENGTH: usize = 44;
@@ -23,17 +26,29 @@ const EXTENT_LENGTH: usize = 10;
 mod field {
     /// The format of the label: `1`, or `8` if more labels with a different format follow.
     pub const FORMAT: usize = 0;
+    pub const VOLUME: usize = 1;
+    /// The number of the volume, if the data set is on more than one.
+    pub const SEQUENCE: usize = 7;
     pub const CREATED: usize = 9;
     pub const EXPIRES: usize = 12;
     pub const EXTENT_COUNT: usize = 15;
+    /// The number of bytes in the last block of the directory.
+    pub const DIRECTORY_USED: usize = 16;
+    /// The name of the system that made the data set.
+    pub const SYSTEM: usize = 18;
     pub const REFERENCED: usize = 31;
     pub const ORGANIZATION: usize = 38;
     pub const RECORD_FORMAT: usize = 40;
     pub const BLOCK_LENGTH: usize = 42;
     pub const RECORD_LENGTH: usize = 44;
     pub const KEY_LENGTH: usize = 46;
+    pub const INDICATORS: usize = 49;
+    /// The unit and the quantity of more space.
+    pub const SECONDARY: usize = 50;
     /// The track and the record of the last block.
     pub const LAST: usize = 54;
+    /// The number of bytes after the last block on its track.
+    pub const FREE: usize = 57;
     /// The highest byte of the number of the last track, for a large data set.
     pub const LAST_TRACK_HIGH: usize = 60;
     pub const EXTENTS: usize = 61;
@@ -58,6 +73,12 @@ impl Date {
     fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let day = half(bytes, 1);
         (bytes[0] != 0 || day != 0).then(|| Self { year: 1900 + u16::from(bytes[0]), day })
+    }
+
+    /// Makes the three bytes for a label.
+    fn to_bytes(self) -> [u8; 3] {
+        let [high, low] = self.day.to_be_bytes();
+        [self.year.saturating_sub(1900).min(255) as u8, high, low]
     }
 }
 
@@ -100,7 +121,7 @@ impl Organization {
     /// Reads the organization.
     ///
     /// - `bytes`: the two bytes from the label.
-    fn from_bytes(bytes: [u8; 2]) -> Self {
+    pub(crate) fn from_bytes(bytes: [u8; 2]) -> Self {
         match bytes {
             [_, second] if second & 0x08 != 0 => Self::Vsam,
             [first, _] if first & 0x80 != 0 => Self::Indexed,
@@ -108,6 +129,34 @@ impl Organization {
             [first, _] if first & 0x20 != 0 => Self::Direct,
             [first, _] if first & 0x02 != 0 => Self::Partitioned,
             _ => Self::Unknown,
+        }
+    }
+}
+
+impl From<Organization> for [u8; 2] {
+    /// Makes the two bytes for the label.
+    fn from(organization: Organization) -> Self {
+        match organization {
+            Organization::Sequential => [0x40, 0],
+            Organization::Partitioned => [0x02, 0],
+            Organization::Direct => [0x20, 0],
+            Organization::Indexed => [0x80, 0],
+            Organization::Vsam => [0, 0x08],
+            Organization::Unknown => [0, 0],
+        }
+    }
+}
+
+impl FromStr for Organization {
+    type Err = io::Error;
+
+    fn from_str(text: &str) -> io::Result<Self> {
+        match text.to_ascii_uppercase().as_str() {
+            "PS" => Ok(Self::Sequential),
+            "PO" => Ok(Self::Partitioned),
+            "DA" => Ok(Self::Direct),
+            "IS" => Ok(Self::Indexed),
+            _ => Err(invalid(format!("the organization {text} does not exist"))),
         }
     }
 }
@@ -140,6 +189,16 @@ pub enum RecordKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordFormat(u8);
 
+/// The bits after the kind, and their letters: blocked, spanned or standard, control characters of
+/// ANSI or of the machine, and records in more than one track.
+const FORMAT_LETTERS: [(u8, char); 5] = [
+    (RecordFormat::BLOCKED, 'B'),
+    (RecordFormat::SPANNED, 'S'),
+    (0x04, 'A'),
+    (0x02, 'M'),
+    (0x20, 'T'),
+];
+
 impl RecordFormat {
     /// A block contains more than one record.
     const BLOCKED: u8 = 0x10;
@@ -156,6 +215,11 @@ impl RecordFormat {
         }
     }
 
+    /// Returns true if a block can contain more than one record.
+    pub fn is_blocked(self) -> bool {
+        self.0 & Self::BLOCKED != 0
+    }
+
     /// Returns true if a record can be in more than one block.
     pub fn is_spanned(self) -> bool {
         self.kind() == RecordKind::Variable && self.0 & Self::SPANNED != 0
@@ -168,24 +232,43 @@ impl From<u8> for RecordFormat {
     }
 }
 
+impl From<RecordFormat> for u8 {
+    fn from(format: RecordFormat) -> Self {
+        format.0
+    }
+}
+
+impl FromStr for RecordFormat {
+    type Err = io::Error;
+
+    /// Reads the usual letters, such as `FB`.
+    fn from_str(text: &str) -> io::Result<Self> {
+        let wrong = || invalid(format!("the record format {text} does not exist"));
+        let mut letters = text.chars().map(|letter| letter.to_ascii_uppercase());
+        let kind = match letters.next() {
+            Some('F') => 0x80,
+            Some('V') => 0x40,
+            Some('U') => 0xC0,
+            _ => return Err(wrong()),
+        };
+        letters
+            .try_fold(kind, |format, letter| {
+                FORMAT_LETTERS.iter().find(|known| known.1 == letter).map(|(bit, _)| format | bit)
+            })
+            .map(Self)
+            .ok_or_else(wrong)
+    }
+}
+
 impl fmt::Display for RecordFormat {
     /// Shows the usual letters, such as `FB`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        /// The bits after the kind, and their letters: blocked, spanned or standard, control
-        /// characters of ANSI or of the machine, and records in more than one track.
-        const LETTERS: [(u8, char); 5] = [
-            (RecordFormat::BLOCKED, 'B'),
-            (RecordFormat::SPANNED, 'S'),
-            (0x04, 'A'),
-            (0x02, 'M'),
-            (0x20, 'T'),
-        ];
         let kind = match self.kind() {
             RecordKind::Fixed => 'F',
             RecordKind::Variable => 'V',
             RecordKind::Undefined => 'U',
         };
-        let letters = LETTERS.into_iter().filter(|(bit, _)| self.0 & bit != 0);
+        let letters = FORMAT_LETTERS.into_iter().filter(|(bit, _)| self.0 & bit != 0);
         f.pad(&std::iter::once(kind).chain(letters.map(|(_, letter)| letter)).collect::<String>())
     }
 }
@@ -200,6 +283,20 @@ pub struct Extent {
 }
 
 impl Extent {
+    /// Makes the description of an extent.
+    ///
+    /// - `heads`: the number of tracks in a cylinder.
+    /// - `has_cylinders`: the extent contains only complete cylinders.
+    pub(crate) fn to_bytes(self, heads: u32, has_cylinders: bool) -> [u8; EXTENT_LENGTH] {
+        const TRACKS: u8 = 0x01;
+        const CYLINDERS: u8 = 0x81;
+        let mut bytes = [0; EXTENT_LENGTH];
+        bytes[0] = if has_cylinders { CYLINDERS } else { TRACKS };
+        bytes[2..6].copy_from_slice(&address(self.first, heads));
+        bytes[6..].copy_from_slice(&address(self.first + self.tracks - 1, heads));
+        bytes
+    }
+
     /// Reads the description of an extent. It is `None` if the description is empty.
     ///
     /// - `bytes`: the type, the sequence number, and the cylinder and the head of the first and
@@ -291,6 +388,60 @@ impl Dataset {
         Some((dataset, next))
     }
 
+    /// Makes the label of a new data set. The result contains the name and the other fields.
+    ///
+    /// - `new`: the values that only a new data set needs.
+    /// - `heads`: the number of tracks in a cylinder.
+    /// - `page`: the character sets of the host and of the guest.
+    pub(crate) fn to_label(
+        &self,
+        new: &NewLabel<'_>,
+        heads: u32,
+        page: &CodePage,
+    ) -> ([u8; NAME_LENGTH], [u8; field::END]) {
+        /// The system code.
+        const SYSTEM: &str = "HYPERHYPERION";
+        /// The indicators: the data set has no part on a different volume, and the length of a
+        /// block is a multiple of 8.
+        const LAST_VOLUME: u8 = 0x80;
+        const DOUBLE_WORDS: u8 = 0x20;
+        let mut data = [0; field::END];
+        let mut put = |start: usize, bytes: &[u8]| {
+            data[start..start + bytes.len()].copy_from_slice(bytes);
+        };
+        put(field::FORMAT, &[0xF1]);
+        put(field::VOLUME, &guest::<6>(new.volume, page));
+        put(field::SEQUENCE, &[0, 1]);
+        if let Some(created) = self.created {
+            put(field::CREATED, &created.to_bytes());
+        }
+        put(field::EXTENT_COUNT, &[1]);
+        put(field::DIRECTORY_USED, &[new.directory_used]);
+        put(field::SYSTEM, &guest::<13>(SYSTEM, page));
+        put(field::ORGANIZATION, &<[u8; 2]>::from(self.organization));
+        put(field::RECORD_FORMAT, &[self.format.into()]);
+        put(field::BLOCK_LENGTH, &self.block_length.to_be_bytes());
+        put(field::RECORD_LENGTH, &self.record_length.to_be_bytes());
+        put(field::KEY_LENGTH, &[self.key_length]);
+        let length = if self.block_length.is_multiple_of(8) { DOUBLE_WORDS } else { 0 };
+        put(field::INDICATORS, &[LAST_VOLUME | length]);
+        let has_cylinders = new.space.unit == Unit::Cylinder;
+        let unit = if has_cylinders { 0xC0 } else { 0x80 };
+        put(field::SECONDARY, &new.space.secondary.to_be_bytes());
+        put(field::SECONDARY, &[unit]);
+        if let Some(Position { track, record }) = self.last {
+            let [_, high, rest @ ..] = track.to_be_bytes();
+            put(field::LAST, &rest);
+            put(field::LAST + 2, &[record]);
+            put(field::LAST_TRACK_HIGH, &[high]);
+        }
+        put(field::FREE, &new.free.to_be_bytes());
+        if let [extent] = self.extents[..] {
+            put(field::EXTENTS, &extent.to_bytes(heads, has_cylinders));
+        }
+        (guest(&self.name, page), data)
+    }
+
     /// Adds the extents from a label that follows the first one. The result is the address of the
     /// next label, if there is one.
     ///
@@ -335,6 +486,37 @@ impl Dataset {
         }
         None
     }
+}
+
+/// The values in the label of a new data set that [`Dataset`] does not contain.
+pub(crate) struct NewLabel<'a> {
+    /// The name of the volume.
+    pub(crate) volume: &'a str,
+    /// The space from the description of the data set.
+    pub(crate) space: Space,
+    /// The number of bytes in the last block of the directory. It is zero without a directory.
+    pub(crate) directory_used: u8,
+    /// The number of bytes after the last block on its track.
+    pub(crate) free: u16,
+}
+
+/// Makes the address of a track: two bytes with the cylinder, and two bytes with the head.
+///
+/// - `track`: the number of the track from the start of the disk.
+/// - `heads`: the number of tracks in a cylinder.
+pub(crate) fn address(track: u32, heads: u32) -> [u8; 4] {
+    (((track / heads) << 16) | (track % heads)).to_be_bytes()
+}
+
+/// Converts a name to the character set of the guest, and adds blanks at the end.
+///
+/// - `name`: the name.
+/// - `page`: the character sets of the host and of the guest.
+pub(crate) fn guest<const N: usize>(name: &str, page: &CodePage) -> [u8; N] {
+    let mut field = [b' '; N];
+    field.iter_mut().zip(name.bytes()).for_each(|(to, from)| *to = from);
+    page.encode(&mut field);
+    field
 }
 
 /// Reads the descriptions of extents.

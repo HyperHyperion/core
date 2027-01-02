@@ -87,6 +87,12 @@ pub trait TrackStore: Send {
     /// - `image`: the complete image of the track.
     /// - `changed`: the bytes that are different from the bytes in the file.
     fn write(&mut self, track: u32, image: &[u8], changed: Range<usize>) -> io::Result<()>;
+
+    /// Waits until the host has all tracks, and completes the files. The end of the value does
+    /// the same, but cannot report an error.
+    fn close(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// What a program can do with a disk.
@@ -285,6 +291,13 @@ impl Disk {
             self.current = None;
             DiskError::Host(error)
         })
+    }
+
+    /// Writes the last changes, and completes the files. The end of the value does the same, but
+    /// cannot report an error.
+    pub fn close(mut self) -> Result<(), DiskError> {
+        self.flush()?;
+        self.store.close().map_err(DiskError::Host)
     }
 }
 

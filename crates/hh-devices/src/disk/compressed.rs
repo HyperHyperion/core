@@ -350,21 +350,6 @@ impl CompressedImage {
     pub(super) fn size(&self) -> u32 {
         self.size
     }
-
-    /// Writes all tracks, and completes the last file.
-    pub(super) fn close(&mut self) -> io::Result<()> {
-        let result = match self.writer.take() {
-            Some(writer) => {
-                let result = self.shared.queue.close();
-                // A panic of the thread is an error of the program, not of the file.
-                let _ = writer.join();
-                result
-            }
-            None => Ok(()),
-        };
-        let mut layers = self.shared.layers();
-        result.and(layers.last_mut().map_or(Ok(()), Layer::complete))
-    }
 }
 
 impl TrackStore for CompressedImage {
@@ -412,6 +397,20 @@ impl TrackStore for CompressedImage {
             self.writer = Some(thread::Builder::new().name("disk writer".into()).spawn(run)?);
         }
         self.shared.queue.push(track, image.to_vec())
+    }
+
+    fn close(&mut self) -> io::Result<()> {
+        let result = match self.writer.take() {
+            Some(writer) => {
+                let result = self.shared.queue.close();
+                // A panic of the thread is an error of the program, not of the file.
+                let _ = writer.join();
+                result
+            }
+            None => Ok(()),
+        };
+        let mut layers = self.shared.layers();
+        result.and(layers.last_mut().map_or(Ok(()), Layer::complete))
     }
 }
 

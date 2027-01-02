@@ -111,7 +111,7 @@ These functions replace the Hyperion programs `dasdinit`, `dasdcopy`, `cckdcomp`
 
 ## Data sets on a disk
 
-These functions read the data sets of an MVS disk, and do not start a machine. They never change the disk.
+These functions use the data sets of an MVS disk, and do not start a machine. Only two of them write to a disk: `load` makes a new file, and `correct-svclib` changes one data set.
 
 | Command | Function |
 | --- | --- |
@@ -119,6 +119,8 @@ These functions read the data sets of an MVS disk, and do not start a machine. T
 | `hyperhyperion dataset members FILE NAME` | Lists the members of a partitioned data set. |
 | `hyperhyperion dataset read FILE NAME` | Writes a data set to the output. `NAME` can include a member. |
 | `hyperhyperion dataset extract FILE NAME DIRECTORY` | Writes each member to a file. |
+| `hyperhyperion dataset load LAYOUT FILE` | Makes a new disk with data sets from files. See [Make a disk with data sets](#make-a-disk-with-data-sets). |
+| `hyperhyperion dataset correct-svclib FILE` | Corrects the addresses in `SYS1.SVCLIB` of OS/360. |
 
 For example, these commands show a member, and then write all members of a library to files:
 
@@ -137,12 +139,58 @@ hyperhyperion dataset extract mvsres.cckd SYS1.MACLIB maclib --cards --suffix .m
 | `--shadow FILE` | Also uses the changes in the shadow files. |
 
 - Without `--text` or `--cards`, the data stay as they are. A record of variable length then has its four bytes with the length before it.
-- No command replaces a file that exists.
+- No command replaces a file that exists. Only `correct-svclib` changes an existing disk. With `--shadow`, it writes the changes to the shadow file.
 - Some programs give members names that are not text. Such a name shows `%` and two hexadecimal digits for each of these bytes. In a file name, `=` and two hexadecimal digits are for a character that is not safe there.
 - Stop the emulator before you read a disk that it uses.
 - The commands cannot read VSAM data sets, data sets with an index, or the data sets of disks with blocks.
 
-These functions replace the Hyperion programs `dasdls`, `dasdcat`, `dasdpdsu` and `dasdseq`.
+These functions replace the Hyperion programs `dasdls`, `dasdcat`, `dasdpdsu`, `dasdseq`, `dasdload` and `dasdisup`.
+
+### Make a disk with data sets
+
+`dataset load` reads a description of the disk. The description has the same format as for the Hyperion program `dasdload`. The first line is for the disk, and each of the other lines is for a data set:
+
+```text
+# Name  Type    Cylinders  Program
+MVSRES  3350    *          ieaipl00.rdr
+
+# Data set    Method and file       Space         Organization and records
+SYS1.LINKLIB  XMIT linklib.xmi      CYL 30 5
+SYS1.PARMLIB  VS   parmlib.vs       CYL 2
+SYS1.DATA     SEQ  data.bin         TRK 5 1 0     PS FB 80 3120
+SYS1.PROCLIB  EMPTY                 TRK 10 5 20   PO FB 80 3120
+SYS1.LOGREC   DIP                   CYL 1 0 0     PS U 0 1944
+SYSVTOC       VTOC                  CYL 1
+```
+
+- The line of the disk has the volume name, the disk type, the number of cylinders, and the program that the machine loads at an IPL. An `*` is for the usual number of cylinders. The program is an object deck.
+- The line of a data set has the name, the method, the file, the unit (`TRK` or `CYL`), the primary space, the secondary space, and the number of directory blocks. Then it has the organization, the record format, and the lengths of a record, a block and a key. You can omit the values at the end.
+- A line that is empty, or that starts with `#` or `*`, has no effect.
+
+| Method | Contents of the data set |
+| --- | --- |
+| `XMIT FILE` | The members from a file of the TSO command `TRANSMIT`. |
+| `VS FILE` | The members from a file of the program `IEBCOPY`, without block and record lengths. |
+| `SEQ FILE` | The records from a file. All have the same length. |
+| `EMPTY` | No data. A partitioned data set gets an empty directory. |
+| `DIP` | The start of the error log of the system. |
+| `CVOL` | A catalog of OS/360 with the entries that the system needs to start. |
+| `VTOC` | The place for the table of contents. Without this line, it comes after the last data set. |
+
+For `XMIT` and `VS`, the organization and the lengths come from the file. These data sets get more space than the description tells, if the members need it.
+
+| Option | Function |
+| --- | --- |
+| `-a`, `--alternate` | Adds the alternate cylinders of the disk type. |
+| `-c`, `--compress METHOD` | Makes a compressed disk: `none`, `zlib` or `bzip2`. |
+| `-l`, `--large` | The new disk can be one file that is larger than 2 GB, or larger than 4 GB if it is compressed. |
+
+In OS/360, the programs in `SYS1.SVCLIB` contain the addresses of other programs in this library. `dataset load` gives the programs new addresses. Thus, do `dataset correct-svclib` before the first IPL. The program `IEHIOSUP` of OS/360 has the same function.
+
+`dataset load` has two differences from Hyperion:
+
+- If the data sets do not fit on the disk, the command stops with an error and removes the file. Hyperion adds cylinders.
+- On a 2311 disk, the program for the IPL is always on the second track.
 
 ## For developers
 

@@ -71,11 +71,17 @@ pub(super) struct Contents<'a> {
 
 /// The files that a function made. If the function does not complete, this value removes them.
 #[derive(Default)]
-struct NewFiles(Vec<PathBuf>);
+pub struct NewFiles(Vec<PathBuf>);
+
+impl From<Vec<PathBuf>> for NewFiles {
+    fn from(names: Vec<PathBuf>) -> Self {
+        Self(names)
+    }
+}
 
 impl NewFiles {
     /// Keeps the files, and returns their names.
-    fn keep(mut self) -> Vec<PathBuf> {
+    pub fn keep(mut self) -> Vec<PathBuf> {
         std::mem::take(&mut self.0)
     }
 }
