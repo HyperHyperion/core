@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 /// The configuration files that the program looks for, if the user gives no name.
 const USUAL_CONFIGS: [&str; 4] =
@@ -51,6 +51,9 @@ pub enum Command {
     /// Does work with configuration files
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Makes, examines and copies disk images
+    #[command(subcommand)]
+    Disk(DiskCommand),
 }
 
 /// A function for configuration files.
@@ -71,6 +74,83 @@ pub enum ConfigCommand {
     },
     /// Shows the JSON Schema of the formats TOML, YAML and JSON. An editor can use it
     Schema,
+}
+
+/// A function for disk images.
+#[derive(Subcommand)]
+pub enum DiskCommand {
+    /// Makes an empty disk
+    Create {
+        /// The new file. A file that exists does not change
+        file: PathBuf,
+        /// The type of the disk, such as 3390-3 or 3370
+        #[arg(value_name = "TYPE")]
+        disk_type: String,
+        /// The name of the volume, with six characters or less. Without it, the disk has no label
+        volume: Option<String>,
+        /// The number of cylinders, or the number of blocks of a disk with blocks. Without this
+        /// option, the type gives the size
+        #[arg(short, long, value_name = "NUMBER")]
+        size: Option<u32>,
+        /// Adds the alternate cylinders of the type
+        #[arg(short, long, conflicts_with = "size")]
+        alternate: bool,
+        #[command(flatten)]
+        format: ImageFormat,
+    },
+    /// Describes a disk image
+    Info {
+        #[command(flatten)]
+        source: ImageSource,
+    },
+    /// Reads a complete disk image and shows each error
+    Check {
+        #[command(flatten)]
+        source: ImageSource,
+    },
+    /// Makes a copy with a different format. Without an option for the format, the copy is not
+    /// compressed
+    Copy {
+        #[command(flatten)]
+        source: ImageSource,
+        /// The new file. A file that exists does not change
+        new: PathBuf,
+        #[command(flatten)]
+        format: ImageFormat,
+    },
+}
+
+/// The disk image that a function reads.
+#[derive(Args)]
+pub struct ImageSource {
+    /// The disk image. If the disk has more than one file, this is the first one
+    pub file: PathBuf,
+    /// The name of the shadow files, such as disk_1.sha. The function then also uses the changes
+    /// in these files
+    #[arg(long, value_name = "FILE")]
+    pub shadow: Option<PathBuf>,
+}
+
+/// The format of a new disk image.
+#[derive(Args)]
+pub struct ImageFormat {
+    /// Makes a compressed image
+    #[arg(short, long, value_name = "METHOD")]
+    pub compress: Option<Method>,
+    /// Makes an image that can be larger than 2 GB, or larger than 4 GB if it is compressed
+    #[arg(short, long)]
+    pub large: bool,
+}
+
+/// A compression method.
+#[derive(Clone, Copy, ValueEnum)]
+pub enum Method {
+    /// The compressed format, but the data stay as they are
+    None,
+    /// The usual method, which is fast
+    Zlib,
+    /// A method that makes smaller files, but is much slower
+    Bzip2,
 }
 
 impl Arguments {

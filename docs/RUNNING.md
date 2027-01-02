@@ -75,8 +75,42 @@ If the program has a window and its terminal goes away, the program ends in the 
 
 `convert` does not replace a file that exists. It tells you which parts of the old file are not in the new file, such as comments.
 
+## Disk images
+
+These functions do not start a machine:
+
+| Command | Function |
+| --- | --- |
+| `hyperhyperion disk create FILE TYPE [VOLUME]` | Makes an empty disk, such as `3390-3` or `3370`. |
+| `hyperhyperion disk info FILE` | Shows the type, the size, the name of the volume and the format. |
+| `hyperhyperion disk check FILE` | Reads the complete disk, and shows all errors. It does not repair the disk. |
+| `hyperhyperion disk copy OLD NEW` | Makes a copy, which can have a different format. |
+
+For example, these commands make a compressed disk, and then a copy that is not compressed:
+
+```sh
+hyperhyperion disk create work01.cckd 3390-3 WORK01 --compress zlib
+hyperhyperion disk copy work01.cckd work01.ckd
+```
+
+| Option | Function |
+| --- | --- |
+| `-c`, `--compress METHOD` | The new image is compressed. The method is `zlib`, `bzip2` or `none`. |
+| `-l`, `--large` | The new image can be larger than 2 GB, or larger than 4 GB if it is compressed. |
+| `-s`, `--size NUMBER` | The number of cylinders or blocks of a new disk. |
+| `-a`, `--alternate` | Adds the alternate cylinders to a new disk. |
+| `--shadow FILE` | `info`, `check` and `copy` also use the changes in the shadow files. |
+
+- No command replaces a file that exists. If a command has an error, it removes its new file.
+- Without `VOLUME`, a new disk has no label.
+- Without `--large`, a disk of more than 2 GB that is not compressed gets more than one file.
+- A copy has the same serial number as the old disk.
+- Stop the emulator before you copy a disk that it uses.
+
+These functions replace the Hyperion programs `dasdinit`, `dasdcopy`, `cckdcomp`, `cckdcdsk` without a repair, and `convto64`.
+
 ## For developers
 
-The crate `hh-cli` contains the program. It uses only the functions of `hh-system`, and it has no functions of the machine.
+The crate `hh-cli` contains the program. It uses only the functions of `hh-system`, and it has no functions of the machine. The functions for disk images use `hh-devices`.
 
 All news goes through one queue to one thread: the keys, the responses to commands, and the events of the machine. Only this thread writes on the screen. A second thread does the commands. Thus the CPUs never wait for the terminal, and the messages continue during a long command.

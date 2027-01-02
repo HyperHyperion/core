@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use hh_channel::{ChannelStatus, UnitStatus};
 use hh_devices::disk::Compression;
 use hh_devices::disk::block::BlockModel;
-use hh_devices::disk::create::NewBlockDisk;
+use hh_devices::disk::create::{Format, NewBlockDisk};
 
 use crate::support::{Bench, GOOD, Step, control, guest, read, write};
 
@@ -29,7 +29,8 @@ impl TestDisk {
         let name = format!("hh-controllers-{name}-{}", std::process::id());
         let path = std::env::temp_dir().join(name);
         let model = BlockModel::named("9336").unwrap();
-        NewBlockDisk { blocks: 1000, compression, ..NewBlockDisk::new(model, "TEST01") }
+        let format = Format { compression, ..Format::default() };
+        NewBlockDisk { blocks: 1000, format, ..NewBlockDisk::new(model, "TEST01") }
             .create(&path)
             .unwrap();
         Self(path)

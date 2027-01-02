@@ -86,6 +86,34 @@ pub fn used_length(image: &[u8]) -> usize {
     image.len()
 }
 
+/// A record on a track.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Record<'a> {
+    /// The count field.
+    pub count: Count,
+    /// The key. It is empty if the record has no key.
+    pub key: &'a [u8],
+    /// The data.
+    pub data: &'a [u8],
+}
+
+/// Returns the records of a track. The first one is record zero. The sequence stops at a record
+/// that is not complete.
+///
+/// - `image`: the image of the track.
+pub fn records(image: &[u8]) -> impl Iterator<Item = Record<'_>> {
+    let mut rest = image.get(HOME_LENGTH..).unwrap_or_default();
+    std::iter::from_fn(move || {
+        let (bytes, after) =
+            rest.split_first_chunk().filter(|(bytes, _)| **bytes != END_OF_TRACK)?;
+        let count = Count::from_bytes(*bytes);
+        let (body, after) = after.split_at_checked(count.body_length())?;
+        let (key, data) = body.split_at(count.key_length.into());
+        rest = after;
+        Some(Record { count, key, data })
+    })
+}
+
 /// Makes the image of a new track.
 pub struct TrackBuilder {
     image: Vec<u8>,
@@ -158,6 +186,10 @@ mod tests {
         assert_eq!(image[29..36], *b"keydata");
         assert_eq!(image[36..44], END_OF_TRACK);
         assert_eq!(used_length(&image), 44);
+        let found: Vec<_> = records(&image).map(|record| (record.key, record.data)).collect();
+        assert_eq!(found, [(&b""[..], &[0; 8][..]), (b"key", b"data")]);
+        // The data of the last record are not complete.
+        assert_eq!(records(&image[..35]).count(), 1);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 
 //! Makes new disk images.
 
-use std::fs::OpenOptions;
+use std::fs::{self, OpenOptions};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,10 +14,10 @@ use hh_text::CodePage;
 
 use super::block::BlockModel;
 use super::compressed::CompressedImage;
-use super::header::{Kind, Medium, VolumeHeader, random_serial};
+use super::header::{GROUP_BLOCKS, Kind, Medium, SerialNumber, VolumeHeader, random_serial};
 use super::model::DiskType;
 use super::plain::{MOST_FILES, segment_character};
-use super::track::{COUNT_LENGTH, HOME_LENGTH, TrackBuilder};
+use super::track::{COUNT_LENGTH, HOME_LENGTH, TrackBuilder, home_address};
 use super::{Geometry, TrackStore, invalid};
 use crate::compression::Compression;
 
@@ -49,6 +49,183 @@ const SECOND_RECORD: usize = 144;
 /// The owner in the volume label.
 const OWNER: &str = "HYPERHYPERION";
 
+/// The format of a new disk image.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Format {
+    /// Permits a file that is larger than 2 GB, or than 4 GB if it is compressed. If this is
+    /// false, a large disk with tracks that is not compressed has more than one file.
+    pub is_large: bool,
+    /// The compression method. If it is `None`, the image does not have the compressed format.
+    pub compression: Option<Compression>,
+}
+
+/// The contents of a new disk image.
+pub(super) struct Contents<'a> {
+    /// The number of tracks or blocks at the start of the disk that the function must read. All
+    /// after them are empty, and a compressed image needs no data for them.
+    pub(super) used: u32,
+    /// Reads a track, or some blocks. The parameters are the number of the track or of the first
+    /// block, and the buffer.
+    pub(super) read: &'a mut dyn FnMut(u32, &mut [u8]) -> io::Result<()>,
+}
+
+/// The files that a function made. If the function does not complete, this value removes them.
+#[derive(Default)]
+struct NewFiles(Vec<PathBuf>);
+
+impl NewFiles {
+    /// Keeps the files, and returns their names.
+    fn keep(mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Drop for NewFiles {
+    fn drop(&mut self) {
+        for name in &self.0 {
+            // The caller gets the first error. An error here has no effect on the result.
+            let _ = fs::remove_file(name);
+        }
+    }
+}
+
+/// Makes the files of a disk with tracks, and returns their names. A file that exists is an
+/// error.
+///
+/// - `path`: the name of the file. If the disk needs more than one file, the names get a number.
+/// - `geometry`: the dimensions of the disk.
+/// - `device_type`: the last two digits of the device type.
+/// - `format`: the format of the image.
+/// - `serial`: the serial number.
+/// - `contents`: the tracks.
+pub(super) fn write_tracks(
+    path: &Path,
+    geometry: Geometry,
+    device_type: u8,
+    format: Format,
+    serial: SerialNumber,
+    contents: Contents<'_>,
+) -> io::Result<Vec<PathBuf>> {
+    let Geometry { cylinders, heads, track_size } = geometry;
+    let cylinder_size = u64::from(heads) * track_size as u64;
+    let in_file = if format.is_large || format.compression.is_some() {
+        cylinders
+    } else {
+        ((SMALL_FILE + 1 - BLOCK as u64) / cylinder_size) as u32
+    };
+    let most = MOST_CYLINDERS.min(in_file.saturating_mul(MOST_FILES.into()));
+    if !(1..=most).contains(&cylinders) {
+        return Err(invalid(format!("the disk must have 1 to {most} cylinders")));
+    }
+    let mut files = NewFiles::default();
+    let mut image = vec![0; track_size];
+    for (sequence, start) in (1..).zip((0..cylinders).step_by(in_file as usize)) {
+        let end = cylinders.min(start + in_file);
+        let is_last = end == cylinders;
+        let is_only = is_last && sequence == 1;
+        let header = VolumeHeader {
+            medium: Medium::Tracks,
+            kind: if format.compression.is_some() { Kind::Compressed } else { Kind::Plain },
+            is_large: format.is_large,
+            heads,
+            track_size: track_size as u32,
+            device_type,
+            sequence: if is_only { 0 } else { sequence },
+            last_cylinder: if is_last { 0 } else { (end - 1) as u16 },
+            serial,
+        };
+        let name = if is_only { path.to_owned() } else { numbered_path(path, sequence) };
+        if let Some(method) = format.compression {
+            let mut disk = CompressedImage::create(&name, &header, cylinders, method)?;
+            files.0.push(name);
+            for track in 0..contents.used {
+                (contents.read)(track, &mut image)?;
+                disk.write(track, &image, 0..track_size)?;
+            }
+            disk.close()?;
+            break;
+        }
+        let file = OpenOptions::new().write(true).create_new(true).open(&name)?;
+        files.0.push(name);
+        let mut file = BufWriter::new(file);
+        file.write_all(&header.to_bytes())?;
+        for track in start * heads..end * heads {
+            (contents.read)(track, &mut image)?;
+            file.write_all(&image)?;
+        }
+        file.flush()?;
+    }
+    Ok(files.keep())
+}
+
+/// Makes the file of a disk with blocks. A file that exists is an error.
+///
+/// - `path`: the name of the file.
+/// - `blocks`: the number of blocks.
+/// - `device_type`: the last two digits of the device type.
+/// - `format`: the format of the image.
+/// - `contents`: the blocks.
+pub(super) fn write_blocks(
+    path: &Path,
+    blocks: u32,
+    device_type: u8,
+    format: Format,
+    contents: Contents<'_>,
+) -> io::Result<()> {
+    if !(FEWEST_BLOCKS..=MOST_BLOCKS).contains(&blocks) {
+        return Err(invalid(format!("the disk must have {FEWEST_BLOCKS} to {MOST_BLOCKS} blocks")));
+    }
+    let mut files = NewFiles::default();
+    // Each group of blocks has a home address before it, as in the compressed format.
+    let mut image = vec![0; HOME_LENGTH + GROUP_BLOCKS as usize * BLOCK];
+    let groups = contents.used.div_ceil(GROUP_BLOCKS);
+    // Reads a group. It returns the number of bytes in the blocks, because the last group can be
+    // shorter.
+    let mut read = |group: u32, data: &mut [u8]| {
+        let first = group * GROUP_BLOCKS;
+        let (data, rest) = data.split_at_mut((blocks - first).min(GROUP_BLOCKS) as usize * BLOCK);
+        rest.fill(0);
+        (contents.read)(first, data).map(|()| data.len())
+    };
+    let Some(method) = format.compression else {
+        let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        files.0.push(path.to_owned());
+        // The host supplies zeros for the blocks that this function does not write.
+        file.set_len(u64::from(blocks) * BLOCK as u64)?;
+        for group in 0..groups {
+            let length = read(group, &mut image[HOME_LENGTH..])?;
+            let data = &image[HOME_LENGTH..][..length];
+            if data.iter().any(|byte| *byte != 0) {
+                write_at(&file, data, u64::from(group * GROUP_BLOCKS) * BLOCK as u64)?;
+            }
+        }
+        files.keep();
+        return Ok(());
+    };
+    let header = VolumeHeader {
+        medium: Medium::Blocks,
+        kind: Kind::Compressed,
+        is_large: format.is_large,
+        heads: blocks,
+        track_size: BLOCK as u32,
+        device_type,
+        sequence: 0,
+        last_cylinder: 0,
+        serial: random_serial(),
+    };
+    let mut disk = CompressedImage::create(path, &header, blocks, method)?;
+    files.0.push(path.to_owned());
+    for group in 0..groups {
+        let (home, data) = image.split_at_mut(HOME_LENGTH);
+        home.copy_from_slice(&home_address(group >> 16, group & 0xFFFF));
+        read(group, data)?;
+        disk.write(group, &image, 0..image.len())?;
+    }
+    disk.close()?;
+    files.keep();
+    Ok(())
+}
+
 /// A new disk.
 #[derive(Clone, Debug)]
 pub struct NewDisk<'a> {
@@ -59,11 +236,8 @@ pub struct NewDisk<'a> {
     /// The name of the volume, which has six characters or less. If it is `None`, the disk has
     /// no label and no initial program.
     pub volume: Option<&'a str>,
-    /// Permits a file that is larger than 2 GB, or than 4 GB if it is compressed. If this is
-    /// false, a large disk that is not compressed has more than one file.
-    pub is_large: bool,
-    /// The compression method. If it is `None`, the image does not have the compressed format.
-    pub compression: Option<Compression>,
+    /// The format of the image.
+    pub format: Format,
     /// The character sets of the host and of the guest.
     pub page: &'static CodePage,
 }
@@ -78,8 +252,7 @@ impl<'a> NewDisk<'a> {
             disk_type,
             cylinders: disk_type.model.cylinders.into(),
             volume: Some(volume),
-            is_large: false,
-            compression: None,
+            format: Format::default(),
             page: <&CodePage>::default(),
         }
     }
@@ -104,55 +277,17 @@ impl<'a> NewDisk<'a> {
     /// - `path`: the name of the file. If the disk needs more than one file, the names get a
     ///   number.
     pub fn create(&self, path: &Path) -> io::Result<Vec<PathBuf>> {
-        let Geometry { cylinders, heads, track_size } = self.geometry();
-        let cylinder_size = u64::from(heads) * track_size as u64;
-        let in_file = if self.is_large || self.compression.is_some() {
-            cylinders
-        } else {
-            ((SMALL_FILE + 1 - BLOCK as u64) / cylinder_size) as u32
-        };
-        let most = MOST_CYLINDERS.min(in_file.saturating_mul(MOST_FILES.into()));
-        if !(1..=most).contains(&cylinders) {
-            return Err(invalid(format!("the disk must have 1 to {most} cylinders")));
-        }
         examine_volume(self.volume)?;
-        let serial = random_serial();
-        let mut names = Vec::new();
-        for (sequence, start) in (1..).zip((0..cylinders).step_by(in_file as usize)) {
-            let end = cylinders.min(start + in_file);
-            let is_last = end == cylinders;
-            let is_only = is_last && sequence == 1;
-            let header = VolumeHeader {
-                medium: Medium::Tracks,
-                kind: if self.compression.is_some() { Kind::Compressed } else { Kind::Plain },
-                is_large: self.is_large,
-                heads,
-                track_size: track_size as u32,
-                device_type: self.disk_type.family.device_type as u8,
-                sequence: if is_only { 0 } else { sequence },
-                last_cylinder: if is_last { 0 } else { (end - 1) as u16 },
-                serial,
-            };
-            let name = if is_only { path.to_owned() } else { numbered_path(path, sequence) };
-            if let Some(method) = self.compression {
-                let mut image = CompressedImage::create(&name, &header, cylinders, method)?;
-                // All other tracks are empty.
-                image.write(0, &self.track(0, 0, track_size), 0..track_size)?;
-                image.close()?;
-                return Ok(vec![name]);
-            }
-            let file = OpenOptions::new().write(true).create_new(true).open(&name)?;
-            let mut file = BufWriter::new(file);
-            file.write_all(&header.to_bytes())?;
-            for cylinder in start..end {
-                for head in 0..heads {
-                    file.write_all(&self.track(cylinder as u16, head as u16, track_size))?;
-                }
-            }
-            file.flush()?;
-            names.push(name);
-        }
-        Ok(names)
+        let geometry = self.geometry();
+        let mut read = |track: u32, image: &mut [u8]| {
+            let (cylinder, head) = (track / geometry.heads, track % geometry.heads);
+            image.copy_from_slice(&self.track(cylinder as u16, head as u16, image.len()));
+            Ok(())
+        };
+        let device_type = self.disk_type.family.device_type as u8;
+        // Only the first track is not empty.
+        let contents = Contents { used: 1, read: &mut read };
+        write_tracks(path, geometry, device_type, self.format, random_serial(), contents)
     }
 
     /// Makes the image of a track. The first track has the initial program and the label. All
@@ -193,10 +328,8 @@ pub struct NewBlockDisk<'a> {
     /// The name of the volume, which has six characters or less. If it is `None`, the disk has
     /// no label.
     pub volume: Option<&'a str>,
-    /// Permits a compressed file that is larger than 4 GB.
-    pub is_large: bool,
-    /// The compression method. If it is `None`, the image contains only the blocks.
-    pub compression: Option<Compression>,
+    /// The format of the image.
+    pub format: Format,
     /// The character sets of the host and of the guest.
     pub page: &'static CodePage,
 }
@@ -211,8 +344,7 @@ impl<'a> NewBlockDisk<'a> {
             model,
             blocks: model.blocks,
             volume: Some(volume),
-            is_large: false,
-            compression: None,
+            format: Format::default(),
             page: <&CodePage>::default(),
         }
     }
@@ -221,37 +353,18 @@ impl<'a> NewBlockDisk<'a> {
     ///
     /// - `path`: the name of the file.
     pub fn create(&self, path: &Path) -> io::Result<()> {
-        if !(FEWEST_BLOCKS..=MOST_BLOCKS).contains(&self.blocks) {
-            return Err(invalid(format!(
-                "the disk must have {FEWEST_BLOCKS} to {MOST_BLOCKS} blocks"
-            )));
-        }
         examine_volume(self.volume)?;
         let label = self.volume.map(|volume| self.label(volume));
-        let label = label.as_ref().map_or(&[][..], |label| label);
-        let Some(method) = self.compression else {
-            let file = OpenOptions::new().write(true).create_new(true).open(path)?;
-            // The host supplies zeros for the blocks that nobody wrote.
-            file.set_len(u64::from(self.blocks) * BLOCK as u64)?;
-            return write_at(&file, label, BLOCK as u64);
+        let mut read = |_, blocks: &mut [u8]| {
+            blocks.fill(0);
+            if let Some(label) = &label {
+                blocks[BLOCK..][..label.len()].copy_from_slice(label);
+            }
+            Ok(())
         };
-        let header = VolumeHeader {
-            medium: Medium::Blocks,
-            kind: Kind::Compressed,
-            is_large: self.is_large,
-            heads: self.blocks,
-            track_size: BLOCK as u32,
-            device_type: self.model.device_type as u8,
-            sequence: 0,
-            last_cylinder: 0,
-            serial: random_serial(),
-        };
-        let mut image = CompressedImage::create(path, &header, self.blocks, method)?;
-        let mut group = vec![0; image.geometry().track_size];
-        group[HOME_LENGTH + BLOCK..][..label.len()].copy_from_slice(label);
-        let size = group.len();
-        image.write(0, &group, 0..size)?;
-        image.close()
+        // Only the label is not empty.
+        let contents = Contents { used: 2, read: &mut read };
+        write_blocks(path, self.blocks, self.model.device_type as u8, self.format, contents)
     }
 
     /// Makes the volume label, which is in the second block.

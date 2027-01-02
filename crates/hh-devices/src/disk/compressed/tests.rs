@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-use super::super::create::NewDisk;
+use super::super::create::{Format, NewDisk};
 use super::super::model::DiskType;
 use super::super::open;
 use super::super::tests::TestDirectory;
@@ -22,10 +22,8 @@ const HEADS: u32 = 15;
 fn new_disk(directory: &TestDirectory, compression: Compression, is_large: bool) -> PathBuf {
     let path = directory.0.join("disk.cckd");
     let disk_type = DiskType::named("3390").unwrap();
-    let compression = Some(compression);
-    NewDisk { cylinders: 100, compression, is_large, ..NewDisk::new(disk_type, "test01") }
-        .create(&path)
-        .unwrap();
+    let format = Format { is_large, compression: Some(compression) };
+    NewDisk { cylinders: 100, format, ..NewDisk::new(disk_type, "test01") }.create(&path).unwrap();
     path
 }
 

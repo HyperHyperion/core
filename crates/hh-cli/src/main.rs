@@ -4,10 +4,12 @@
 //!
 //! - `arguments` describes the arguments of the program.
 //! - `session` runs a machine and shows its messages.
+//! - `disk` does the functions for disk images.
 //! - `editor` changes the line that the operator types.
 //! - `screen` writes on the terminal of the host.
 
 mod arguments;
+mod disk;
 mod editor;
 mod screen;
 mod session;
@@ -33,6 +35,7 @@ fn main() -> ExitCode {
         Some(Command::Config(ConfigCommand::Schema)) => {
             std::io::stdout().write_all(MachineConfig::schema().as_bytes()).map_err(Into::into)
         }
+        Some(Command::Disk(command)) => disk::run(command),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

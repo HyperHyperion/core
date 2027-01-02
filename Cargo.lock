@@ -564,8 +564,10 @@ dependencies = [
  "crossterm",
  "ctrlc",
  "hh-control",
+ "hh-devices",
  "hh-host",
  "hh-system",
+ "hh-text",
  "jiff",
 ]
 

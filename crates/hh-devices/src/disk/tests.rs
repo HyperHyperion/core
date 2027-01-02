@@ -23,7 +23,7 @@ impl TestDirectory {
     }
 
     /// Makes a disk that has the type 2311 and two cylinders. It returns the name of the file.
-    fn disk(&self) -> PathBuf {
+    pub(super) fn disk(&self) -> PathBuf {
         let path = self.0.join("disk.ckd");
         let disk_type = DiskType::named("2311").unwrap();
         NewDisk { cylinders: 2, ..NewDisk::new(disk_type, "test01") }.create(&path).unwrap();
