@@ -35,6 +35,12 @@ pub struct Arguments {
     #[arg(short, long)]
     pub plain: bool,
 
+    /// Opens an address for a program that controls the emulator: the path of a Unix socket, a
+    /// TCP port, or HOST:PORT. A port needs a token in the environment variable
+    /// HYPERHYPERION_CONTROL_TOKEN. "stdio" uses the standard input and output, and no window
+    #[arg(short, long, value_name = "ADDRESS")]
+    pub control: Option<String>,
+
     #[command(subcommand)]
     pub command: Option<Command>,
 }

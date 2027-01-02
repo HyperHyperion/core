@@ -10,6 +10,7 @@ pub mod file;
 pub mod network;
 pub mod program;
 pub mod socket;
+pub mod standard;
 
 /// Returns the name of the host computer.
 pub fn name() -> String {

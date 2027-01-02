@@ -19,11 +19,12 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | Disks | Work with normal and compressed disk images, and with shadow files |
 | Configuration files | Hyperion, TOML, YAML and JSON files can be read |
 | Operator commands | Most commands work |
-| The emulator program | Works with a command line. A program with windows is planned |
+| The emulator program | Works with a command line |
+| Control by other programs | Works. A program with windows that uses it is planned |
 | Operating systems | MVS 3.8j (TK4-) runs batch jobs and terminal users (TSO). Linux on Z starts from a kernel file, with two processors |
 | Tapes and network devices | Planned |
 
-The next goals are Linux on Z from a disk, an interface for a program with windows, tapes and network devices.
+The next goals are Linux on Z from a disk, tapes and network devices.
 
 ## Documentation
 
@@ -34,6 +35,7 @@ For users:
 - [Configuration](docs/CONFIGURATION.md): the configuration files, and an example in each format
 - [Operator commands](docs/OPERATOR.md): how to control a running machine
 - [Devices](docs/DEVICES.md): the devices and their options
+- [Control interface](docs/CONTROL.md): how a different program can control the emulator
 - [Network](docs/NETWORK.md): how to connect a guest to the network
 
 For developers:

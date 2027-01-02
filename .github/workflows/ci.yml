@@ -115,7 +115,7 @@ jobs:
           SELECTED: ${{ needs.test.outputs.packages }}
         run: |
           packages=
-          for crate in hh-host hh-devices hh-system hh-cli; do
+          for crate in hh-host hh-devices hh-system hh-control hh-cli; do
             case " $SELECTED " in *" $crate "*|*--workspace*) packages="$packages -p $crate" ;; esac
           done
           echo "packages=$packages" >> "$GITHUB_OUTPUT"

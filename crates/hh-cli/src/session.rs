@@ -10,17 +10,28 @@ use std::error::Error;
 use std::io::{self, BufRead, IsTerminal, stdin, stdout};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread;
+use std::time::Duration;
 
 use crossterm::event::{self, Event as Input, KeyEvent, KeyEventKind};
+use hh_control::{Control, EventLog};
+use hh_host::standard::StandardStream;
 use hh_system::config::{MachineConfig, Step};
-use hh_system::{Emulator, Event, Reply, Symbols};
+use hh_system::{Emulator, Event, Listener, Reply, Symbols};
 use jiff::ZonedDateTime;
 
 use crate::arguments::Arguments;
 use crate::editor::{Editor, Effect};
-use crate::screen::{Plain, Screen, Style, Terminal};
+use crate::screen::{Hidden, Plain, Screen, Style, Terminal};
+
+/// The address of the control interface that uses the standard input and output.
+const STANDARD_STREAM: &str = "stdio";
+/// The environment variable with the token for the control interface.
+const TOKEN: &str = "HYPERHYPERION_CONTROL_TOKEN";
+
+/// The time between two examinations of the terminal.
+const TERMINAL_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Something that the operator sees or does.
 enum News {
@@ -53,24 +64,49 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
     let (sender, news) = channel();
     let events = sender.clone();
     // If the other end of the queue does not exist, the program ends.
-    let listener = move |event| drop(events.send(News::Machine(event)));
-    let emulator = Emulator::new(&config, symbols, Arc::new(listener))?;
+    let listener = Arc::new(move |event| drop(events.send(News::Machine(event))));
+    let log = Arc::new(EventLog::new(Some(listener)));
+    let emulator = Emulator::new(&config, symbols, log.clone())?;
+    notes.iter().for_each(|note| log.event(Event::Message(note.to_string())));
     let end = sender.clone();
     ctrlc::set_handler(move || drop(end.send(News::End)))?;
 
-    let uses_terminal = !arguments.plain && stdin().is_terminal() && stdout().is_terminal();
-    let screen: Box<dyn Screen> =
-        if uses_terminal { Box::new(Terminal::new()?) } else { Box::new(Plain) };
-    let commands = start_commands(&emulator, config.steps, arguments.script(), sender.clone())?;
-    let read = if uses_terminal { read_keys } else { read_lines };
-    thread::Builder::new().name("input".to_owned()).spawn(move || read(&sender))?;
+    let uses_standard_stream = arguments.control.as_deref() == Some(STANDARD_STREAM);
+    let control = arguments.control.as_ref().map(|address| {
+        let (emulator, log) = (emulator.clone(), log.clone());
+        if uses_standard_stream {
+            // The program that started this one is its only operator.
+            let end = sender.clone();
+            let on_end = move || drop(end.send(News::End));
+            return Control::connect(emulator, log, Arc::new(StandardStream), on_end);
+        }
+        Control::open(emulator, log, address, std::env::var(TOKEN).ok())
+    });
+    let control = control.transpose()?;
+
+    let uses_terminal = !uses_standard_stream
+        && !arguments.plain
+        && stdin().is_terminal()
+        && stdout().is_terminal();
+    let screen: Box<dyn Screen> = match (uses_terminal, uses_standard_stream) {
+        (true, _) => Box::new(Terminal::new()?),
+        (_, true) => Box::new(Hidden),
+        _ => Box::new(Plain),
+    };
+    let commands =
+        start_commands(&emulator, config.steps, arguments.script(), log, sender.clone())?;
+    if !uses_standard_stream {
+        let read = if uses_terminal { read_keys } else { read_lines };
+        thread::Builder::new().name("input".to_owned()).spawn(move || read(&sender))?;
+    }
 
     let mut session = Session { emulator, commands, screen, editor: Editor::default() };
     let title = format!("HyperHyperion {}", env!("CARGO_PKG_VERSION"));
-    let first = [title].into_iter().chain(notes.iter().map(ToString::to_string));
-    let result = session.serve(first, &news);
+    let result = session.show(Style::Message, &title).and_then(|()| session.serve(&news));
     // If the terminal does not exist anymore, the devices must also write their last changes.
     session.emulator.end();
+    // The clients get the last events.
+    drop(control);
     Ok(result?)
 }
 
@@ -80,19 +116,27 @@ pub fn run(arguments: &Arguments) -> Result<(), Box<dyn Error>> {
 /// - `emulator`: the machine.
 /// - `steps`: the steps of the configuration.
 /// - `script`: the name of the script.
-/// - `news`: receives the responses.
+/// - `log`: receives the response to the script. Thus all operators see it.
+/// - `news`: receives the responses to the other commands.
 fn start_commands(
     emulator: &Emulator,
     steps: Vec<Step>,
     script: Option<PathBuf>,
+    log: Arc<EventLog>,
     news: Sender<News>,
 ) -> io::Result<Sender<String>> {
     let (sender, commands) = channel::<String>();
     let emulator = emulator.clone();
     thread::Builder::new().name("commands".to_owned()).spawn(move || {
         emulator.run_steps(&steps);
-        let script = script.map(|path| format!("script \"{}\"", path.display()));
-        for command in script.into_iter().chain(commands) {
+        if let Some(script) = script {
+            match emulator.command(&format!("script \"{}\"", script.display())) {
+                Ok(lines) if lines.is_empty() => {}
+                Ok(lines) => log.event(Event::Message(lines.join("\n"))),
+                Err(error) => log.event(Event::Error(error.to_string())),
+            }
+        }
+        for command in commands {
             if news.send(News::Reply(emulator.command(&command))).is_err() {
                 return;
             }
@@ -140,16 +184,17 @@ struct Session {
 impl Session {
     /// Does the work for all news until the machine ends.
     ///
-    /// - `first`: the first messages.
     /// - `news`: the queue.
-    fn serve(
-        &mut self,
-        mut first: impl Iterator<Item = String>,
-        news: &Receiver<News>,
-    ) -> io::Result<()> {
-        first.try_for_each(|text| self.show(Style::Message, &text))?;
+    fn serve(&mut self, news: &Receiver<News>) -> io::Result<()> {
         self.screen.show_line(&self.editor)?;
-        while let Ok(first) = news.recv() {
+        loop {
+            let first = match news.recv_timeout(TERMINAL_INTERVAL) {
+                Ok(first) => first,
+                // The thread that reads the keys does not find this.
+                Err(RecvTimeoutError::Timeout) if self.screen.is_lost() => return Ok(()),
+                Err(RecvTimeoutError::Timeout) => continue,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            };
             // If many messages wait, the line of the operator is necessary only after the last.
             for item in [first].into_iter().chain(news.try_iter()) {
                 if matches!(item, News::Machine(Event::Ended)) {
@@ -159,7 +204,6 @@ impl Session {
             }
             self.screen.show_line(&self.editor)?;
         }
-        Ok(())
     }
 
     /// Does the work for one item.
