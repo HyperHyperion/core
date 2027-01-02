@@ -7,10 +7,13 @@ use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
 use hh_text::CodePage;
-use hh_volume::{Dataset, Member, RecordKind, RecordReader, Volume};
+use hh_volume::{
+    Corrections, Dataset, Date, Member, NewVolume, RecordKind, RecordReader, Transfer, Volume,
+};
+use jiff::ZonedDateTime;
 
 use crate::arguments::{Conversion, DatasetCommand, ImageSource};
-use crate::disk::{Result, describe};
+use crate::disk::{Result, describe, report};
 
 /// Does a function.
 ///
@@ -33,7 +36,56 @@ pub fn run(code_page: &str, command: &DatasetCommand) -> Result<()> {
             let converter = Converter::new(*conversion, page);
             extract(&mut open(source)?, name, directory, suffix, &converter)
         }
+        DatasetCommand::CorrectSvclib { source } => {
+            hh_volume::correct_transfers(&source.file, source.shadow.as_deref(), page)
+                .map_err(|error| describe(&source.file, error))
+                .and_then(|corrections| show_corrections(&corrections))
+        }
+        DatasetCommand::Load { layout, file, alternate, format } => {
+            let today = ZonedDateTime::now();
+            let options = NewVolume {
+                format: format.into(),
+                with_alternates: *alternate,
+                created: Date { year: today.year() as u16, day: today.day_of_year() as u16 },
+                page,
+            };
+            load(layout, file, options)
+        }
     }
+}
+
+/// Shows the changes in the lists of programs. A program with a problem is an error.
+///
+/// - `corrections`: the results.
+fn show_corrections(corrections: &Corrections) -> Result<()> {
+    let Corrections { transfers, problems } = corrections;
+    let changed = transfers.iter().filter(|transfer| transfer.is_wrong());
+    for Transfer { from, to, old, new } in changed.clone() {
+        let new = new.map_or_else(String::new, |new| new.to_string());
+        println!("{from}: the address of {to} was {old}, and is now {new}");
+    }
+    for Transfer { from, to, .. } in transfers.iter().filter(|transfer| transfer.new.is_none()) {
+        println!("{from}: the library does not have {to}");
+    }
+    println!("{} of {} addresses changed", changed.count(), transfers.len());
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let list = problems.iter().map(|(name, reason)| format!("\n{name}: {reason}"));
+    Err(format!("these programs did not change:{}", list.collect::<String>()).into())
+}
+
+/// Makes a new disk with data sets.
+///
+/// - `layout`: the name of the file with the description.
+/// - `file`: the name of the new file.
+/// - `options`: the other properties of the disk.
+fn load(layout: &Path, file: &Path, options: NewVolume) -> Result<()> {
+    let description = fs::read_to_string(layout)
+        .and_then(|text| text.parse())
+        .map_err(|error| describe(layout, error))?;
+    report(&hh_volume::load(&description, file, options).map_err(|error| describe(file, error))?);
+    Ok(())
 }
 
 /// Lists the data sets of a volume.
@@ -59,7 +111,7 @@ fn list(volume: &mut Volume, pattern: &str) -> Result<()> {
         "Used last",
     )?;
     for dataset in datasets.iter().filter(|dataset| matches(pattern, &dataset.name)) {
-        let date = |date: Option<hh_volume::Date>| date.map_or("-".into(), |date| date.to_string());
+        let date = |date: Option<Date>| date.map_or("-".into(), |date| date.to_string());
         writeln!(
             output,
             "{:<44} {:<3} {:<5} {:>6} {:>6} {:>7} {:>7} {:>7}  {:<10} {:<10}",

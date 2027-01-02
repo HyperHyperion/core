@@ -9,6 +9,7 @@
 //! The directory of a partitioned data set.
 
 use std::io;
+use std::ops::Range;
 
 use hh_text::CodePage;
 
@@ -16,9 +17,9 @@ use crate::dataset::text;
 use crate::{Position, half, invalid};
 
 /// The number of bytes in the name of a member.
-const NAME_LENGTH: usize = 8;
+pub(crate) const NAME_LENGTH: usize = 8;
 /// The number of bytes in an entry without the data of the user.
-const ENTRY_LENGTH: usize = 12;
+pub(crate) const ENTRY_LENGTH: usize = 12;
 /// The name after the last member.
 const END: [u8; NAME_LENGTH] = [0xFF; NAME_LENGTH];
 
@@ -35,6 +36,37 @@ pub struct Member {
     pub user: Vec<u8>,
 }
 
+/// The bits of the last byte of an entry: an alias, the number of addresses at the start of the
+/// user data, and the number of half words in the user data.
+pub(crate) const ALIAS: u8 = 0x80;
+pub(crate) const USER_ADDRESSES: u8 = 0x60;
+const USER_LENGTH: u8 = 0x1F;
+
+/// Finds the entries in a block of a directory. The second value is true if the last member of the
+/// directory is in the block.
+///
+/// - `block`: the data of the block.
+pub(crate) fn entries(block: &[u8]) -> io::Result<(Vec<Range<usize>>, bool)> {
+    let damaged = || invalid("the directory is not correct");
+    let end = block.first_chunk().map(|bytes| u16::from_be_bytes(*bytes).into());
+    let used = end.and_then(|end: usize| block.get(..end)).ok_or_else(damaged)?;
+    let (mut entries, mut start) = (Vec::new(), 2);
+    while start < used.len() {
+        if used[start..].starts_with(&END) {
+            return Ok((entries, true));
+        }
+        let flags = used.get(start + ENTRY_LENGTH - 1).ok_or_else(damaged)?;
+        let end = start + ENTRY_LENGTH + 2 * usize::from(flags & USER_LENGTH);
+        if end > used.len() {
+            return Err(damaged());
+        }
+        entries.push(start..end);
+        start = end;
+    }
+    // A block without a length field is not correct.
+    if used.len() < 2 { Err(damaged()) } else { Ok((entries, false)) }
+}
+
 /// Reads a block of a directory, and adds its members to a list. It returns true after the last
 /// member of the directory.
 ///
@@ -46,29 +78,15 @@ pub(crate) fn read_block(
     members: &mut Vec<Member>,
     page: &CodePage,
 ) -> io::Result<bool> {
-    /// The bits of the last byte of an entry: an alias, and the number of half words of the user.
-    const ALIAS: u8 = 0x80;
-    const USER_LENGTH: u8 = 0x1F;
-    let damaged = || invalid("the directory is not correct");
-    if block.len() < 2 {
-        return Err(damaged());
-    }
-    let mut rest = block.get(2..half(block, 0).into()).ok_or_else(damaged)?;
-    while !rest.is_empty() {
-        if rest.starts_with(&END) {
-            return Ok(true);
-        }
-        let (entry, after) = rest.split_at_checked(ENTRY_LENGTH).ok_or_else(damaged)?;
-        let flags = entry[ENTRY_LENGTH - 1];
-        let user_length = 2 * usize::from(flags & USER_LENGTH);
-        let (user, after) = after.split_at_checked(user_length).ok_or_else(damaged)?;
-        members.push(Member {
+    let (entries, is_last) = entries(block)?;
+    members.extend(entries.into_iter().map(|entry| {
+        let entry = &block[entry];
+        Member {
             name: text(&entry[..NAME_LENGTH], page),
-            is_alias: flags & ALIAS != 0,
+            is_alias: entry[ENTRY_LENGTH - 1] & ALIAS != 0,
             start: Position { track: half(entry, NAME_LENGTH).into(), record: entry[10] },
-            user: user.to_vec(),
-        });
-        rest = after;
-    }
-    Ok(false)
+            user: entry[ENTRY_LENGTH..].to_vec(),
+        }
+    }));
+    Ok(is_last)
 }

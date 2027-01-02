@@ -54,7 +54,7 @@ pub enum Command {
     /// Makes, examines and copies disk images
     #[command(subcommand)]
     Disk(DiskCommand),
-    /// Lists and reads the data sets on a disk of MVS
+    /// Lists, reads and loads the data sets on a disk of MVS
     Dataset {
         /// The code page that converts the names and the text, such as 819/1047
         #[arg(long, global = true, value_name = "NAME", default_value = "default")]
@@ -171,6 +171,25 @@ pub enum DatasetCommand {
         /// The end of each file name, such as .asm
         #[arg(long, value_name = "TEXT", default_value = "")]
         suffix: String,
+    },
+    /// Corrects the addresses in the lists of programs in SYS1.SVCLIB of OS/360. This is necessary
+    /// after the members of the library got new positions
+    CorrectSvclib {
+        #[command(flatten)]
+        source: ImageSource,
+    },
+    /// Makes a new disk with data sets from files
+    Load {
+        /// The description of the disk, which has the same format as for the Hyperion program
+        /// dasdload
+        layout: PathBuf,
+        /// The new file. A file that exists does not change
+        file: PathBuf,
+        /// Adds the alternate cylinders of the type, if the description does not give the size
+        #[arg(short, long)]
+        alternate: bool,
+        #[command(flatten)]
+        format: ImageFormat,
     },
 }
 

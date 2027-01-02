@@ -169,3 +169,22 @@ fn a_disk_image_gets_a_different_format() {
         assert!(error.starts_with(message), "{error}");
     }
 }
+
+#[test]
+fn a_new_disk_gets_data_sets_from_files() {
+    let description = b"# The test disk
+test01 2311 5
+user.cards seq cards trk 1 0 0 ps fb 8 16
+user.lib empty trk 2 1 4 po fb 80 800
+";
+    let directory = Directory::new("dataset", &[("layout", description), ("cards", b"AAAAAAAABB")]);
+    let run = |line: &str| directory.output(&line.split(' ').collect::<Vec<_>>(), "");
+    assert_eq!(run("dataset load layout disk -c zlib"), "disk is ready\n");
+    let list = run("dataset list disk user.*");
+    assert!(list.contains("USER.CARDS") && list.contains("USER.LIB"), "{list}");
+    assert_eq!(run("dataset read disk user.cards"), "AAAAAAAABB\0\0\0\0\0\0");
+    let result = directory.run(&["dataset", "load", "layout", "disk"], "");
+    assert_eq!(result.status.code(), Some(1));
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert!(error.starts_with("disk: "), "{error}");
+}

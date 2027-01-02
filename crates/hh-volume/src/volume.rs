@@ -18,7 +18,7 @@ use crate::directory::{self, Member};
 use crate::{Organization, half, invalid};
 
 /// The position of a block in a data set.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Position {
     /// The number of the track, from 0.
     pub track: u32,
@@ -183,6 +183,23 @@ impl Volume {
             first = 1;
         }
         Ok(())
+    }
+
+    /// Returns the data of a block, and the number of its track from the start of the disk.
+    ///
+    /// - `dataset`: the data set.
+    /// - `position`: the position of the block.
+    pub(crate) fn block(
+        &mut self,
+        dataset: &Dataset,
+        position: Position,
+    ) -> io::Result<(u32, Vec<u8>)> {
+        let missing = || invalid("the block is not in the data set");
+        let track = dataset.locate(position.track).ok_or_else(missing)?;
+        let record = records(self.track(track)?)
+            .find(|record| record.count.record == position.record)
+            .ok_or_else(missing)?;
+        Ok((track, record.data.to_vec()))
     }
 
     /// Reads the data of a sequential data set, and gives the data of each block to a function.

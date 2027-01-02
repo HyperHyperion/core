@@ -9,17 +9,26 @@
 //! - [`Dataset`] contains the data of the labels.
 //! - [`Member`] is an entry in the directory of a partitioned data set.
 //! - [`RecordReader`] finds the records in the blocks.
+//! - [`load`] makes a new disk with data sets. [`layout`] contains the description.
+//! - [`correct_transfers`] corrects the addresses in the supervisor library of OS/360.
 
 mod dataset;
 mod directory;
+pub mod layout;
+mod load;
 mod record;
+mod transfer;
+mod unload;
 mod volume;
+mod writer;
 
 use std::io;
 
 pub use dataset::{Dataset, Date, Extent, Organization, RecordFormat, RecordKind};
 pub use directory::Member;
+pub use load::{NewVolume, load};
 pub use record::RecordReader;
+pub use transfer::{Corrections, Location, Transfer, correct_transfers};
 pub use volume::{Position, Volume};
 
 /// Makes the error for data that are not correct.

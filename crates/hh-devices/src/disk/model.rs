@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: QPL-1.0
 // DASDTAB.C    (C) Copyright Roger Bowler, 1999-2012
 //              (C) and others 2013-2023
-// Translated to Rust from dasdtab.c, Hyperion commit
+// DASDUTIL.C   (C) Copyright Roger Bowler, 1999-2012
+// Translated to Rust from dasdtab.c and dasdutil.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
 //! The disk types and their properties.
@@ -43,6 +44,65 @@ pub enum Capacity {
     One([u16; 3]),
     /// Formula 2, which the disk reports. It has six factors.
     Two([u8; 6]),
+}
+
+/// The number of bytes that a record uses on the track of a real disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RecordSpace {
+    /// The number of bytes if more records follow on the track.
+    pub usual: u32,
+    /// The number of bytes if this is the last record on the track.
+    pub last: u32,
+}
+
+impl DiskFamily {
+    /// Calculates the space for a record. An image does not contain the gaps of a real disk, but
+    /// a program calculates with them.
+    ///
+    /// - `key`: the number of bytes in the key.
+    /// - `data`: the number of bytes in the data.
+    pub fn record_space(&self, key: u32, data: u32) -> RecordSpace {
+        let with_key = |bytes: u32| if key == 0 { 0 } else { bytes };
+        let same = |space| RecordSpace { usual: space, last: space };
+        match self.capacity {
+            // The disks 2311 and 2314 need a tolerance for all records other than the last one.
+            Capacity::Old([key_gap, gap, factor, divisor]) if divisor != 0 => {
+                let key_gap = with_key(key_gap.into());
+                let tolerance = (key + data) * u32::from(factor) / u32::from(divisor);
+                RecordSpace {
+                    usual: tolerance + key_gap + u32::from(gap),
+                    last: key + data + key_gap,
+                }
+            }
+            Capacity::Old([key_gap, gap, ..]) => {
+                same(key + data + with_key(key_gap.into()) + u32::from(gap))
+            }
+            Capacity::One(factors) => {
+                let [unit, gap, key_gap] = factors.map(u32::from);
+                same(
+                    (data + gap).next_multiple_of(unit)
+                        + with_key((key + key_gap).next_multiple_of(unit)),
+                )
+            }
+            Capacity::Two(factors) => {
+                let [unit, gap, key_gap, segment_gap, half_segment, end] = factors.map(u32::from);
+                let field = |length: u32, gap: u32| {
+                    let segments = (length + end).div_ceil(2 * half_segment);
+                    (unit * gap + length + end + segment_gap * segments).next_multiple_of(unit)
+                };
+                same(field(data, gap) + with_key(field(key, key_gap)))
+            }
+        }
+    }
+
+    /// Calculates how many records of the same length a track can contain.
+    ///
+    /// - `key`, `data`: see [`DiskFamily::record_space`].
+    pub fn records_on_track(&self, key: u32, data: u32) -> u32 {
+        let space = self.record_space(key, data);
+        let length = u32::from(self.track_length);
+        length.checked_sub(space.last).map_or(0, |rest| rest / space.usual + 1)
+    }
 }
 
 /// The properties that are different in each model.
@@ -308,5 +368,34 @@ impl DiskType {
     /// Returns the usual name.
     pub fn name(self) -> &'static str {
         self.model.names[0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_track_has_as_many_records_as_on_a_real_disk() {
+        // The numbers of labels and of directory blocks, and the longest blocks for one and for
+        // two records on a track.
+        for (name, labels, directory, one, two) in [
+            ("2311", 16, 10, 3625, 1740),
+            ("2314", 25, 17, 7294, 3520),
+            ("3330", 39, 28, 13030, 6447),
+            ("3340", 22, 16, 8368, 4100),
+            ("3350", 47, 36, 19069, 9442),
+            ("3375", 51, 43, 35616, 17600),
+            ("3380", 53, 46, 47476, 23476),
+            ("3390", 50, 45, 56664, 27998),
+        ] {
+            let family = DiskType::named(name).unwrap().family;
+            assert_eq!(family.records_on_track(44, 96), labels, "{name}");
+            assert_eq!(family.records_on_track(8, 256), directory, "{name}");
+            for (length, count) in [(one, 1), (two, 2)] {
+                assert_eq!(family.records_on_track(0, length), count, "{name}");
+                assert_eq!(family.records_on_track(0, length + 1), count - 1, "{name}");
+            }
+        }
     }
 }
