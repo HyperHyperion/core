@@ -18,13 +18,14 @@ use std::io;
 use std::net::SocketAddrV4;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use hh_channel::{Command, ControlUnit, DeviceLine, Outcome, Sense, Transfer, UnitStatus};
+use hh_channel::{Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus};
 use hh_devices::network::resolve;
 use hh_devices::network::{HEADER_SIZE, LONGEST_MESSAGE, Link, LinkConfig, LinkUser, Message};
 
 use self::state::{Answer, NOT_READY, Request, State};
+use super::attention::present;
 use super::function::Function;
 use crate::arguments::{Argument, host_error};
 use crate::device::{Notice, identifier, lock};
@@ -38,11 +39,6 @@ const SMALLEST_BUFFER: usize = 62552;
 const CONFIGURATION_SIZE: u16 = 0x0080;
 /// The time between two examinations if the program stopped the command.
 const STOP_INTERVAL: Duration = Duration::from_millis(50);
-/// The longest time in which the adapter tries to give a status to the program.
-const PRESENT_LIMIT: Duration = Duration::from_secs(10);
-/// The first and the longest time between two of these attempts.
-const PRESENT_INTERVALS: (Duration, Duration) =
-    (Duration::from_micros(10), Duration::from_millis(5));
 
 /// The properties of an adapter.
 #[derive(Debug, PartialEq, Eq)]
@@ -344,22 +340,6 @@ impl Adapter {
         let _ = self.link.send(message);
         self.arrived.notify_all();
     }
-
-    /// Gives a status to the program when its device is idle.
-    ///
-    /// - `status`: the status.
-    /// - `is_necessary`: returns false if the status has no more effect.
-    fn present(&self, status: UnitStatus, is_necessary: impl Fn() -> bool) {
-        let begin = Instant::now();
-        let mut interval = PRESENT_INTERVALS.0;
-        while is_necessary()
-            && begin.elapsed() < PRESENT_LIMIT
-            && self.line.present(status) == Outcome::Busy
-        {
-            thread::sleep(interval);
-            interval = (interval * 2).min(PRESENT_INTERVALS.1);
-        }
-    }
 }
 
 impl LinkUser for Adapter {
@@ -375,13 +355,13 @@ impl LinkUser for Adapter {
             Some(Request::Ready) => {
                 // A command that waits can only end after the next message.
                 let is_necessary = || !lock(&self.state).waits();
-                self.present(UnitStatus::DEVICE_END, is_necessary);
+                present(&self.line, UnitStatus::DEVICE_END, is_necessary);
             }
             Some(Request::Attention) => {
                 thread::sleep(self.delay);
                 // The next command of the program can complete the command of the other side.
                 let is_necessary = || lock(&self.state).needs_attention;
-                self.present(UnitStatus::ATTENTION, is_necessary);
+                present(&self.line, UnitStatus::ATTENTION, is_necessary);
             }
         }
     }

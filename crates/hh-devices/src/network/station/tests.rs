@@ -54,6 +54,14 @@ fn packet(to: u8, mac: MacAddress) -> Vec<u8> {
 }
 
 impl Exchange {
+    /// Gives a frame from the network to the adapter, which sends no answer.
+    ///
+    /// - `port`: the port.
+    /// - `data`: the frame.
+    fn arrive(&self, port: usize, data: &[u8]) {
+        self.deliver(port, data, &|answer| panic!("the adapter sends {answer:?}"));
+    }
+
     /// Writes a block, and returns the frames that the adapter sends.
     ///
     /// - `connection`: the position of the connection.
@@ -158,7 +166,7 @@ fn frames_go_to_the_correct_connection() {
         "0E20 IP 0 SEC 10.0.0.1\n0E22 IP 0 PRI 10.0.0.2\n0E24 IP 0 NO 10.0.0.3\n0E26 IP 1 PRI",
     );
     let receiver = |to| {
-        adapter.deliver(0, &packet(to, MAC));
+        adapter.arrive(0, &packet(to, MAC));
         let found: Vec<_> = (0..4).filter(|&index| !adapter.get(index).is_empty()).collect();
         assert!(found.len() < 2);
         found.first().copied()
@@ -175,12 +183,12 @@ fn frames_go_to_the_correct_connection() {
     adapter.ask(0, &command(0x08, &[]));
     assert_eq!([1, 2].map(receiver), [Some(1); 2]);
 
-    adapter.deliver(1, &packet(1, MAC));
+    adapter.arrive(1, &packet(1, MAC));
     let expected = block(&[(ETHERNET, &packet(1, MAC))]);
     let data = adapter.get(3);
     assert_eq!((data[3], &data[4..]), (1, &expected[4..expected.len() - END]));
-    adapter.deliver(1, &[0; 9]);
-    adapter.deliver(1, &vec![0; LONGEST_BLOCK]);
+    adapter.arrive(1, &[0; 9]);
+    adapter.arrive(1, &vec![0; LONGEST_BLOCK]);
     assert!(adapter.get(3).is_empty());
 }
 
@@ -189,7 +197,7 @@ fn the_program_selects_groups() {
     let adapter = adapter("0E20 IP 0 PRI");
     adapter.start(0);
     let gets = |mac| {
-        adapter.deliver(0, &packet(1, mac));
+        adapter.arrive(0, &packet(1, mac));
         !adapter.get(0).is_empty()
     };
     let groups = |code, groups: &[u8]| {
@@ -222,7 +230,7 @@ fn the_network_waits_for_the_program() {
     let mut frame = packet(1, MAC);
     frame.resize(1700, 0);
     thread::scope(|scope| {
-        scope.spawn(|| (0..18).for_each(|_| adapter.deliver(0, &frame)));
+        scope.spawn(|| (0..18).for_each(|_| adapter.arrive(0, &frame)));
         let mut total = 0;
         while total < 18 * 1704 {
             let data = adapter.get(0);
@@ -233,7 +241,7 @@ fn the_network_waits_for_the_program() {
         assert_eq!(total, 18 * 1704);
     });
     // A new start removes the old frames.
-    adapter.deliver(0, &frame);
+    adapter.arrive(0, &frame);
     assert_eq!(adapter.ask(0, &command(0x07, &[0x50, 0])).len(), 10);
 }
 

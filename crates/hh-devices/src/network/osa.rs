@@ -283,7 +283,7 @@ impl Network {
             counters: Arc::clone(counters),
         });
         let (receiver, wake) = (Arc::clone(&exchange), Arc::clone(wake));
-        let host = HostNetwork::open(&config.host(layer), move |data| {
+        let host = HostNetwork::open(&config.host(layer), move |_, data| {
             if receiver.deliver(data, true) {
                 wake();
             }

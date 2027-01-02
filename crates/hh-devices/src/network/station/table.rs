@@ -15,12 +15,24 @@ use std::ops::RangeInclusive;
 use super::PORTS;
 use crate::network::ethernet::MacAddress;
 
+/// The protocols that a connection can use.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// The Internet Protocol, and other protocols with Ethernet frames.
+    #[default]
+    Ip,
+    /// Systems Network Architecture.
+    Sna,
+}
+
 /// The devices that the program uses for one connection to the network.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Connection {
-    /// The number of the device from which the program reads. It writes to the other device of
-    /// the pair, whose number has a different last bit.
+    /// The number of the device from which the program reads. In the mode [`Mode::Ip`], it writes
+    /// to the other device of the pair, whose number has a different last bit.
     pub device: u16,
+    /// The protocol.
+    pub mode: Mode,
     /// The port of the adapter.
     pub port: usize,
     /// The program gets the frames that are for no other connection.
@@ -34,7 +46,18 @@ impl Connection {
     ///
     /// - `device`: the number of the device.
     pub fn has(&self, device: u16) -> bool {
-        self.device | 1 == device | 1
+        match self.mode {
+            Mode::Ip => self.device | 1 == device | 1,
+            Mode::Sna => self.device == device,
+        }
+    }
+
+    /// Returns the number of devices.
+    pub fn devices(&self) -> usize {
+        match self.mode {
+            Mode::Ip => 2,
+            Mode::Sna => 1,
+        }
     }
 }
 
@@ -217,14 +240,16 @@ impl Table {
         let what = "a device number, HWADD or ROUTE";
         let device = number.ok_or_else(|| Problem::Incorrect(what, device.to_owned()))?;
         let mode = parts.next().ok_or(Problem::Missing("the mode"))?;
-        if !mode.eq_ignore_ascii_case("IP") {
-            return Err(Problem::Mode(mode.to_owned()));
-        }
-        if self.connections.iter().any(|other| other.has(device)) {
+        let mode = match mode.to_ascii_uppercase().as_str() {
+            "IP" => Mode::Ip,
+            "SNA" => Mode::Sna,
+            _ => return Err(Problem::Mode(mode.to_owned())),
+        };
+        let mut connection = Connection { device, mode, port: 0, role: Role::Usual, address: None };
+        if self.connections.iter().any(|other| other.has(device) || connection.has(other.device)) {
             return Err(Problem::Twice(device));
         }
-        let port = parts.port()?;
-        let mut connection = Connection { device, port, role: Role::Usual, address: None };
+        connection.port = parts.port()?;
         let role = |part: &str| {
             Some(match part.to_ascii_uppercase().as_str() {
                 "PRI" => Role::Primary,
@@ -235,7 +260,7 @@ impl Table {
         };
         let is_end =
             |parts: &Parts<'_>| parts.0.clone().next().is_none_or(|part| part.starts_with('#'));
-        if !is_end(parts) {
+        if mode == Mode::Ip && !is_end(parts) {
             connection.role = parts.read("PRI, SEC or NO", role)?;
             if !is_end(parts) {
                 connection.address = Some(parts.address()?);
@@ -257,13 +282,12 @@ mod tests {
              \x20 0400 IP 00 PRI 172.21.3.32\n\
              0403 ip 0 sec 172.21.3.33 # the other system\n\n\
              0404 IP 01 NO\n0406 IP 1 # no role\n\
-             HWADD 01 02:00:FE:DF:00:43\n\
-             ROUTE 00 172.21.3.40 255.255.255.224\nROUTE 0 1.2.3.4 0.0.0.0\n\
              \x1Aend",
         )
         .unwrap();
         let first = Connection {
             device: 0x400,
+            mode: Mode::Ip,
             port: 0,
             role: Role::Primary,
             address: Some(Ipv4Addr::new(172, 21, 3, 32)),
@@ -273,9 +297,23 @@ mod tests {
         assert_eq!((second.device, second.role), (0x403, Role::Secondary));
         assert!(second.has(0x402) && !second.has(0x404));
         for (index, device) in [(2, 0x404), (3, 0x406)] {
-            let other = Connection { device, port: 1, role: Role::Usual, address: None };
+            let other =
+                Connection { device, mode: Mode::Ip, port: 1, role: Role::Usual, address: None };
             assert_eq!(table.connections[index], other);
         }
+        let table = Table::read("0E44 SNA 00\n0E45 sna 1 # the other system\n0E46 IP 0").unwrap();
+        let second = table.connections[1];
+        assert_eq!((second.device, second.mode, second.port), (0xE45, Mode::Sna, 1));
+        assert_eq!(table.connections.iter().map(Connection::devices).sum::<usize>(), 4);
+    }
+
+    #[test]
+    fn a_table_has_properties_of_ports() {
+        let table = Table::read(
+            "0400 IP 0\nHWADD 01 02:00:FE:DF:00:43\n\
+             ROUTE 00 172.21.3.40 255.255.255.224\nROUTE 0 1.2.3.4 0.0.0.0",
+        )
+        .unwrap();
         assert_eq!(table.ports[1].mac, "02:00:FE:DF:00:43".parse().ok());
         let routes = [(Ipv4Addr::new(172, 21, 3, 32), 27), (Ipv4Addr::UNSPECIFIED, 0)];
         assert_eq!(table.ports[0], Port { mac: None, routes: routes.to_vec() });
@@ -292,6 +330,8 @@ mod tests {
             ("0400 IP 0 NO 1.2.3", "line 1: \"1.2.3\" is not an IPv4 address"),
             ("0400 IP 0 NO 1.2.3.4 5", "line 1: the line has too many parts, from \"5\""),
             ("0400 IP 0\n0401 IP 0", "line 2: the table has the device 0401 two times"),
+            ("0400 SNA 0\n0401 IP 0", "line 2: the table has the device 0401 two times"),
+            ("0400 SNA 0 PRI", "line 1: the line has too many parts, from \"PRI\""),
             ("0400 TR 0", "line 1: the adapter does not have the mode \"TR\""),
             ("LINK 0", "line 1: \"LINK\" is not a device number, HWADD or ROUTE"),
             ("HWADD 0 00:00:FE:DF:00:43", "line 1: \"00:00:FE:DF:00:43\" is not a private"),

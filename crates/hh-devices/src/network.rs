@@ -36,10 +36,11 @@ impl HostNetwork {
     /// Opens an adapter.
     ///
     /// - `config`: the properties of the adapter.
-    /// - `on_data`: the thread calls this function for each packet or frame from the host.
+    /// - `on_data`: the thread calls this function for each packet or frame from the host. The
+    ///   function can send an answer through the adapter.
     pub fn open(
         config: &AdapterConfig,
-        mut on_data: impl FnMut(&[u8]) + Send + 'static,
+        mut on_data: impl FnMut(&Adapter, &[u8]) + Send + 'static,
     ) -> io::Result<Self> {
         let adapter = Arc::new(Adapter::open(config)?);
         let name = adapter.name()?;
@@ -50,7 +51,7 @@ impl HostNetwork {
                 let mut buffer = vec![0; LONGEST_PACKET];
                 loop {
                     match adapter.receive(&mut buffer) {
-                        Ok(Some(length)) => on_data(&buffer[..length]),
+                        Ok(Some(length)) => on_data(&adapter, &buffer[..length]),
                         Ok(None) => break,
                         Err(problem) => {
                             let mut error = error.lock().unwrap_or_else(PoisonError::into_inner);

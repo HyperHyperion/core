@@ -204,3 +204,25 @@ fn a_reset_ends_the_command_of_the_other_side() {
     assert_eq!(one.status(), End { residual: 5, ..ends(UnitStatus::FAILED) });
     assert_eq!(one.sense(2), [0x41, 0]);
 }
+
+#[test]
+#[ignore = "opens a network adapter"]
+fn the_program_gets_an_attention_if_there_are_messages() {
+    let bench = Bench::new("LCS", &["-e", "SNA"]);
+    assert!(bench.panel.describe().starts_with("LCS SNA port 0 ("));
+    // The program starts the network, and then reads the reply.
+    let start = [&[0, 22, 0, 0, 0x41], &[0; 19][..]].concat();
+    assert_eq!(bench.run(&[control(EXTENDED), write(0x01, &start)]), GOOD);
+    assert_eq!(bench.status().unit, UnitStatus::ATTENTION);
+    assert_eq!(bench.run(&[read(0x02, 200).quiet()]), End { residual: 174, ..GOOD });
+    assert_eq!(bench.data(0, 6), [0, 24, 0, 0, 0x41, 0x80]);
+
+    // After the command `CONTROL`, the program gets only control data.
+    let stop = [&[0; 8], &[0, 20, 4, 0, 0, 12, 0x0C, 0x98, 0, 3][..], &[0; 10], &[0; 2]].concat();
+    let steps = [control(0x17), write(0x01, &stop), read(0x02, 200).quiet()];
+    assert_eq!(bench.run(&steps), End { residual: 192, ..GOOD });
+    assert_eq!(bench.status().unit, UnitStatus::ATTENTION);
+    let steps = [control(0x14), write(0x01, &[0; 8]), read(0x02, 200).quiet()];
+    assert_eq!(bench.run(&steps), End { residual: 158, ..GOOD });
+    assert_eq!(bench.data(2, 16), [0, 34, 8, 0, 0, 0, 0, 0, 0, 32, 4, 0, 0, 24, 0xCC, 0x98]);
+}

@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 use hh_channel::{Transfer, UnitStatus};
 use hh_devices::network::block::{self, OVERHEAD};
-use hh_devices::network::{AdapterConfig, HostNetwork, Inbox, Layer, station};
+use hh_devices::network::{Adapter, AdapterConfig, HostNetwork, Inbox, Layer, station};
 
 use super::{AdapterUnit, HOST, LONGEST_BLOCK, PacketLink, Packets, STOP_INTERVAL};
 use crate::arguments::{Argument, Options, Switch, host_error};
@@ -143,7 +143,7 @@ impl Network {
         let inbox = Arc::new(Inbox::new(limit));
         let on_packet = {
             let inbox = Arc::clone(&inbox);
-            move |packet: &[u8]| {
+            move |_: &Adapter, packet: &[u8]| {
                 // The blocks have only packets with version 4 of the Internet Protocol.
                 if packet.first().is_some_and(|first| first >> 4 == 4) {
                     inbox.add(OVERHEAD + packet.len(), |block| block::append(block, packet));
