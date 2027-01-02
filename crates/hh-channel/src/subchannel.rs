@@ -156,6 +156,8 @@ pub struct Subchannel {
     stopped: AtomicU64,
     /// The value of `stopped` changed.
     stop_arrived: Condvar,
+    /// The line of the device.
+    line: Mutex<DeviceLine>,
 }
 
 /// The functions that the program can request.
@@ -295,6 +297,8 @@ impl Subchannel {
             state.complete_halt();
         }
         self.publish(&state);
+        drop(state);
+        self.line().reset();
         Outcome::Accepted
     }
 
@@ -312,6 +316,8 @@ impl Subchannel {
             state.complete_clear();
         }
         self.publish(&state);
+        drop(state);
+        self.line().reset();
         Outcome::Accepted
     }
 
@@ -389,6 +395,7 @@ impl Subchannel {
             unit: Mutex::new(None),
             stopped: AtomicU64::new(0),
             stop_arrived: Condvar::new(),
+            line: Mutex::default(),
         })
     }
 
@@ -448,6 +455,23 @@ impl Subchannel {
         state.response = Response::new(StatusWord::default());
         state.must_reset_unit = true;
         self.publish(&state);
+        drop(state);
+        self.line().reset();
+    }
+
+    /// Returns the line of the device.
+    fn line(&self) -> DeviceLine {
+        self.line.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Connects the line of a new device. It returns false if the line already has a different
+    /// subchannel.
+    ///
+    /// - `line`: the line.
+    pub(crate) fn connect(self: &Arc<Self>, line: &DeviceLine) -> bool {
+        let is_new = line.connect(self);
+        *self.line.lock().unwrap_or_else(PoisonError::into_inner) = line.clone();
+        is_new
     }
 
     /// Returns true if the subchannel uses a channel path.
@@ -715,23 +739,50 @@ impl Monitor for RunningProgram<'_> {
     }
 }
 
-/// The connection of a device to its subchannel. The device uses it to ask for attention.
+/// A function that a line calls.
+type Action = Box<dyn Fn() + Send + Sync>;
+
+/// The parts of a line.
+#[derive(Default)]
+struct Line {
+    subchannel: OnceLock<Weak<Subchannel>>,
+    on_reset: OnceLock<Action>,
+}
+
+/// The connection of a device to its subchannel. The device uses it to ask for attention, and
+/// the subchannel uses it to reset the device.
 #[derive(Clone, Default)]
-pub struct DeviceLine(Arc<OnceLock<Weak<Subchannel>>>);
+pub struct DeviceLine(Arc<Line>);
 
 impl DeviceLine {
     /// Connects the line to a subchannel. It returns false if the line already has a different
     /// subchannel.
     ///
     /// - `subchannel`: the subchannel.
-    pub(crate) fn connect(&self, subchannel: &Arc<Subchannel>) -> bool {
+    fn connect(&self, subchannel: &Arc<Subchannel>) -> bool {
         let new = Arc::downgrade(subchannel);
-        self.0.get_or_init(|| new.clone()).ptr_eq(&new)
+        self.0.subchannel.get_or_init(|| new.clone()).ptr_eq(&new)
     }
 
     /// Returns the subchannel. It is `None` if the device is not part of the machine.
     pub fn subchannel(&self) -> Option<Arc<Subchannel>> {
-        self.0.get().and_then(Weak::upgrade)
+        self.0.subchannel.get().and_then(Weak::upgrade)
+    }
+
+    /// Selects the function that the line calls when the program halts or clears the
+    /// subchannel, and when the machine resets its channels. Most devices do not need this,
+    /// because the channel tells a command that it must end.
+    ///
+    /// - `action`: the function. It can operate at the same time as a command. If it has a
+    ///   reference to the line, the line never goes away.
+    pub fn on_reset(&self, action: impl Fn() + Send + Sync + 'static) {
+        // A second function is an error of the device that has no effect on the first one.
+        let _ = self.0.on_reset.set(Box::new(action));
+    }
+
+    /// Resets the device. It returns false if the device does not need this.
+    fn reset(&self) -> bool {
+        self.0.on_reset.get().inspect(|action| action()).is_some()
     }
 
     /// Gives a status that is not the result of a command, such as [`UnitStatus::ATTENTION`],

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use hh_channel::{DeviceLine, Outcome, UnitStatus};
 use hh_controllers::{
-    ConfigurationError, Device, DeviceClass, Environment, Groups, Panel, PanelError, Station,
-    TerminalServer, create,
+    ConfigurationError, Device, DeviceClass, Environment, Groups, LinkServer, Location, Panel,
+    PanelError, Station, TerminalServer, create,
 };
 use hh_processor::system::System;
 use hh_text::CodePage;
@@ -132,6 +132,8 @@ pub struct DeviceInfo {
 
 /// A device that the machine has.
 struct Attached {
+    /// See [`Location::index`].
+    index: u16,
     device_type: String,
     arguments: Vec<String>,
     panel: Box<dyn Panel>,
@@ -167,6 +169,7 @@ pub(crate) struct Devices {
     terminals: TerminalServer,
     has_server: OnceLock<()>,
     groups: Groups,
+    links: LinkServer,
     defaults: Mutex<DeviceDefaults>,
     table: Mutex<BTreeMap<DeviceAddress, Attached>>,
 }
@@ -185,8 +188,9 @@ impl Devices {
         defaults: DeviceDefaults,
     ) -> Self {
         let (defaults, table) = (Mutex::new(defaults), Mutex::default());
-        let (has_server, groups) = (OnceLock::new(), Groups::default());
-        Self { guest, listener, terminals, has_server, groups, defaults, table }
+        let (groups, links) = (Groups::default(), LinkServer::default());
+        let has_server = OnceLock::new();
+        Self { guest, listener, terminals, has_server, groups, links, defaults, table }
     }
 
     /// Returns the server for the terminals.
@@ -221,12 +225,14 @@ impl Devices {
     /// Makes a device. The caller must connect it to the channel subsystem.
     ///
     /// - `address`: the device.
+    /// - `index`: see [`Location::index`].
     /// - `device_type`: the name of the type.
     /// - `arguments`: its arguments.
     /// - `line`: a new line.
     fn create(
         &self,
         address: DeviceAddress,
+        index: u16,
         device_type: &str,
         arguments: &[String],
         line: &DeviceLine,
@@ -243,6 +249,8 @@ impl Devices {
             station: &station,
             terminals: &self.terminals,
             groups: &self.groups,
+            links: &self.links,
+            location: Location { set: address.set, number: address.number, index },
             tell: Arc::new({
                 let listener = Arc::clone(&self.listener);
                 move |text| listener.event(Event::Message(format!("device {address}: {text}")))
@@ -277,11 +285,13 @@ impl Devices {
     /// Adds a device to the machine.
     ///
     /// - `address`: the device.
+    /// - `index`: see [`Location::index`].
     /// - `device_type`: the name of the type, such as `3390`.
     /// - `arguments`: its arguments.
     pub(crate) fn attach(
         &self,
         address: DeviceAddress,
+        index: u16,
         device_type: &str,
         arguments: &[String],
     ) -> Result<(), DeviceError> {
@@ -291,13 +301,13 @@ impl Devices {
         }
         let line = DeviceLine::default();
         let NewDevice { device, uses_window } =
-            self.create(address, device_type, arguments, &line)?;
+            self.create(address, index, device_type, arguments, &line)?;
         let Device { unit, panel } = device;
         let prefix = if uses_window { Some(choose_prefix(&table, &*panel)?) } else { None };
         let channels = &self.guest.channels;
         channels.attach(address.set, address.number, &line, unit).ok_or(DeviceError::Full)?;
         let (device_type, arguments) = (device_type.to_owned(), arguments.to_vec());
-        table.insert(address, Attached { device_type, arguments, panel, line, prefix });
+        table.insert(address, Attached { index, device_type, arguments, panel, line, prefix });
         Ok(())
     }
 
@@ -341,12 +351,18 @@ impl Devices {
                 self.guest.channels.exchange(address.set, address.number, &new_line, |unit| {
                     // The old device must close its files before the new one opens them.
                     *unit = None;
-                    let new = self.create(address, &old.device_type, &arguments, &new_line);
+                    let new =
+                        self.create(address, old.index, &old.device_type, &arguments, &new_line);
                     let (new, error) = match new {
                         Ok(new) => (Some(new), None),
                         Err(error) => {
-                            let old =
-                                self.create(address, &old.device_type, &old.arguments, &new_line);
+                            let old = self.create(
+                                address,
+                                old.index,
+                                &old.device_type,
+                                &old.arguments,
+                                &new_line,
+                            );
                             (old.ok(), Some(error))
                         }
                     };

@@ -10,12 +10,17 @@
 // Translated to Rust from ctcadpt.c and ctc_ctci.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
-//! The channel-to-channel adapters that move IP packets.
+//! The channel-to-channel adapters.
 //!
 //! The adapter type CTCI connects the program to the network of the host, and CTCT connects it
-//! to a different emulator. The two types have the same commands, and the program sends the same
+//! to a different emulator. The two types move only IP packets, and the program sends the same
 //! blocks to them. Thus [`AdapterUnit`] does the commands, and each type implements [`Link`].
+//!
+//! The module [`enhanced`] contains the type CTCE, which operates in the same way as a real
+//! adapter.
 
+mod enhanced;
+mod function;
 mod host;
 mod pair;
 
@@ -25,6 +30,7 @@ use hh_channel::{Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus, 
 use hh_devices::network::block::{self, Contents};
 use hh_text::CodePage;
 
+use self::function::Function;
 use crate::device::{Notice, identifier};
 use crate::{ConfigurationError, Device, DeviceType, Environment};
 
@@ -38,30 +44,34 @@ pub(crate) struct ChannelAdapterType;
 const HOST: &str = "CTCI";
 /// The name of the adapter to a different emulator.
 const PAIR: &str = "CTCT";
+/// The name of the adapter to a different emulator that operates as the real one.
+const ENHANCED: &str = "CTCE";
 /// The number of the real device. The first argument is then the name of the type.
 const REAL: &str = "3088";
 
 impl DeviceType for ChannelAdapterType {
     fn names(&self) -> &'static [&'static str] {
-        &[HOST, PAIR, REAL]
+        &[HOST, PAIR, ENHANCED, REAL]
     }
 
     fn create(
         &self,
         mut name: &'static str,
         mut arguments: &[String],
-        _line: &DeviceLine,
+        line: &DeviceLine,
         environment: &Environment<'_>,
     ) -> Result<Device, ConfigurationError> {
         if name == REAL {
             let first =
                 arguments.first().ok_or(ConfigurationError::Missing("the type of the adapter"))?;
-            let known = [HOST, PAIR].into_iter().find(|known| first.eq_ignore_ascii_case(known));
+            let known =
+                [HOST, PAIR, ENHANCED].into_iter().find(|known| first.eq_ignore_ascii_case(known));
             name = known.ok_or_else(|| ConfigurationError::UnknownType(first.clone()))?;
             arguments = &arguments[1..];
         }
         match name {
             HOST => host::create(arguments, environment),
+            ENHANCED => enhanced::create(arguments, line, environment),
             _ => pair::create(arguments, environment),
         }
     }
@@ -82,40 +92,6 @@ trait Link: Send {
     ///
     /// - `data`: the data of the command.
     fn receive(&mut self, data: &mut Transfer<'_>) -> io::Result<UnitStatus>;
-}
-
-/// What a command does. Many command codes have the same function.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Function {
-    Write,
-    Read,
-    /// The command has no function here, but the program can use it.
-    Nothing,
-    BasicMode,
-    ExtendedMode,
-    Unknown,
-}
-
-impl Function {
-    /// Returns the function of a command code.
-    ///
-    /// - `code`: the code.
-    /// - `is_extended`: the adapter is in the extended mode.
-    fn of(code: u8, is_extended: bool) -> Self {
-        match code {
-            0xC3 => Self::ExtendedMode,
-            0xE3 => Self::Nothing,
-            _ if code & 0x07 == 0x07 => Self::Nothing,
-            _ if code & 0x03 == 0x02 || code & 0x0F == 0x0C => Self::Read,
-            // The command to write the end of a file has no data.
-            _ if code & 0x83 == 0x81 && is_extended => Self::Nothing,
-            _ if code & 0x03 == 0x01 => Self::Write,
-            // These are `SENSE COMMAND BYTE` and commands that do nothing.
-            _ if code & 0x1F == 0x14 || code & 0x47 == 0x03 => Self::Nothing,
-            _ if code & 0xC7 == 0x43 => Self::BasicMode,
-            _ => Self::Unknown,
-        }
-    }
 }
 
 /// The control unit of an adapter.
@@ -225,18 +201,25 @@ impl<L: Link> ControlUnit for AdapterUnit<L> {
 
     fn execute(&mut self, command: &Command, data: &mut Transfer<'_>) -> UnitStatus {
         let function = Function::of(command.code, self.is_extended);
-        if matches!(function, Function::Read | Function::Write) && !self.link.is_ready() {
+        if (function.is_read() || function == Function::Write) && !self.link.is_ready() {
             return self.sense.fail(Sense::INTERVENTION_REQUIRED);
         }
         match function {
             Function::Write => self.write(data),
-            Function::Read => self.link.receive(data).unwrap_or_else(|error| {
-                self.fail(Sense::EQUIPMENT_CHECK, &format!("cannot receive data: {error}"))
-            }),
-            Function::Nothing => UnitStatus::COMPLETE,
+            Function::Read | Function::ReadBackward => {
+                self.link.receive(data).unwrap_or_else(|error| {
+                    self.fail(Sense::EQUIPMENT_CHECK, &format!("cannot receive data: {error}"))
+                })
+            }
             Function::BasicMode => self.change_mode(false, data),
             Function::ExtendedMode => self.change_mode(true, data),
-            Function::Unknown => self.sense.fail(Sense::COMMAND_REJECT),
+            // These commands have no function here, but the program can use them.
+            Function::Prepare
+            | Function::Control
+            | Function::WriteEndOfFile
+            | Function::SenseCommand
+            | Function::NoOperation => UnitStatus::COMPLETE,
+            _ => self.sense.fail(Sense::COMMAND_REJECT),
         }
     }
 }

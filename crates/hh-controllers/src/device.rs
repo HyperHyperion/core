@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hh_channel::Outcome;
 use hh_channel::{ControlUnit, DeviceLine, UnitStatus};
+use hh_devices::network::LinkServer;
 use hh_devices::terminal::TerminalServer;
 use hh_devices::typewriter::Station;
 use hh_text::CodePage;
@@ -15,6 +16,18 @@ use crate::{ConfigurationError, Groups};
 
 /// Shows a message of a device to the operator.
 pub type Notice = Arc<dyn Fn(String) + Send + Sync>;
+
+/// The place of a device in the machine.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Location {
+    /// The subchannel set.
+    pub set: u8,
+    /// The device number.
+    pub number: u16,
+    /// The position of the device, from zero, if one statement of the configuration has many
+    /// devices.
+    pub index: u16,
+}
 
 /// The properties of the machine that the devices use.
 pub struct Environment<'a> {
@@ -29,6 +42,10 @@ pub struct Environment<'a> {
     pub terminals: &'a TerminalServer,
     /// The groups of devices of the machine.
     pub groups: &'a Groups,
+    /// The links with other emulators.
+    pub links: &'a LinkServer,
+    /// The place of the device.
+    pub location: Location,
     /// Shows a message of the device to the operator.
     pub tell: Notice,
 }

@@ -33,8 +33,11 @@ mod terminal;
 mod typewriter;
 
 pub use arguments::ConfigurationError;
-pub use device::{Device, DeviceClass, DeviceType, Environment, Notice, Panel, PanelError};
+pub use device::{
+    Device, DeviceClass, DeviceType, Environment, Location, Notice, Panel, PanelError,
+};
 pub use group::Groups;
+pub use hh_devices::network::LinkServer;
 pub use hh_devices::terminal::{Logo, TerminalServer};
 pub use hh_devices::typewriter::Station;
 

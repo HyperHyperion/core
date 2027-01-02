@@ -185,6 +185,41 @@ The arguments are the port of this side, the address of the other side, its port
 
 You can also write these types as `3088 CTCI` and `3088 CTCT`.
 
+## Channel-to-channel adapters between two machines: CTCE
+
+The type CTCE operates in the same way as a real adapter: the commands of one program wait for the commands of the program on the other side. Thus the two programs can send all types of data. The other emulator can be Hyperion.
+
+To connect two machines, write this on the first one, whose address is 192.168.1.20:
+
+```
+0E40.2 CTCE 0E40=192.168.1.30
+```
+
+And write this on the second one:
+
+```
+0E40.2 CTCE 0E40=192.168.1.20
+```
+
+The full form of the arguments is:
+
+`[port] [[device]=]address [port] [buffer] [smallest] [ATTNDELAY milliseconds] [FICON]`
+
+| Argument | Function |
+| --- | --- |
+| First port | The port at which this side waits. The usual port is 3088. Many devices can use the same port. |
+| Device | The number of the device on the other side. If a statement has more than one device, this is the number for the first one. A number less than 100 contains the bits that are different on the other side. For example, `1=` connects 0E40 to 0E41, and 0E41 to 0E40. |
+| Address | The address of the other side. |
+| Second port | The port at which the other side waits. It can be absent if the statement has a device and an equal sign. Then it is 3088. |
+| Buffer | The size of the buffer, 62552 to 65536. A command can write 16 bytes less. The usual size is 62552. |
+| Smallest | The smallest number of bytes in a message. The usual number is 16. |
+| `ATTNDELAY` | The time before the program gets the status "attention", less than 1000 milliseconds. Use 200 for VTAM 3 on VM/SP. |
+| `FICON` | The program sees a FICON adapter, which starts in the extended mode. |
+
+With the driver `ctcm` of Linux, connect the device that reads to the device that writes on the other side. Use `1=` for this.
+
+The two emulators can start in any sequence. If a connection ends, the adapter connects again. The data are not encrypted. Thus use this type only in a network that you trust.
+
 ## Groups of devices
 
 Some adapters are a group of devices, and the arguments of all devices in the group must be the same. To change the arguments, detach all devices of the group, and then attach them again.
@@ -232,7 +267,8 @@ The module `network` of `hh-devices` has these parts:
 - `HostNetwork` opens an adapter of the host. Its thread gets the data from the host.
 - `Inbox` keeps the data until the program reads them. It is one buffer in the format for the program. Thus each packet needs only one copy.
 - `block` contains the format of the blocks of CTCI and CTCT.
-- `Pair` connects two emulators.
+- `Pair` connects two emulators for CTCT.
+- `Link` connects two emulators for CTCE. `LinkServer` contains the ports of a machine, because many links can use the same port.
 
 The module `compression` contains the compression methods for disks and tapes.
 
@@ -240,7 +276,7 @@ The module `disk` of `hh-controllers` does the channel commands. Each group of c
 
 The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
 
-The module `channel_adapter` of `hh-controllers` has the commands of all channel-to-channel adapters for TCP/IP. CTCI and CTCT each implement `Link`, which sends and receives packets. `Groups` finds the group for a new device.
+The module `channel_adapter` of `hh-controllers` has the commands of all channel-to-channel adapters for TCP/IP. CTCI and CTCT each implement `Link`, which sends and receives packets. `Groups` finds the group for a new device. The module `enhanced` has the commands of CTCE. Its module `state` contains the state of the two sides and the effect of each command, without a network. Thus a test can examine all sequences of messages.
 
 Thus a test can use a device without a channel program, and two control units can use the same device.
 
@@ -312,11 +348,14 @@ On a 3590, the command `mt eod` of Linux reports an error at the end of the data
 
 ### Channel-to-channel adapters
 
-Linux on Z used CTCI with its driver `ctcm`: it sent and received 20 MB, and the data were the same.
+Linux on Z used CTCI with its driver `ctcm`: it sent and received 20 MB, and the data were the same. Two Linux systems did the same test through CTCE: with HyperHyperion on the two sides, and with Hyperion on one side.
 
 These conditions are different:
 
 - CTCI gives only packets with version 4 of the Internet Protocol to the program. Hyperion also gives it packets with version 6, but marks them as version 4.
 - CTCT accepts a connection from all ports of the other computer. Hyperion examines the port.
 - If a CTCT connection ends, the side that waited accepts a new connection, and the devices need the operator until then.
+- If the connection of a CTCE ends while a command waits, the command ends immediately with an error. In Hyperion, it waits for 1000 seconds.
+- A CTCE command ends with the status "device end" after a command of the other side completed `PREPARE`. Hyperion gives only the status "channel end".
+- `READ BACKWARD` of a CTCE gives the data to the program. Hyperion gives no data.
 - If you detach one device of a group, the other ones stay. Hyperion removes all of them.

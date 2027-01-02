@@ -4,12 +4,13 @@
 //! interruptions.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::support::{Bench, DEVICE, PROGRAM, code};
 use hh_channel::{
-    ChannelMode, ControlUnit, DeviceLine, Outcome, PathFlags, Request, RequestFlags, StatusFlags,
-    SubchannelId, UnitStatus,
+    Answer, ChannelMode, ControlUnit, DeviceLine, Outcome, PathFlags, Request, RequestFlags,
+    StatusFlags, SubchannelId, UnitStatus,
 };
 
 /// The flag that asks for a command chain.
@@ -283,4 +284,20 @@ fn a_program_can_use_only_the_paths_of_the_device() {
     bench.status();
     let (path, _) = bench.subchannel.store();
     assert_eq!((path.logical_paths, path.last_path), (0xC0, 0x80));
+}
+
+#[test]
+fn a_line_resets_its_device() {
+    let bench = Bench::new(ChannelMode::System370);
+    assert_eq!(bench.subchannel.halt_io().condition_code(), 1);
+    let count = Arc::new(AtomicU32::new(0));
+    bench.line.on_reset({
+        let count = Arc::clone(&count);
+        move || _ = count.fetch_add(1, Ordering::Relaxed)
+    });
+    // A device with this function gets each halt function, and not only when it runs a program.
+    assert_eq!(bench.subchannel.halt_io(), Answer::Stopping);
+    assert_eq!(bench.subchannel.clear(), Outcome::Accepted);
+    bench.channels.detach(0, DEVICE);
+    assert_eq!(count.load(Ordering::Relaxed), 3);
 }

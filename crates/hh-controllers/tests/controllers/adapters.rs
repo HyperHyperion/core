@@ -111,3 +111,96 @@ fn the_arguments_must_be_correct() {
         assert!(is_correct, "{arguments:?}");
     }
 }
+
+/// Makes two adapters that are connected with each other.
+///
+/// - `options`: the arguments after the ports.
+fn linked(options: &[&str]) -> [Bench; 2] {
+    let benches = loop {
+        let ports = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+        let [one, two] = ports.map(|port| port.local_addr().unwrap().port().to_string());
+        let sides = [(&one, &two), (&two, &one)].map(|(this, other)| {
+            let arguments = [&[this.as_str(), "127.0.0.1", other], options].concat();
+            Bench::configure("CTCE", &arguments)
+        });
+        // A different test can take a port before the adapter opens it.
+        match sides {
+            [Ok(one), Ok(two)] => break [one, two],
+            [Err(ConfigurationError::Host { .. }), _]
+            | [_, Err(ConfigurationError::Host { .. })] => {}
+            [Err(error), _] | [_, Err(error)] => panic!("{error}"),
+        }
+    };
+    for bench in &benches {
+        while bench.panel.describe().contains("not connected") {
+            std::thread::yield_now();
+        }
+    }
+    benches
+}
+
+/// The status of a program that must answer the other side.
+const ATTENTION: End = ends(UnitStatus::ATTENTION);
+
+#[test]
+fn a_command_waits_for_the_other_program() {
+    let [one, two] = linked(&[]);
+    one.start(&[write(0x01, b"first"), read(0x02, 9).quiet()]);
+    assert_eq!(two.status(), ATTENTION);
+    // The last command of the other side is `WRITE`. The program does not get the same status
+    // again, because this chain of commands completes the command of the other side.
+    two.start(&[read(0x14, 1), read(0x02, 9).quiet(), write(0x01, b"and answer")]);
+    assert_eq!(two.status(), GOOD);
+    assert_eq!((two.data(0, 1), two.data(1, 5)), (vec![0x01], b"first".to_vec()));
+    assert_eq!(one.status(), GOOD);
+    assert_eq!(one.data(1, 9), b"and answe");
+
+    // A command that waits for any command needs no attention.
+    two.start(&[control(0xE3), read(0x14, 1), read(0x0C, 3)]);
+    while one.run(&[read(0x14, 1)]) != GOOD || one.data(0, 1) != [0xE3] {}
+    one.start(&[control(0x07), write(0x01, b"abc")]);
+    assert_eq!((two.status(), two.data(1, 1)), (GOOD, vec![0x07]));
+    assert_eq!(one.status(), GOOD);
+}
+
+#[test]
+fn the_end_of_a_file_is_an_unusual_condition() {
+    let [one, two] = linked(&["FICON"]);
+    let end = ends(UnitStatus::COMPLETE | UnitStatus::UNIT_EXCEPTION);
+    assert_eq!(one.run(&[read(0xE4, 12)]), GOOD);
+    assert_eq!(one.data(0, 12), [0xFF, 0x30, 0x88, 0x1E, 0, 0, 0, 0, 0x40, 0xC4, 0, 0x80]);
+    // In the extended mode, each side must know that the other one is ready.
+    assert_eq!(one.run(&[control(0x03)]), End { residual: 1, ..ends(UnitStatus::UNIT_CHECK) });
+    assert_eq!(two.status(), ends(UnitStatus::DEVICE_END));
+    assert_eq!(two.run(&[control(0x03)]), GOOD);
+    assert_eq!(one.status(), ends(UnitStatus::DEVICE_END));
+    one.start(&[read(0x02, 5).quiet()]);
+    assert_eq!(two.status(), ATTENTION);
+    assert_eq!(two.run(&[control(0x81), control(0x81)]).unit, UnitStatus::COMPLETE);
+    assert_eq!(one.status(), end);
+    assert_eq!(one.run(&[read(0x02, 5)]), end);
+}
+
+#[test]
+fn a_reset_ends_the_command_of_the_other_side() {
+    let [one, two] = linked(&[]);
+    one.start(&[read(0x02, 5).quiet()]);
+    assert_eq!(two.status(), ATTENTION);
+    two.start(&[control(0xE3)]);
+    assert_eq!(two.status(), GOOD);
+    two.halt();
+    two.status();
+    assert_eq!(one.status(), End { residual: 5, ..ends(UnitStatus::FAILED) });
+    assert_eq!(one.sense(2), [0x41, 0]);
+    // The commands of the two sides operate again.
+    one.start(&[read(0x02, 2)]);
+    assert_eq!(two.status(), ATTENTION);
+    assert_eq!(two.run(&[write(0x01, b"ok")]), GOOD);
+    assert_eq!(one.status(), GOOD);
+
+    one.start(&[read(0x02, 5).quiet()]);
+    assert_eq!(two.status(), ATTENTION);
+    drop(two);
+    assert_eq!(one.status(), End { residual: 5, ..ends(UnitStatus::FAILED) });
+    assert_eq!(one.sense(2), [0x41, 0]);
+}
