@@ -177,7 +177,8 @@ impl<A: Arch> Cpu<A> {
     /// Returns true if the program can use all 16 floating-point registers.
     #[inline(always)]
     pub fn has_all_float_registers(&self) -> bool {
-        A::HAS_ALL_FLOAT_REGISTERS && self.control[0] & Cr0::ALL_FLOAT_REGISTERS != 0
+        A::HAS_ALL_FLOAT_REGISTERS
+            && self.control[0] & self.permitted_controls & Cr0::ALL_FLOAT_REGISTERS != 0
     }
 
     /// Examines that the program is permitted to use binary floating-point instructions.

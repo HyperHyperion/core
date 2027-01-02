@@ -4,7 +4,8 @@
 //!
 //! Run it with `cargo run --release -p hh-cpu --example speed`. Each loop
 //! exercises one group of instructions. The loops do not represent a real
-//! workload. The second time of each loop is with address translation.
+//! workload. The second time of each loop is with address translation, and the third time is
+//! also in a virtual machine.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,13 +22,21 @@ const MEASUREMENTS: usize = 5;
 /// The number of instructions between two reads of the host clock.
 const BUDGET: u64 = 100_000;
 
-/// The PSW that starts each loop.
-const PSW: [u8; 16] = [0, 0, 0, 1, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02, 0];
+/// The address of the loop.
+const PROGRAM: u64 = 0x200;
+/// The value of control register 0.
+const CONTROL: u64 = Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR | Cr0::TRANSACTIONS;
 
 /// The bit in the first byte of the PSW that starts address translation.
 const TRANSLATION: u8 = 0x04;
 /// The segment table. The page table follows at 1000.
 const TABLES: u64 = 0xC000;
+/// The segment table of the host of a virtual machine.
+const HOST_TABLES: u64 = 0x2_0000;
+/// The state description of the virtual machine.
+const DESCRIPTION: u64 = 0x3_0000;
+/// The program that runs the virtual machine.
+const HOST_PROGRAM: u64 = 0x3_1000;
 
 /// One loop.
 struct Loop {
@@ -168,6 +177,15 @@ const FLOAT_AREA: (u64, &str) = (
      2238000012345ABC 73FF123456789ABC 0220123456789ABC",
 );
 
+/// Makes a PSW.
+///
+/// - `mask`: the first byte.
+/// - `address`: the address of the first instruction.
+fn psw(mask: u8, address: u64) -> [u8; 16] {
+    let flags = [mask, 0, 0, 1, 0x80, 0, 0, 0];
+    (u128::from(u64::from_be_bytes(flags)) << 64 | u128::from(address)).to_be_bytes()
+}
+
 /// Changes hexadecimal digits into bytes. It ignores spaces.
 ///
 /// - `digits`: the digits.
@@ -177,54 +195,110 @@ fn bytes(digits: &str) -> Vec<u8> {
     digits.chunks(2).map(|pair| pair[0] << 4 | pair[1]).collect()
 }
 
-/// Returns the number of nanoseconds for one pass through a loop.
+/// Where a loop runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// The addresses are real.
+    Real,
+    /// The CPU does address translation.
+    Virtual,
+    /// As [`Mode::Virtual`], but in a virtual machine.
+    VirtualMachine,
+}
+
+/// Makes main storage with a loop and its data.
 ///
-/// - `instructions`: the instruction set of the CPU.
 /// - `test`: the loop.
-/// - `mask`: the first byte of the PSW.
-fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mask: u8) -> (f64, u64) {
-    let storage = Arc::new(MainStorage::new(0x1_0000).expect("the size is valid"));
+/// - `mask`: the first byte of the PSW that starts the loop.
+fn storage_for(test: &Loop, mask: u8) -> MainStorage {
+    let storage = MainStorage::new(0x4_0000).expect("the size is valid");
+    let write = |address, bytes: &[u8]| storage.write(address, bytes).expect("it is valid");
     // LHI 4,0x4000; LHI 6,0x6000
     let mut program = bytes("A7484000 A7686000");
     let start = program.len();
     program.extend(bytes(test.code));
-    // BRC 15,start
+    // BRCTG 13,start: register 13 counts the passes.
     let distance = (start as i16 - program.len() as i16) / 2;
-    program.extend([0xA7, 0xF4]);
+    program.extend([0xA7, 0xD7]);
     program.extend(distance.to_be_bytes());
     let text: Vec<u8> = TEXT.bytes().cycle().take(TEXT_AREA.1).collect();
-    storage.write(TEXT_AREA.0, &text).expect("the address is valid");
+    write(TEXT_AREA.0, &text);
     for (address, digits) in [DECIMAL_AREA, FLOAT_AREA] {
-        storage.write(address, &bytes(digits)).expect("the address is valid");
+        write(address, &bytes(digits));
     }
-    let mut psw = PSW;
-    psw[0] = mask;
-    storage.write(0x1A0, &psw).expect("the address is valid");
-    storage.write(0x200, &program).expect("the address is valid");
-    // Each virtual address is equal to the real address.
-    storage.store(TABLES, TABLES + 0x1000).expect("the address is valid");
+    write(0x1A0, &psw(mask, PROGRAM));
+    write(PROGRAM, &program);
+    write_tables(&storage, TABLES);
+    storage
+}
+
+/// Writes a segment table, and a page table after it. Each virtual address is equal to the
+/// real address.
+///
+/// - `storage`: the main storage.
+/// - `tables`: the address of the segment table.
+fn write_tables(storage: &MainStorage, tables: u64) {
+    storage.store(tables, tables + 0x1000).expect("the address is valid");
     for page in 0..0x10 {
-        storage.store(TABLES + 0x1000 + 8 * page, page << 12).expect("the address is valid");
+        storage.store(tables + 0x1000 + 8 * page, page << 12).expect("the address is valid");
     }
-    let mut cpu = Cpu::new(storage, Arc::default(), Arc::clone(instructions));
-    cpu.set_control_register(
-        Register::new(0),
-        Cr0::ALL_FLOAT_REGISTERS | Cr0::VECTOR | Cr0::TRANSACTIONS,
-    );
-    cpu.set_control_register(Register::new(1), TABLES);
+}
+
+/// Puts the loop in a virtual machine, and a host program in place of the loop. The virtual
+/// machine has the same main storage as the host.
+///
+/// - `storage`: the main storage with the loop.
+/// - `mask`: the first byte of the PSW of the virtual machine.
+fn add_virtual_machine(storage: &MainStorage, mask: u8) {
+    let write = |address, bytes: &[u8]| storage.write(address, bytes).expect("it is valid");
+    // z/Architecture, the vector functions, and transactions.
+    for (offset, byte) in [(0x02, 0x08), (0x4D, 0x02), (0x60, 0x10)] {
+        write(DESCRIPTION + offset, &[byte]);
+    }
+    let fields = [(0x28, 1 << 60), (0x30, u64::MAX), (0x88, 0xF_FFFF)];
+    let controls = [(0x100, CONTROL), (0x108, TABLES)];
+    for (offset, value) in fields.into_iter().chain(controls) {
+        write(DESCRIPTION + offset, &value.to_be_bytes());
+    }
+    write(DESCRIPTION + 0x90, &psw(mask, PROGRAM));
+    write_tables(storage, HOST_TABLES);
+    // SIE 0(15); BRC 15,*-4
+    write(HOST_PROGRAM, &bytes("B214F000 A7F4FFFE"));
+    write(0x1A0, &psw(0, HOST_PROGRAM));
+}
+
+/// Returns the number of nanoseconds for one pass through a loop.
+///
+/// - `instructions`: the instruction set of the CPU.
+/// - `test`: the loop.
+/// - `mode`: where the loop runs.
+fn measure(instructions: &Arc<InstructionSet<ZArch>>, test: &Loop, mode: Mode) -> f64 {
+    let mask = if mode == Mode::Real { 0 } else { TRANSLATION };
+    let storage = storage_for(test, mask);
+    let mut tables = TABLES;
+    if mode == Mode::VirtualMachine {
+        add_virtual_machine(&storage, mask);
+        tables = HOST_TABLES;
+    }
+    let mut cpu = Cpu::new(Arc::new(storage), Arc::default(), Arc::clone(instructions));
+    cpu.set_control_register(Register::new(0), CONTROL);
+    cpu.set_control_register(Register::new(1), tables);
+    cpu.set_register(Register::new(15), DESCRIPTION);
     cpu.restart();
 
-    let count = instructions_in_loop(&program[start..]);
+    // The host executes two instructions while the virtual machine executes many.
+    let budget = if mode == Mode::VirtualMachine { 2 } else { BUDGET };
     let mut best = f64::MAX;
     for _ in 0..MEASUREMENTS {
-        let (begin, mut executed) = (Instant::now(), 0);
+        let first: u64 = cpu.register(Register::new(13));
+        let begin = Instant::now();
         while begin.elapsed() < TIME {
-            cpu.run(BUDGET);
-            executed += BUDGET;
+            cpu.run(budget);
         }
-        best = best.min(begin.elapsed().as_secs_f64() * 1e9 / (executed as f64 / count as f64));
+        let passes = first.wrapping_sub(cpu.register(Register::new(13)));
+        best = best.min(begin.elapsed().as_secs_f64() * 1e9 / passes as f64);
     }
-    (best, count)
+    best
 }
 
 /// Returns the number of instructions in a loop.
@@ -244,11 +318,17 @@ fn instructions_in_loop(code: &[u8]) -> u64 {
 fn main() {
     let features = FeatureSet::<ZArch>::default().build().expect("the features are valid");
     let instructions = Arc::new(features);
-    println!("{:<26} {:>12} {:>12} {:>24}", "loop", "ns", "ns, DAT", "million instructions/s");
+    println!(
+        "{:<26} {:>12} {:>12} {:>12} {:>24}",
+        "loop", "ns", "ns, DAT", "ns, VM", "million instructions/s"
+    );
     for test in &LOOPS {
-        let (time, count) = measure(&instructions, test, 0);
-        let (translated, _) = measure(&instructions, test, TRANSLATION);
+        let time = measure(&instructions, test, Mode::Real);
+        let translated = measure(&instructions, test, Mode::Virtual);
+        let guest = measure(&instructions, test, Mode::VirtualMachine);
+        // The branch is also an instruction.
+        let count = instructions_in_loop(&bytes(test.code)) + 1;
         let speed = count as f64 * 1e3 / time;
-        println!("{:<26} {time:>12.1} {translated:>12.1} {speed:>24.0}", test.name);
+        println!("{:<26} {time:>12.1} {translated:>12.1} {guest:>12.1} {speed:>24.0}", test.name);
     }
 }

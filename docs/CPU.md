@@ -127,7 +127,7 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 
 Some features contain no instructions: `thin-interruption`, the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, or the name with `InstructionSet::has_feature`, and use the new functions only if the bit is on.
 
-The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `subchannel-control`, `cancel-subchannel`, `channel-subsystem-call`, `queued-direct-io`, `queue-buffer-state`, `thin-interruption`, `vector-summary`, `channels`, `channel-set-switching`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage` and `dat-enhancement-2` features have no facility bit.
+The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `subchannel-control`, `cancel-subchannel`, `channel-subsystem-call`, `queued-direct-io`, `queue-buffer-state`, `thin-interruption`, `vector-summary`, `channels`, `channel-set-switching`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage`, `interpretive-execution` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -626,7 +626,7 @@ The results are different from Hyperion in these cases. The z/Architecture manua
 - The function `STO` replaces the TOD epoch difference. In Hyperion, it starts an episode and replaces the TOD offset.
 - A function code that does not exist causes a specification exception. In Hyperion, the condition code is 3 if the code is for a control function.
 
-The function `STOU` has no effect, because this CPU is not in a virtual machine. `LPP` only examines its operand, because this CPU does not measure programs.
+The function `STOU` has no effect. `LPP` only examines its operand, because this CPU does not measure programs.
 
 ## Signals between CPUs
 
@@ -816,6 +816,60 @@ The `PageEntry` trait in the `translation` module knows the place and the size o
 
 For a page in expanded storage, this CPU also applies storage-protection override when it reads the page, and protection from the segment table and the region tables. Hyperion applies the override only to stores.
 
+## Virtual machines
+
+The `interpretive-execution` feature contains `SIE`. A host program, such as the KVM part of Linux, uses it to run a virtual machine. ESA/390 and z/Architecture have the instruction. An ESA/390 host can run S/370 and ESA/390 virtual machines. A z/Architecture host can run ESA/390 and z/Architecture virtual machines.
+
+The host program describes the virtual machine in a state description. `SIE` loads it, and then runs the virtual machine until an event needs the host program. Such an event is an *interception*. The code is in the `interpretive` module:
+
+| Module | Contents |
+| --- | --- |
+| `descriptor` | The fields of the state description. |
+| `mod` | `SIE`: it examines the state description, runs the CPU of the virtual machine, and stores the results. |
+| `host` | The connection to the host CPU. It translates the addresses. |
+| `interception` | The reasons to stop, and the rules for the instructions. |
+| `guest_key` | The storage keys of the virtual machine. |
+
+### The CPU of a virtual machine
+
+A virtual machine has its own `Cpu<A>`, which runs the usual interpreter. Thus an S/370 virtual machine uses the S/370 interpreter, and the host can have a different architecture. The host CPU keeps the last CPU of each architecture, because it takes time to make one.
+
+The absolute addresses of a virtual machine are virtual addresses of the host. Each storage access compares the absolute address with `Cpu::limit`. In a real machine, the limit is the size of main storage. In a virtual machine, it is zero. Then the function `locate_outside` asks the host for the address. Thus the accesses of a real machine need no added test.
+
+If the host has no page at the address, the host gets the program interruption, and the PSW of the virtual machine stays at the instruction. The host program supplies the page, and the virtual machine does the instruction again.
+
+### Rules for instructions
+
+`RULES` in `interception.rs` gives the rule for each instruction that can need the host program. When the CPU of a virtual machine gets its instruction set, a function that applies the rule replaces the function of the instruction. An instruction without a rule has no added work.
+
+To add an instruction that needs the host program, add its mnemonic to the correct group in `RULES`.
+
+### Storage keys
+
+The host program and the virtual machine both use the reference bit and the change bit of a page. If one of them resets the bits, the other must still find them. The CPU saves these bits in the page status table, which is after the page table of the host. This table also has the storage key of a page that is not in main storage. ESA/390 host programs can supply a table with one byte for each page as an alternative.
+
+### Differences from Hyperion
+
+- The instruction `PTF` can tell the virtual machine about a change of the topology, if the host program permits it.
+- The CPU reports the functions for virtual machines in the information of the service processor. The KVM part of Linux needs this.
+- The channel subsystem does not report the virtualization of adapter interruptions, because that function is not there. Hyperion reports it.
+
+### Limits
+
+These functions are not available:
+
+- Region relocation, which puts many preferred virtual machines in fixed parts of main storage.
+- The data spaces of an extended configuration (XC).
+- Input and output without the host program: the assists for subchannels, for queued direct I/O, and for adapter interruptions.
+- A virtual machine that runs `SIE` itself without the host program. The host program must do the instruction.
+
+### Results
+
+These tests passed on a z/Architecture machine:
+
+- Linux started in QEMU with KVM, in Linux from a kernel file, with one and with two virtual CPUs. The programs in the virtual machine calculated a correct SHA-256 value, started other programs, and then stopped it.
+- Most small loops took 1.3 to 1.7 times as long as in the real machine with address translation.
+
 ## Current limits
 
 - The only machine-check interruption is the one for channel reports.
@@ -829,4 +883,4 @@ Use this command to measure the interpreter with small loops. Each loop exercise
 cargo run --release -p hh-cpu --example speed
 ```
 
-The first time of each loop is with address translation off. The second time is with address translation on.
+The first time of each loop is with address translation off. The second time is with address translation on. The third time is also in a virtual machine.

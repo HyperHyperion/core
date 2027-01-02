@@ -267,11 +267,9 @@ impl<A: Arch> Cpu<A> {
     /// - `M`: the type of the entry.
     /// - `absolute`: the absolute address of the entry.
     pub(crate) fn table_entry<M: Operand>(&self, absolute: u64) -> Result<M, Fault> {
-        if absolute >= self.storage.size() {
-            return Err(ProgramCode::ADDRESSING.into());
-        }
-        let entry = M::load(&self.storage, absolute).map_err(|_| ProgramCode::ADDRESSING)?;
-        self.storage.keys().record_access(absolute, A::KEY_BLOCK, false);
+        let place = self.locate(absolute, Access::Fetch).map_err(|trap| trap.code)?;
+        let entry = M::load(&self.storage, place).map_err(|_| ProgramCode::ADDRESSING)?;
+        self.storage.keys().record_access(place, A::KEY_BLOCK, false);
         Ok(entry)
     }
 
@@ -371,7 +369,8 @@ impl<A: Arch> Cpu<A> {
     /// returns, no CPU uses a result from before the call.
     pub fn purge_all_cpus(&mut self) {
         self.member.purge_others();
-        self.purge_after_request();
+        self.purge_lookaside();
+        self.purge_access_list();
     }
 
     /// Deletes the saved results of address translation for an instruction that can select
@@ -391,6 +390,10 @@ impl<A: Arch> Cpu<A> {
     pub(crate) fn purge_after_request(&mut self) {
         self.purge_lookaside();
         self.purge_access_list();
+        if let Some(host) = &self.host {
+            host.purge();
+            self.attention = true;
+        }
     }
 }
 

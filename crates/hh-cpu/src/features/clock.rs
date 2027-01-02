@@ -75,7 +75,7 @@ impl Feature<ZArch> for StoreClockFast {
     fn install(&self, set: &mut Installer<ZArch>) {
         set.add(Two(0xB27C), "STCKF", |cpu: &mut Cpu<ZArch>, op: S| {
             // Two values can be equal. Thus the CPUs do not exchange data.
-            cpu.store(cpu.operand(op.a2), cpu.clock().now())?;
+            cpu.store(cpu.operand(op.a2), cpu.time())?;
             cpu.psw.condition = 0;
             Ok(())
         });
@@ -149,7 +149,7 @@ fn set_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operand.
 fn store_clock<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
-    cpu.store(cpu.operand(op.a2), cpu.clock().unique())?;
+    cpu.store(cpu.operand(op.a2), cpu.unique_time())?;
     cpu.psw.condition = 0;
     Ok(())
 }
@@ -173,7 +173,7 @@ fn set_programmable_field<A: Arch>(cpu: &mut Cpu<A>, _op: E) -> Result<(), Trap>
 fn store_clock_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     // Keep the exact value of `unique`, because its low bits make it different
     // from all other values.
-    let clock = u128::from(cpu.clock().unique()) << 56 | u128::from(cpu.programmable_field);
+    let clock = u128::from(cpu.unique_time()) << 56 | u128::from(cpu.programmable_field);
     cpu.store_bytes(cpu.operand(op.a2), &clock.to_be_bytes())?;
     cpu.psw.condition = 0;
     Ok(())

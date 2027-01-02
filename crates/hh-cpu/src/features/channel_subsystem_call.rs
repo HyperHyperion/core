@@ -282,9 +282,9 @@ fn describe_channel_subsystem<A: Arch>(
         // Partitions that share channel paths.
         (10, in_partition),
         (13, in_partition),
-        // Interruptions of adapters, and the assist for queues.
+        // Interruptions of adapters, and the assist for queues. Hyperion also has bit 61. But
+        // a host program then expects that adapters can interrupt a virtual machine.
         (41, has_queues),
-        (61, has_queues),
         (58, has_states),
         (66, has_states),
         (67, has_thin_interruption),

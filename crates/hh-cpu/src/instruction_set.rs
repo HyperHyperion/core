@@ -18,6 +18,7 @@ use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::feature::FeatureError;
 use crate::format::{Format, Instruction};
+use crate::interpretive::Guarded;
 use crate::program::{ProgramCode, Trap};
 
 /// The function that decodes and executes one instruction.
@@ -103,9 +104,16 @@ pub struct InstructionSet<A: Arch> {
     /// The function codes of each instruction that has them. There are only a few such
     /// instructions.
     functions: Vec<(Opcode, u128)>,
+    /// The instructions for which the host of a virtual machine has a rule.
+    guarded: BTreeMap<Opcode, Guarded<A>>,
 }
 
 impl<A: Arch> InstructionSet<A> {
+    /// Makes a set without instructions.
+    pub(crate) fn empty() -> Self {
+        Installer::new().set
+    }
+
     /// Returns the function that executes an instruction.
     ///
     /// - `instruction`: the bytes of the instruction.
@@ -160,6 +168,71 @@ impl<A: Arch> InstructionSet<A> {
         self.entries.contains_key(&opcode)
     }
 
+    /// Returns the rule for an instruction of a virtual machine.
+    ///
+    /// - `instruction`: the bytes of the instruction. It must have a rule.
+    pub(crate) fn guarded(&self, instruction: Instruction) -> Guarded<A> {
+        *Opcode::candidates(instruction)
+            .iter()
+            .find_map(|code| self.guarded.get(code))
+            .expect("only an instruction with a rule uses this function")
+    }
+
+    /// Replaces the function of each instruction that has a name.
+    ///
+    /// - `mnemonic`: the name.
+    /// - `guard`: the new function.
+    /// - `rule`: makes the data for the new function. Its parameter is the old function.
+    pub(crate) fn guard(
+        &mut self,
+        mnemonic: &str,
+        guard: Execute<A>,
+        rule: impl Fn(Execute<A>) -> Guarded<A>,
+    ) {
+        let codes: Vec<Opcode> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.mnemonic == mnemonic)
+            .map(|(&code, _)| code)
+            .collect();
+        for code in codes {
+            self.guarded.insert(code, rule(self.function_of(code)));
+            self.place(code, guard);
+        }
+    }
+
+    /// Writes a function into the table.
+    ///
+    /// - `opcode`: the operation code.
+    /// - `execute`: the function.
+    fn place(&mut self, opcode: Opcode, execute: Execute<A>) {
+        let first = &mut self.first;
+        match opcode {
+            Opcode::One(byte) => first[usize::from(byte) << 8..][..0x100].fill(execute),
+            Opcode::Two(both) => first[usize::from(both)] = execute,
+            Opcode::Nibble(byte, low) => {
+                for high in 0..16 {
+                    first[usize::from(byte) << 8 | high << 4 | usize::from(low)] = execute;
+                }
+            }
+            Opcode::Six(byte, last) => {
+                self.sixth[sixth_byte_group(byte)][usize::from(last)] = execute;
+            }
+        }
+    }
+
+    /// Returns the function in the table for an operation code.
+    ///
+    /// - `opcode`: the operation code.
+    fn function_of(&self, opcode: Opcode) -> Execute<A> {
+        match opcode {
+            Opcode::One(byte) => self.first[usize::from(byte) << 8],
+            Opcode::Two(both) => self.first[usize::from(both)],
+            Opcode::Nibble(byte, low) => self.first[usize::from(byte) << 8 | usize::from(low)],
+            Opcode::Six(byte, last) => self.sixth[sixth_byte_group(byte)][usize::from(last)],
+        }
+    }
+
     /// Returns each operation code with its mnemonic and the name of its feature.
     pub fn instructions(&self) -> impl Iterator<Item = (Opcode, &'static str, &'static str)> {
         self.entries.iter().map(|(&code, entry)| (code, entry.mnemonic, entry.feature))
@@ -206,6 +279,7 @@ impl<A: Arch> Installer<A> {
                 facilities: [0; 4],
                 features: Vec::new(),
                 functions: Vec::new(),
+                guarded: BTreeMap::new(),
             },
             feature: "",
             conflict: None,
@@ -248,7 +322,7 @@ impl<A: Arch> Installer<A> {
                 features: [other.feature, self.feature],
             });
         }
-        self.place(opcode, decode_and_execute::<A, F, H>);
+        self.set.place(opcode, decode_and_execute::<A, F, H>);
     }
 
     /// Adds functions to an instruction that a function code in a register controls. The
@@ -264,34 +338,18 @@ impl<A: Arch> Installer<A> {
             None => functions.push((opcode, bits)),
         }
     }
-
-    /// Writes a function into the table.
-    ///
-    /// - `opcode`: the operation code.
-    /// - `execute`: the function.
-    fn place(&mut self, opcode: Opcode, execute: Execute<A>) {
-        let first = &mut self.set.first;
-        match opcode {
-            Opcode::One(byte) => first[usize::from(byte) << 8..][..0x100].fill(execute),
-            Opcode::Two(both) => first[usize::from(both)] = execute,
-            Opcode::Nibble(byte, low) => {
-                for high in 0..16 {
-                    first[usize::from(byte) << 8 | high << 4 | usize::from(low)] = execute;
-                }
-            }
-            Opcode::Six(byte, last) => {
-                let group = SIXTH_BYTE_GROUPS
-                    .iter()
-                    .position(|group| *group == byte)
-                    .expect("SIXTH_BYTE_GROUPS contains each group");
-                self.set.sixth[group][usize::from(last)] = execute;
-            }
-        }
-    }
 }
 
 /// The values of byte 0 for which byte 5 completes the operation code.
 const SIXTH_BYTE_GROUPS: [u8; 6] = [0xE3, 0xE6, 0xE7, 0xEB, 0xEC, 0xED];
+
+/// Returns the index in [`SIXTH_BYTE_GROUPS`].
+///
+/// - `byte`: the value of byte 0.
+fn sixth_byte_group(byte: u8) -> usize {
+    let position = SIXTH_BYTE_GROUPS.iter().position(|group| *group == byte);
+    position.expect("SIXTH_BYTE_GROUPS contains each group")
+}
 
 /// Causes an operation exception, because no feature contains the instruction.
 ///

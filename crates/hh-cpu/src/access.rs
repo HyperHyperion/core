@@ -380,9 +380,40 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     fn examine(&mut self, at: Location, mapping: &Mapping, access: Access) -> Result<u64, Trap> {
         let absolute = self.absolute(mapping.real);
-        if absolute >= self.storage.size() {
-            return Err(ProgramCode::ADDRESSING.into());
+        if absolute >= self.limit {
+            return self.examine_outside(at, mapping, absolute, access);
         }
+        self.examine_block(at, mapping, absolute, access)
+    }
+
+    /// Does the function of [`Cpu::examine`] for an address after [`Cpu::limit`].
+    ///
+    /// - `at`, `mapping`, `access`: see [`Cpu::examine`].
+    /// - `absolute`: the absolute address.
+    fn examine_outside(
+        &mut self,
+        at: Location,
+        mapping: &Mapping,
+        absolute: u64,
+        access: Access,
+    ) -> Result<u64, Trap> {
+        let place = self.locate(absolute, access)?;
+        self.examine_block(at, mapping, place, access)
+    }
+
+    /// Examines protection, and records the access in the storage key. Returns the absolute
+    /// address.
+    ///
+    /// - `at`, `mapping`, `access`: see [`Cpu::examine`].
+    /// - `absolute`: the place of the operand in main storage.
+    #[inline(always)]
+    fn examine_block(
+        &mut self,
+        at: Location,
+        mapping: &Mapping,
+        absolute: u64,
+        access: Access,
+    ) -> Result<u64, Trap> {
         if !self.is_permitted(at.address, mapping, absolute, self.psw.key, access) {
             return Err(self.protection_exception(at, mapping, access));
         }
@@ -417,16 +448,35 @@ impl<A: Arch> Cpu<A> {
         ProgramCode::PROTECTION.into()
     }
 
-    /// Changes a real address into an absolute address. An address that main storage
-    /// does not contain causes an addressing exception.
+    /// Returns the place of an absolute address in main storage. This is the same address,
+    /// but not for the CPU of a virtual machine. An address that main storage does not
+    /// contain causes an addressing exception.
+    ///
+    /// - `absolute`: the absolute address.
+    /// - `access`: the type of access.
+    #[inline(always)]
+    pub(crate) fn locate(&self, absolute: u64, access: Access) -> Result<u64, Trap> {
+        if absolute < self.limit { Ok(absolute) } else { self.locate_outside(absolute, access) }
+    }
+
+    /// Does the function of [`Cpu::locate`] for an address after [`Cpu::limit`].
+    ///
+    /// - `absolute`, `access`: see [`Cpu::locate`].
+    #[cold]
+    fn locate_outside(&self, absolute: u64, access: Access) -> Result<u64, Trap> {
+        match &self.host {
+            Some(host) => host.locate(absolute, access),
+            None => Err(ProgramCode::ADDRESSING.into()),
+        }
+    }
+
+    /// Changes a real address into an absolute address, and returns its place in main
+    /// storage. An address that main storage does not contain causes an addressing exception.
     ///
     /// - `real`: the real address.
-    pub fn absolute_in_storage(&self, real: u64) -> Result<u64, Trap> {
-        let absolute = self.absolute(real);
-        if absolute >= self.storage.size() {
-            return Err(ProgramCode::ADDRESSING.into());
-        }
-        Ok(absolute)
+    /// - `access`: the type of access. The function does not examine the storage key.
+    pub fn absolute_in_storage(&self, real: u64, access: Access) -> Result<u64, Trap> {
+        self.locate(self.absolute(real), access)
     }
 
     /// Tells if an access key permits an access.
@@ -442,8 +492,10 @@ impl<A: Arch> Cpu<A> {
         key: u8,
         access: Access,
     ) -> Result<bool, Trap> {
-        let absolute = self.absolute_in_storage(mapping.real)?;
-        Ok(self.is_permitted(address, mapping, absolute, key, access))
+        let absolute = self.absolute_in_storage(mapping.real, Access::Fetch)?;
+        let is_host_protected = access == Access::Store
+            && self.host.as_ref().is_some_and(|h| h.is_protected(self.absolute(mapping.real)));
+        Ok(!is_host_protected && self.is_permitted(address, mapping, absolute, key, access))
     }
 
     /// Writes zeros to a 4K block. Only low-address protection applies.
@@ -451,7 +503,7 @@ impl<A: Arch> Cpu<A> {
     /// - `real`: a real address in the block.
     pub fn clear_block(&mut self, real: u64) -> Result<(), Trap> {
         let block = real & !0xFFF;
-        let absolute = self.absolute_in_storage(block)?;
+        let absolute = self.absolute_in_storage(block, Access::Store)?;
         let mapping = Mapping::of_real(block);
         if self.is_low_address_protected(block, &mapping) {
             return Err(self.protection_exception(Space::REAL.at(block), &mapping, Access::Store));

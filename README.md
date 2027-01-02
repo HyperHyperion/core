@@ -23,6 +23,7 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | The emulator program | Works with a command line |
 | Control by other programs | Works. A program with windows that uses it is planned |
 | Operating systems | MVS 3.8j (TK4-) runs batch jobs and terminal users (TSO). Linux on Z starts from a disk or from a kernel file, with two processors |
+| Virtual machines | Linux on Z can run a second Linux in a virtual machine (KVM) |
 | Network devices | LAN adapters (LCS), OSA network cards and channel-to-channel adapters work |
 | Communications controllers | The 3705 controller and the 2703 adapter work with VTAM, TCAM, TSO and remote job entry on MVS |
 

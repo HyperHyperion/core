@@ -71,6 +71,7 @@ use crate::arch::{DefaultFeature, Esa390, S370, ZArch};
 use crate::linkage_stack::StackFormat;
 use crate::translation::PageEntry;
 
+pub use crate::interpretive::InterpretiveExecution;
 pub use access_registers::AccessRegisters;
 pub use address_space_control::{AddressSpaceControl, AddressSpaceControlFast};
 pub use address_translation::{
@@ -222,6 +223,7 @@ fn modern<A: StackFormat + PageEntry + AssistState>(wide: bool) -> Vec<DefaultFe
         (&ChannelSubsystemCall, true),
         (&QueuedDirectIo, true),
         (&ServiceCall, true),
+        (&InterpretiveExecution, true),
         (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),
         (&AddressSpaceControlFast, true),

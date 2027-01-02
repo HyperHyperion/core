@@ -47,7 +47,7 @@ impl<A: Arch> Feature<A> for FacilityList {
 fn store_facility_list_extended<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
     let at = cpu.operand(op.a2);
     cpu.require_alignment(at.address, 8)?;
-    let list = *cpu.instructions().facilities();
+    let list = cpu.visible_facilities();
     let needed = list.iter().rposition(|&part| part != 0).unwrap_or(0) + 1;
     let length = Register::new(0);
     let available = usize::from(cpu.register::<u8>(length)) + 1;

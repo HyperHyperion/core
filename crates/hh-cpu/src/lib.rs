@@ -29,6 +29,7 @@ pub mod float;
 pub mod format;
 mod input_output;
 mod instruction_set;
+mod interpretive;
 mod interruption;
 pub mod linkage_stack;
 pub mod long_operand;
