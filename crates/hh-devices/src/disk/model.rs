@@ -7,6 +7,9 @@
 
 //! The disk types and their properties.
 
+use super::header::BLOCK_LENGTH;
+use super::track::{COUNT_LENGTH, END_OF_TRACK, HOME_LENGTH};
+
 /// The properties that all models of a disk type have.
 #[derive(Debug)]
 pub struct DiskFamily {
@@ -56,6 +59,15 @@ pub struct RecordSpace {
 }
 
 impl DiskFamily {
+    /// Returns the number of bytes in the image of a track.
+    pub fn track_size(&self) -> usize {
+        /// The data length of the usual record zero.
+        const RECORD_ZERO: usize = 8;
+        let record = COUNT_LENGTH + usize::from(self.longest_record);
+        let size = HOME_LENGTH + (COUNT_LENGTH + RECORD_ZERO) + record + END_OF_TRACK.len();
+        size.next_multiple_of(BLOCK_LENGTH)
+    }
+
     /// Calculates the space for a record. An image does not contain the gaps of a real disk, but
     /// a program calculates with them.
     ///

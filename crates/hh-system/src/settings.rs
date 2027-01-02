@@ -149,11 +149,23 @@ pub(crate) fn code_page(config: &MachineConfig) -> Result<&'static CodePage, Str
 ///
 /// - `config`: the configuration.
 pub(crate) fn terminal_address(config: &MachineConfig) -> String {
-    let port = config.console.port.unwrap_or(TERMINAL_PORT);
-    match &config.console.address {
-        Some(address) => format!("{address}:{port}"),
-        None => port.to_string(),
-    }
+    server_address(config.console.address.as_ref(), config.console.port.unwrap_or(TERMINAL_PORT))
+}
+
+/// Returns the address at which other emulators can use the disks, if this is permitted.
+///
+/// - `config`: the configuration.
+pub(crate) fn sharing_address(config: &MachineConfig) -> Option<String> {
+    let port = config.sharing.port.filter(|port| *port != 0)?;
+    Some(server_address(config.sharing.address.as_ref(), port))
+}
+
+/// Returns the address of a server.
+///
+/// - `address`: the address of the host, or `None` for all addresses.
+/// - `port`: the TCP port.
+fn server_address(address: Option<&String>, port: u16) -> String {
+    address.map_or_else(|| port.to_string(), |address| format!("{address}:{port}"))
 }
 
 #[cfg(test)]

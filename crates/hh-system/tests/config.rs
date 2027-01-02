@@ -194,12 +194,14 @@ fn all_properties_stay_in_each_format() {
                 NUMCPU 1\nMAINSIZE 128 UNLOCKED\nXPNDSIZE 1G\nMANUFACTURER ABC\nMODEL R1 R2\n\
                 PLANT Z1\nLPARNUM 0A\nLPARNAME 'MY LPAR'\nLOADPARM \"A B\"\nCODEPAGE 819/1047\n\
                 LEGACYSENSEID ON\nSYSEPOCH 1900 -28\nTZOFFSET -0530\nCNSLPORT localhost:3271\n\
+                SHRDPORT 127.0.0.1:3991\n\
                 HERCLOGO logo.txt\n1:0200-0203,0210 3270 \"a \\\" # b\n0300 3505 \"\"\n";
     let directory = TestDirectory::new("properties");
     let config = without_places(directory.load("a.cnf", text).0);
     assert_eq!(config.machine.always_has_version, Some(true));
     assert_eq!(config.clock.year_offset, Some(-28));
     assert_eq!(config.console.address.as_deref(), Some("localhost"));
+    assert_eq!(config.sharing.port, Some(3991));
     for (name, format) in [
         ("b.cnf", Format::Hyperion),
         ("b.toml", Format::Toml),
@@ -209,6 +211,16 @@ fn all_properties_stay_in_each_format() {
         let text = config.to_text(format).0;
         assert_eq!(without_places(directory.load(name, &text).0), config, "{text}");
     }
+}
+
+#[test]
+fn the_server_for_the_disks_has_a_usual_port() {
+    let mut config = MachineConfig::default();
+    for (word, port) in [("start", 3990), ("4000", 4000), ("STOP", 0)] {
+        config.set("shrdport", &[word]).unwrap().unwrap();
+        assert_eq!(config.sharing.port, Some(port));
+    }
+    config.set("shrdport", &["x"]).unwrap().unwrap_err();
 }
 
 #[test]

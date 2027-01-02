@@ -106,7 +106,15 @@ impl Stream for UnixStream {
 ///
 /// - `remote`: the address of the program.
 pub fn call(remote: SocketAddrV4) -> io::Result<Arc<dyn Stream>> {
-    let stream = TcpStream::connect_timeout(&remote.into(), CALL_LIMIT)?;
+    call_within(remote, CALL_LIMIT)
+}
+
+/// Connects to a program that waits for clients.
+///
+/// - `remote`: the address of the program.
+/// - `limit`: the longest time to wait for the answer.
+pub fn call_within(remote: SocketAddrV4, limit: Duration) -> io::Result<Arc<dyn Stream>> {
+    let stream = TcpStream::connect_timeout(&remote.into(), limit)?;
     stream.set_read_timeout(Some(READ_LIMIT))?;
     Ok(Arc::new(stream))
 }

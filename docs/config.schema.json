@@ -173,6 +173,23 @@
       },
       "additionalProperties": false
     },
+    "sharing": {
+      "description": "The properties of the server that gives the disks of this machine to other emulators.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "The address of the host at which the server accepts clients. If it is not given, the server accepts clients at all addresses.",
+          "type": "string"
+        },
+        "port": {
+          "description": "The TCP port. If it is zero or not given, there is no server.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "additionalProperties": false
+    },
     "device": {
       "description": "The devices.",
       "type": "array",

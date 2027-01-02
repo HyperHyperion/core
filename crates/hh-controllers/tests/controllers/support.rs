@@ -12,8 +12,8 @@ use hh_channel::{
     UnitStatus,
 };
 use hh_controllers::{
-    ConfigurationError, Environment, Groups, LinkServer, Location, Panel, Station, TerminalServer,
-    create,
+    ConfigurationError, DiskServer, Environment, Groups, LinkServer, Location, Panel, Station,
+    TerminalServer, create,
 };
 use hh_storage::{MainStorage, PAGE_SIZE};
 use hh_text::CodePage;
@@ -174,6 +174,19 @@ impl Bench {
     /// - `arguments`: the arguments of the devices.
     /// - `count`: the number of devices.
     pub fn group(name: &str, arguments: &[&str], count: u16) -> Result<Self, ConfigurationError> {
+        Self::with_disks(name, arguments, count, &DiskServer::default())
+    }
+
+    /// Makes a machine with a group of devices that uses a server for its disks.
+    ///
+    /// - `name`, `arguments`, `count`: see [`Bench::group`].
+    /// - `disks`: the server.
+    pub fn with_disks(
+        name: &str,
+        arguments: &[&str],
+        count: u16,
+        disks: &DiskServer,
+    ) -> Result<Self, ConfigurationError> {
         let storage = Arc::new(MainStorage::new(16 * PAGE_SIZE).unwrap());
         // With S/370 channels, the program does not enable the subchannel.
         let channels = ChannelSubsystem::new(Arc::clone(&storage), ChannelMode::System370);
@@ -192,6 +205,7 @@ impl Bench {
             terminals: &terminals,
             groups: &Groups::default(),
             links: &LinkServer::default(),
+            disks,
             location: Location { number: DEVICE, ..Location::default() },
             tell: Arc::new({
                 let window = window.clone();

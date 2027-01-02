@@ -27,13 +27,14 @@ use hh_host::file::{read_at, write_at};
 use super::compressed::CompressedImage;
 pub use super::header::BLOCK_LENGTH;
 use super::header::{GROUP_BLOCKS, Kind, Medium, VolumeHeader, has_header, random_serial};
+use super::shared::RemoteStore;
 use super::track::{HOME_LENGTH, home_address};
 use super::{Access, Compression, Disk, DiskError, Geometry, SerialNumber, TrackStore, invalid};
 pub use model::BlockModel;
 
 /// The number of groups for which the first two bytes of the group number are the same. They
 /// have the position of the cylinder in the home address.
-const GROUPS_IN_CYLINDER: u32 = 0x1_0000;
+pub(super) const GROUPS_IN_CYLINDER: u32 = 0x1_0000;
 /// The number of blocks in a group of an image that is not compressed. A program often reads
 /// 4096 bytes.
 const PLAIN_GROUP_BLOCKS: u32 = 8;
@@ -127,6 +128,18 @@ impl TrackStore for PlainImage {
     }
 }
 
+/// The image of a disk with blocks.
+pub struct BlockImage {
+    /// The disk image. Its tracks are groups of blocks.
+    pub store: Box<dyn TrackStore>,
+    /// The number of blocks.
+    pub blocks: u32,
+    /// The number of blocks in a group.
+    pub group_blocks: u32,
+    /// What a program can do with the disk.
+    pub access: Access,
+}
+
 /// A disk with blocks.
 pub struct BlockDisk {
     disk: Disk,
@@ -135,7 +148,7 @@ pub struct BlockDisk {
     group_blocks: u32,
 }
 
-impl BlockDisk {
+impl BlockImage {
     /// Opens a disk image.
     ///
     /// - `path`: the name of the file.
@@ -155,7 +168,7 @@ impl BlockDisk {
             }
             let image = PlainImage::open(path, part, access)?;
             let (blocks, group_blocks) = (image.blocks, PLAIN_GROUP_BLOCKS);
-            return Ok(Self { disk: Disk::new(Box::new(image), access), blocks, group_blocks });
+            return Ok(Self { store: Box::new(image), blocks, group_blocks, access });
         }
         let header = VolumeHeader::read(path)?;
         if header.medium != Medium::Blocks {
@@ -170,7 +183,46 @@ impl BlockDisk {
         let image = CompressedImage::open(path, &header, shadows, access)?;
         let access = access.with_shadows(shadows.is_some());
         let (blocks, group_blocks) = (image.size(), GROUP_BLOCKS);
-        Ok(Self { disk: Disk::new(Box::new(image), access), blocks, group_blocks })
+        Ok(Self { store: Box::new(image), blocks, group_blocks, access })
+    }
+
+    /// Makes the image from the disk of a different emulator.
+    ///
+    /// - `store`: the disk.
+    /// - `blocks`: the number of blocks.
+    /// - `access`: what a program can do with the disk.
+    pub fn remote(store: RemoteStore, blocks: u32, access: Access) -> Self {
+        Self { store: Box::new(store), blocks, group_blocks: GROUP_BLOCKS, access }
+    }
+}
+
+impl BlockDisk {
+    /// Makes a disk.
+    ///
+    /// - `image`: the disk image.
+    pub fn new(image: BlockImage) -> Self {
+        let BlockImage { store, blocks, group_blocks, access } = image;
+        Self { disk: Disk::new(store, access), blocks, group_blocks }
+    }
+
+    /// Opens a disk image. See [`BlockImage::open`] for the parameters.
+    pub fn open(
+        path: &Path,
+        shadows: Option<&Path>,
+        access: Access,
+        part: Part,
+    ) -> io::Result<Self> {
+        BlockImage::open(path, shadows, access, part).map(Self::new)
+    }
+
+    /// Returns the disk. Its tracks are groups of blocks.
+    pub fn disk(&mut self) -> &mut Disk {
+        &mut self.disk
+    }
+
+    /// Returns the number of blocks in a group.
+    pub(super) fn group_blocks(&self) -> u32 {
+        self.group_blocks
     }
 
     /// Returns the number of blocks.

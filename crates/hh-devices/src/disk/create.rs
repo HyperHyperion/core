@@ -17,7 +17,7 @@ use super::compressed::CompressedImage;
 use super::header::{GROUP_BLOCKS, Kind, Medium, SerialNumber, VolumeHeader, random_serial};
 use super::model::DiskType;
 use super::plain::{MOST_FILES, segment_character};
-use super::track::{COUNT_LENGTH, HOME_LENGTH, TrackBuilder, home_address};
+use super::track::{HOME_LENGTH, TrackBuilder, home_address};
 use super::{Geometry, TrackStore, invalid};
 use crate::compression::Compression;
 
@@ -25,8 +25,6 @@ use crate::compression::Compression;
 const SMALL_FILE: u64 = 0x7FFF_FFFF;
 /// The host reads and writes blocks of this size.
 const BLOCK: usize = 512;
-/// The number of bytes in the data of the usual record zero.
-const RECORD_ZERO: usize = 8;
 /// The largest number of cylinders.
 const MOST_CYLINDERS: u32 = 0x1_0000;
 /// The smallest number of blocks.
@@ -266,15 +264,10 @@ impl<'a> NewDisk<'a> {
     /// Returns the dimensions of the disk.
     pub fn geometry(&self) -> Geometry {
         let family = self.disk_type.family;
-        let end = COUNT_LENGTH;
-        let track_size = HOME_LENGTH
-            + (COUNT_LENGTH + RECORD_ZERO)
-            + (COUNT_LENGTH + usize::from(family.longest_record))
-            + end;
         Geometry {
             cylinders: self.cylinders,
             heads: family.heads.into(),
-            track_size: track_size.next_multiple_of(BLOCK),
+            track_size: family.track_size(),
         }
     }
 

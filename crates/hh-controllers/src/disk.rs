@@ -28,12 +28,13 @@ use std::path::Path;
 
 use hh_channel::{Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus, code};
 use hh_devices::disk::model::DiskType;
+use hh_devices::disk::shared::{DiskDescription, RemoteDisk};
 use hh_devices::disk::{Access, Disk, DiskError, SERIAL_LENGTH, SerialNumber, open};
 
 use crate::arguments::{Argument, host_error};
 use crate::device::{description, type_number};
 use crate::disk_image::{DiskPanel, HostError, ImageOptions};
-use crate::{ConfigurationError, Device, DeviceType, Environment};
+use crate::{ConfigurationError, Device, DeviceType, Environment, Location};
 use chain::Chain;
 use operation::Operation;
 use position::Position;
@@ -57,27 +58,35 @@ impl DeviceType for TrackDiskType {
         environment: &Environment<'_>,
     ) -> Result<Device, ConfigurationError> {
         let file = arguments.first().ok_or(ConfigurationError::Missing("the disk image"))?;
-        let options = Options::read(arguments)?;
+        let options = Options::read(arguments, ImageOptions::new(file, environment))?;
         let (shadows, access) = (options.image.shadows.as_deref(), options.image.access);
-        let store = open(Path::new(file), shadows, access).map_err(host_error(file))?;
-        let access = access.with_shadows(shadows.is_some());
-        let (geometry, file_count) = (store.geometry(), store.file_count());
-        let serial = options.serial.unwrap_or_else(|| store.serial());
         let wrong_image = |reason: &str| ConfigurationError::Argument {
             position: 1,
             text: file.clone(),
             reason: reason.to_owned(),
         };
+        let mut control_unit = options.control_unit;
+        let store = match &options.image.remote {
+            None => open(Path::new(file), shadows, access).map_err(host_error(file))?,
+            Some(address) => {
+                let store = options.image.connect(address, false)?;
+                let unit = remote_control_unit(type_number(name), control_unit, store.properties());
+                control_unit = unit.map_err(wrong_image)?;
+                Box::new(store)
+            }
+        };
+        let access = access.with_shadows(shadows.is_some());
+        let (geometry, file_count) = (store.geometry(), store.file_count());
+        let serial = options.serial.unwrap_or_else(|| store.serial());
         let disk_type = DiskType::with_cylinders(type_number(name), geometry.cylinders)
             .ok_or_else(|| wrong_image("this disk type does not have so many cylinders"))?;
         if u32::from(disk_type.family.heads) != geometry.heads {
             return Err(wrong_image("the disk image is for a different disk type"));
         }
-        let control_unit = match options.control_unit {
-            Some(unit) => unit,
-            None => ControlUnitModel::named(disk_type.family.control_unit)
-                .expect("the control unit of each disk type exists"),
-        };
+        let control_unit = control_unit.unwrap_or_else(|| {
+            ControlUnitModel::named(disk_type.family.control_unit)
+                .expect("the control unit of each disk type exists")
+        });
         let mut properties = Properties {
             disk_type,
             control_unit,
@@ -98,6 +107,16 @@ impl DeviceType for TrackDiskType {
                 (&format!("[{file_count} files]"), file_count > 1),
             ],
         );
+        let description = DiskDescription {
+            identifier: properties.identifier.clone(),
+            characteristics: properties.characteristics().to_vec(),
+            serial,
+            control_unit: (control_unit.unit_type, control_unit.model),
+            access,
+            blocks: None,
+        };
+        let Location { set, number, .. } = environment.location;
+        let store = environment.disks.share(set, number, store, description);
         let error = HostError::default();
         let unit = DiskUnit {
             disk: Disk::new(store, access),
@@ -129,8 +148,9 @@ impl Options {
     /// Reads the options.
     ///
     /// - `arguments`: the arguments. The first one is not an option.
-    fn read(arguments: &[String]) -> Result<Self, ConfigurationError> {
-        let mut options = Self::default();
+    /// - `image`: the usual options of the disk image.
+    fn read(arguments: &[String], image: ImageOptions) -> Result<Self, ConfigurationError> {
+        let mut options = Self { image, ..Self::default() };
         for argument in Argument::all(arguments, 1) {
             if let Some(name) = argument.value("cu") {
                 let unit = ControlUnitModel::named(name);
@@ -153,6 +173,38 @@ impl Options {
             }
         }
         Ok(options)
+    }
+}
+
+/// Returns the control unit of a disk that a different emulator has. Both emulators must have
+/// the same one, because the program reads its type from the disk. Without one, the disk type
+/// selects it.
+///
+/// - `expected`: the disk type in the configuration.
+/// - `selected`: the control unit in the configuration.
+/// - `disk`: the properties of the disk.
+fn remote_control_unit(
+    expected: u16,
+    selected: Option<&'static ControlUnitModel>,
+    disk: RemoteDisk,
+) -> Result<Option<&'static ControlUnitModel>, &'static str> {
+    let (device_type, control_unit) = match disk {
+        RemoteDisk::Tracks { device_type, control_unit, .. } => (device_type, control_unit),
+        RemoteDisk::Blocks(_) => return Err("the disk of the server has blocks"),
+    };
+    if device_type != expected {
+        return Err("the disk of the server has a different disk type");
+    }
+    // An old server does not tell its control unit.
+    let Some(numbers) = control_unit else { return Ok(selected) };
+    let is_same = |unit: &&ControlUnitModel| (unit.unit_type, unit.model) == numbers;
+    match selected {
+        Some(unit) if is_same(&unit) => Ok(selected),
+        Some(_) => Err("the disk of the server has a different control unit"),
+        None => match ControlUnitModel::all().find(is_same) {
+            None => Err("the control unit of the server does not exist"),
+            unit => Ok(unit),
+        },
     }
 }
 
@@ -188,8 +240,8 @@ struct DiskUnit {
     properties: Properties,
     sense: Sense,
     state: DiskState,
-    /// The host could not write the last changes of a channel program. The program gets this error
-    /// with its next command.
+    /// The host could not write the last changes of a channel program, or could not get the disk from
+    /// a different emulator. The program gets this error with its next command.
     has_lost_data: bool,
 }
 
@@ -218,6 +270,16 @@ impl DiskUnit {
         Ok(status)
     }
 
+    /// Keeps an error that did not occur during a command. The next command reports it.
+    ///
+    /// - `result`: the result of the function.
+    fn keep(&mut self, result: Result<(), DiskError>) {
+        if let Err(error) = result {
+            self.state.report(error);
+            self.has_lost_data = true;
+        }
+    }
+
     /// Writes the sense data for an error.
     ///
     /// - `fault`: the error.
@@ -239,18 +301,21 @@ impl ControlUnit for DiskUnit {
 
     fn begin(&mut self) {
         self.state.position.forget();
+        let result = self.disk.begin().map(drop);
+        self.keep(result);
     }
 
     fn end(&mut self) {
-        if let Err(error) = self.disk.flush() {
-            self.state.report(error);
-            self.has_lost_data = true;
-        }
+        let result = self.disk.end();
+        self.keep(result);
     }
 
     fn reset(&mut self) {
         self.sense.clear();
-        self.state.is_reserved = false;
+        if std::mem::take(&mut self.state.is_reserved) {
+            let result = self.disk.release();
+            self.keep(result);
+        }
         self.state.path_group = PathGroup::default();
     }
 

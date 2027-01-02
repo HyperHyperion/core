@@ -688,6 +688,7 @@ version = "0.1.0"
 dependencies = [
  "hh-channel",
  "hh-controllers",
+ "hh-devices",
  "hh-host",
  "hh-machine",
  "hh-processor",

@@ -22,6 +22,7 @@ mod header;
 pub mod image;
 pub mod model;
 mod plain;
+pub mod shared;
 pub mod track;
 
 use std::fmt;
@@ -92,6 +93,75 @@ pub trait TrackStore: Send {
     /// the same, but cannot report an error.
     fn close(&mut self) -> io::Result<()> {
         Ok(())
+    }
+
+    /// Gets the disk for a channel program. If a different system uses the same disk, this
+    /// function waits for it. The result tells which tracks other systems changed.
+    fn begin(&mut self) -> io::Result<Changes> {
+        Ok(Changes::default())
+    }
+
+    /// Gives the disk to other systems after a channel program.
+    fn end(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Keeps the disk after the channel program.
+    fn reserve(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Ends the function of [`TrackStore::reserve`].
+    fn release(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The tracks that other systems changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Changes {
+    /// The numbers of the tracks from the start of the disk.
+    Tracks(Vec<u32>),
+    /// All tracks can be different.
+    All,
+}
+
+impl Default for Changes {
+    fn default() -> Self {
+        Self::Tracks(Vec::new())
+    }
+}
+
+impl Changes {
+    /// The largest number of tracks in the list. With more changes, the list has no advantage.
+    const MOST: usize = 16;
+
+    /// Adds changes.
+    ///
+    /// - `other`: the changes.
+    fn add(&mut self, other: &Self) {
+        let (Self::Tracks(tracks), Self::Tracks(new)) = (&mut *self, other) else {
+            *self = Self::All;
+            return;
+        };
+        for track in new {
+            if !tracks.contains(track) {
+                tracks.push(*track);
+            }
+        }
+        if tracks.len() > Self::MOST {
+            *self = Self::All;
+        }
+    }
+
+    /// Returns true if a track is possibly different.
+    ///
+    /// - `track`: the number of the track.
+    fn contains(&self, track: u32) -> bool {
+        match self {
+            Self::Tracks(tracks) => tracks.contains(&track),
+            Self::All => true,
+        }
     }
 }
 
@@ -291,6 +361,40 @@ impl Disk {
             self.current = None;
             DiskError::Host(error)
         })
+    }
+
+    /// Gets the disk for a channel program. If a different system uses the same disk, this
+    /// function waits for it. The result tells which tracks other systems changed.
+    pub fn begin(&mut self) -> Result<Changes, DiskError> {
+        let result = self.store.begin();
+        self.forget(result.as_ref().unwrap_or(&Changes::All));
+        result.map_err(DiskError::Host)
+    }
+
+    /// Writes the changes to the host, and gives the disk to other systems.
+    pub fn end(&mut self) -> Result<(), DiskError> {
+        let result = self.flush();
+        result.and(self.store.end().map_err(DiskError::Host))
+    }
+
+    /// Keeps the disk for this system after the channel program.
+    pub fn reserve(&mut self) -> Result<(), DiskError> {
+        self.store.reserve().map_err(DiskError::Host)
+    }
+
+    /// Ends the function of [`Disk::reserve`].
+    pub fn release(&mut self) -> Result<(), DiskError> {
+        self.store.release().map_err(DiskError::Host)
+    }
+
+    /// Removes tracks from the cache.
+    ///
+    /// - `changes`: the tracks.
+    fn forget(&mut self, changes: &Changes) {
+        self.cache.forget(|number| changes.contains(number));
+        if self.current.is_some_and(|current| !self.cache.has_track(current)) {
+            (self.current, self.changed) = (None, 0..0);
+        }
     }
 
     /// Writes the last changes, and completes the files. The end of the value does the same, but

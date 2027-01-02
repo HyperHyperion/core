@@ -6,15 +6,17 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
+use std::io;
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_channel::{DeviceLine, Outcome, UnitStatus};
 use hh_controllers::{
-    ConfigurationError, Device, DeviceClass, Environment, Groups, LinkServer, Location, Panel,
-    PanelError, Station, TerminalServer, create,
+    ConfigurationError, Device, DeviceClass, DiskServer, Environment, Groups, LinkServer, Location,
+    Panel, PanelError, Station, TerminalServer, create,
 };
 use hh_processor::system::System;
 use hh_text::CodePage;
@@ -27,6 +29,9 @@ const PREFIXES: &str = "/`=~@$%^&_:?0123456789";
 
 /// The time that the program has to end its use of a device, before the operator changes it.
 const PATIENCE: Duration = Duration::from_millis(500);
+
+/// The time between two calls to a different emulator that does not answer.
+const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 
 /// The name of a device: its subchannel set and its number.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -78,6 +83,8 @@ pub enum DeviceError {
     Configuration(ConfigurationError),
     /// The device did not do the function.
     Panel(PanelError),
+    /// The host has no more threads.
+    Host(io::Error),
 }
 
 impl fmt::Display for DeviceError {
@@ -95,6 +102,7 @@ impl fmt::Display for DeviceError {
             Self::NoConsole => f.write_str("no console has this command prefix"),
             Self::Configuration(error) => error.fmt(f),
             Self::Panel(error) => error.fmt(f),
+            Self::Host(error) => error.fmt(f),
         }
     }
 }
@@ -143,6 +151,15 @@ struct Attached {
     prefix: Option<String>,
 }
 
+/// The properties of a device that a different emulator has and that is not available yet.
+#[derive(Clone)]
+struct Waiting {
+    /// See [`Location::index`].
+    index: u16,
+    device_type: String,
+    arguments: Vec<String>,
+}
+
 /// A device that is not a part of the machine yet.
 struct NewDevice {
     device: Device,
@@ -170,8 +187,16 @@ pub(crate) struct Devices {
     has_server: OnceLock<()>,
     groups: Groups,
     links: LinkServer,
+    /// Gives the disks to other emulators.
+    disks: DiskServer,
     defaults: Mutex<DeviceDefaults>,
     table: Mutex<BTreeMap<DeviceAddress, Attached>>,
+    /// Only one thread at a time makes new devices.
+    attaching: Mutex<()>,
+    /// The devices that wait for a different emulator. It is `None` after the end of the system.
+    waiting: Mutex<Option<BTreeMap<DeviceAddress, Waiting>>>,
+    /// A thread tries to add the devices that wait. Only the owner of `waiting` changes this.
+    is_trying: AtomicBool,
 }
 
 impl Devices {
@@ -188,9 +213,20 @@ impl Devices {
         defaults: DeviceDefaults,
     ) -> Self {
         let (defaults, table) = (Mutex::new(defaults), Mutex::default());
-        let (groups, links) = (Groups::default(), LinkServer::default());
-        let has_server = OnceLock::new();
-        Self { guest, listener, terminals, has_server, groups, links, defaults, table }
+        Self {
+            guest,
+            listener,
+            terminals,
+            has_server: OnceLock::new(),
+            groups: Groups::default(),
+            links: LinkServer::default(),
+            disks: DiskServer::default(),
+            defaults,
+            table,
+            attaching: Mutex::default(),
+            waiting: Mutex::new(Some(BTreeMap::new())),
+            is_trying: AtomicBool::new(false),
+        }
     }
 
     /// Returns the server for the terminals.
@@ -250,6 +286,7 @@ impl Devices {
             terminals: &self.terminals,
             groups: &self.groups,
             links: &self.links,
+            disks: &self.disks,
             location: Location { set: address.set, number: address.number, index },
             tell: Arc::new({
                 let listener = Arc::clone(&self.listener);
@@ -277,36 +314,130 @@ impl Devices {
         });
     }
 
+    /// Starts or stops the server that gives the disks to other emulators.
+    ///
+    /// - `address`: the address, or `None` to stop the server.
+    pub(crate) fn share_disks(&self, address: Option<&str>) {
+        let Some(address) = address else { return self.disks.close() };
+        self.listener.event(match self.disks.open(address) {
+            Ok(_) => Event::Message(format!("other systems can use the disks at {address}")),
+            Err(error) => {
+                Event::Error(format!("other systems cannot use the disks at {address}: {error}"))
+            }
+        });
+    }
+
     /// Returns true if the server for the terminals started.
     pub(crate) fn has_server(&self) -> bool {
         self.has_server.get().is_some()
     }
 
-    /// Adds a device to the machine.
+    /// Locks the devices that wait for a different emulator.
+    fn waiting(&self) -> MutexGuard<'_, Option<BTreeMap<DeviceAddress, Waiting>>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds a device to the machine. If a different emulator has the device and does not answer,
+    /// the operator receives a message, and the system tries again until it is successful.
     ///
     /// - `address`: the device.
     /// - `index`: see [`Location::index`].
     /// - `device_type`: the name of the type, such as `3390`.
     /// - `arguments`: its arguments.
     pub(crate) fn attach(
-        &self,
+        self: &Arc<Self>,
         address: DeviceAddress,
         index: u16,
         device_type: &str,
         arguments: &[String],
     ) -> Result<(), DeviceError> {
-        let mut table = self.table();
-        if table.contains_key(&address) {
+        if self.waiting().as_ref().is_some_and(|waiting| waiting.contains_key(&address)) {
             return Err(DeviceError::Exists(address));
         }
+        let new =
+            Waiting { index, device_type: device_type.to_owned(), arguments: arguments.to_vec() };
+        match self.attach_now(address, &new) {
+            Err(DeviceError::Configuration(error @ ConfigurationError::Unreachable { .. })) => {
+                self.wait_for(address, new).map_err(DeviceError::Host)?;
+                let text = format!("device {address} waits: {error}. The system tries again");
+                self.listener.event(Event::Message(text));
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    /// Adds a device to the devices that wait for a different emulator.
+    ///
+    /// - `address`: the device.
+    /// - `device`: its properties.
+    fn wait_for(self: &Arc<Self>, address: DeviceAddress, device: Waiting) -> io::Result<()> {
+        let mut waiting = self.waiting();
+        // The system possibly ends at the same time.
+        let Some(devices) = waiting.as_mut() else { return Ok(()) };
+        if !self.is_trying.load(Ordering::Relaxed) {
+            let this = Arc::downgrade(self);
+            thread::Builder::new().name("remote devices".to_owned()).spawn(move || {
+                loop {
+                    thread::sleep(RETRY_INTERVAL);
+                    if !this.upgrade().is_some_and(|devices| devices.attach_waiting()) {
+                        return;
+                    }
+                }
+            })?;
+            self.is_trying.store(true, Ordering::Relaxed);
+        }
+        devices.insert(address, device);
+        Ok(())
+    }
+
+    /// Tries to add the devices that wait for a different emulator. The result is false if no
+    /// device waits anymore.
+    fn attach_waiting(&self) -> bool {
+        let addresses: Vec<_> =
+            self.waiting().iter().flat_map(|devices| devices.keys().copied()).collect();
+        for address in addresses {
+            // The operator can remove the device at the same time.
+            let device = self.waiting().as_ref().and_then(|devices| devices.get(&address).cloned());
+            let Some(device) = device else { continue };
+            let event = match self.attach_now(address, &device) {
+                Err(DeviceError::Configuration(ConfigurationError::Unreachable { .. })) => continue,
+                Ok(()) => Event::Message(format!("device {address} is available now")),
+                Err(error) => Event::Error(format!("device {address} is not available: {error}")),
+            };
+            let was_waiting = self.waiting().as_mut().and_then(|devices| devices.remove(&address));
+            if was_waiting.is_some() {
+                self.listener.event(event);
+            } else {
+                // The operator removed it while the system made the device.
+                let _ = self.detach(address);
+            }
+        }
+        let waiting = self.waiting();
+        let must_continue = waiting.as_ref().is_some_and(|devices| !devices.is_empty());
+        self.is_trying.store(must_continue, Ordering::Relaxed);
+        must_continue
+    }
+
+    /// Adds a device to the machine.
+    ///
+    /// - `address`: the device.
+    /// - `new`: its properties.
+    fn attach_now(&self, address: DeviceAddress, new: &Waiting) -> Result<(), DeviceError> {
+        let Waiting { index, device_type, arguments } = new.clone();
+        let _attaching = self.attaching.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.table().contains_key(&address) {
+            return Err(DeviceError::Exists(address));
+        }
+        // A different emulator can be slow. Thus the table is free during this.
         let line = DeviceLine::default();
         let NewDevice { device, uses_window } =
-            self.create(address, index, device_type, arguments, &line)?;
+            self.create(address, index, &device_type, &arguments, &line)?;
         let Device { unit, panel } = device;
+        let mut table = self.table();
         let prefix = if uses_window { Some(choose_prefix(&table, &*panel)?) } else { None };
         let channels = &self.guest.channels;
         channels.attach(address.set, address.number, &line, unit).ok_or(DeviceError::Full)?;
-        let (device_type, arguments) = (device_type.to_owned(), arguments.to_vec());
         table.insert(address, Attached { index, device_type, arguments, panel, line, prefix });
         Ok(())
     }
@@ -315,6 +446,9 @@ impl Devices {
     ///
     /// - `address`: the device.
     pub(crate) fn detach(&self, address: DeviceAddress) -> Result<(), DeviceError> {
+        if self.waiting().as_mut().and_then(|devices| devices.remove(&address)).is_some() {
+            return Ok(());
+        }
         let old = self.table().remove(&address).ok_or(DeviceError::Missing(address))?;
         self.guest.channels.detach(address.set, address.number);
         drop(old);
@@ -323,6 +457,10 @@ impl Devices {
 
     /// Removes all devices. Thus their last changes go to the files.
     pub(crate) fn detach_all(&self) {
+        *self.waiting() = None;
+        // No other system must keep a disk while it closes.
+        self.disks.close();
+        let _attaching = self.attaching.lock().unwrap_or_else(PoisonError::into_inner);
         let addresses: Vec<_> = self.table().keys().copied().collect();
         for address in addresses {
             // A different thread can remove the device at the same time.

@@ -59,6 +59,22 @@ impl TrackCache {
         self.entries[place].number = None;
     }
 
+    /// Removes tracks.
+    ///
+    /// - `must_go`: returns true for the number of a track to remove.
+    pub(super) fn forget(&mut self, must_go: impl Fn(u32) -> bool) {
+        for entry in &mut self.entries {
+            entry.number = entry.number.filter(|number| !must_go(*number));
+        }
+    }
+
+    /// Returns true if an entry contains a track.
+    ///
+    /// - `place`: the position in the cache.
+    pub(super) fn has_track(&self, place: usize) -> bool {
+        self.entries[place].number.is_some()
+    }
+
     /// Returns the number of a track.
     ///
     /// - `place`: the position in the cache.

@@ -22,6 +22,8 @@ use std::fmt;
 use std::path::Path;
 use std::str::FromStr;
 
+use hh_controllers::SHARED_DISK_PORT as DEFAULT_PORT;
+
 use super::{
     Action, ConfigErrors, DeviceConfig, MachineConfig, Name, Note, Place, Step, failure, read_text,
 };
@@ -190,7 +192,7 @@ impl MachineConfig {
     /// - `name`: the name of the statement.
     /// - `arguments`: its other words.
     pub fn set(&mut self, name: &str, arguments: &[&str]) -> Option<Result> {
-        let Self { machine, clock, console, .. } = self;
+        let Self { machine, clock, console, sharing, .. } = self;
         if arguments.is_empty() {
             return None;
         }
@@ -241,14 +243,18 @@ impl MachineConfig {
             }
             "yroffset" => value(&mut clock.year_offset, arguments),
             "tzoffset" => value(&mut clock.time_zone, arguments),
-            "cnslport" => {
-                let (address, port) = match arguments[0].rsplit_once(':') {
-                    Some((address, port)) => (Some(address), port),
-                    None => (None, arguments[0]),
-                };
-                console.address = address.filter(|address| !address.is_empty()).map(str::to_owned);
-                value(&mut console.port, &[&[port], &arguments[1..]].concat())
-            }
+            "cnslport" => server(&mut console.address, &mut console.port, arguments),
+            "shrdport" => match arguments {
+                [word] if word.eq_ignore_ascii_case("start") => {
+                    sharing.port = Some(DEFAULT_PORT);
+                    Ok(())
+                }
+                [word] if word.eq_ignore_ascii_case("stop") => {
+                    sharing.port = Some(0);
+                    Ok(())
+                }
+                _ => server(&mut sharing.address, &mut sharing.port, arguments),
+            },
             "herclogo" => value(&mut console.logo, arguments),
             _ => return None,
         })
@@ -265,6 +271,18 @@ const WRONG_COUNT: &str = "the number of arguments is not correct";
 fn value<T: FromStr<Err: fmt::Display>>(property: &mut Option<T>, arguments: &[&str]) -> Result {
     let [text] = arguments else { return Err(WRONG_COUNT.to_owned()) };
     *property = Some(text.parse().map_err(|error| format!("{text}: {error}"))?);
+    Ok(())
+}
+
+/// Changes the address and the port of a server. The argument is `port` or `address:port`.
+///
+/// - `address`, `port`: the properties.
+/// - `arguments`: the arguments.
+fn server(address: &mut Option<String>, port: &mut Option<u16>, arguments: &[&str]) -> Result {
+    let [text] = arguments else { return Err(WRONG_COUNT.to_owned()) };
+    let (host, number) = text.rsplit_once(':').unwrap_or(("", text));
+    value(port, &[number])?;
+    *address = Some(host).filter(|host| !host.is_empty()).map(str::to_owned);
     Ok(())
 }
 
@@ -306,7 +324,7 @@ fn is_abbreviation(word: &str, full: &str, shortest: usize) -> bool {
 ///
 /// - `config`: the configuration.
 pub(super) fn write(config: &MachineConfig) -> (String, Vec<String>) {
-    let MachineConfig { machine, clock, console, steps } = config;
+    let MachineConfig { machine, clock, console, sharing, steps } = config;
     let mut lines = Vec::new();
     let mut add = |name: &str, value: Option<String>| {
         lines.extend(value.map(|value| format!("{name:<13} {value}")));
@@ -333,9 +351,12 @@ pub(super) fn write(config: &MachineConfig) -> (String, Vec<String>) {
     // `SYSEPOCH` sets the year offset to zero. Thus this statement is after it.
     add("YROFFSET", text(&clock.year_offset));
     add("TZOFFSET", text(&clock.time_zone));
-    let address = console.address.as_ref().map(|address| format!("{address}:"));
-    let port = console.port.map(|port| format!("{}{port}", address.unwrap_or_default()));
-    add("CNSLPORT", port);
+    let server = |address: &Option<String>, port: Option<u16>| {
+        let address = address.as_ref().map(|address| format!("{address}:")).unwrap_or_default();
+        port.map(|port| format!("{address}{port}"))
+    };
+    add("CNSLPORT", server(&console.address, console.port));
+    add("SHRDPORT", server(&sharing.address, sharing.port));
     add("HERCLOGO", console.logo.as_ref().map(|logo| quoted(&logo.to_string_lossy())));
     for step in steps {
         lines.push(match &step.action {
