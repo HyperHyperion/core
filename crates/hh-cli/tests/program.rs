@@ -188,3 +188,32 @@ user.lib empty trk 2 1 4 po fb 80 800
     let error = String::from_utf8(result.stderr).unwrap();
     assert!(error.starts_with("disk: "), "{error}");
 }
+
+#[test]
+fn a_tape_is_made_copied_and_read() {
+    let directory = Directory::new("tape", &[]);
+    let run = |line: &str| directory.output(&line.split(' ').collect::<Vec<_>>(), "");
+    assert_eq!(run("tape create a.het vol001 owner"), "a.het is ready\n");
+    let list = run("tape list a.het");
+    assert!(list.starts_with("Tape VOL001 with the format HET\n"), "{list}");
+    assert_eq!(run("tape copy a.het b.aws"), "b.aws is ready\n");
+    let map = run("tape map b.aws");
+    assert!(map.contains("Format AWS") && map.contains("VOL1VOL001"), "{map}");
+    let text = run("tape read b.aws --no-labels --text");
+    assert!(text.starts_with("VOL1VOL001") && text.lines().count() == 2, "{text}");
+    assert_eq!(directory.run(&["tape", "read", "b.aws", "-n", "-b"], "").stdout.len(), 160);
+    let split = run("tape split b.aws c.aws 1 d.aws");
+    assert_eq!(split, "c.aws is ready and has 1 files\nd.aws is ready and has 0 files\n");
+
+    for (line, message) in [
+        ("tape read b.aws", "the tape does not have the data set 1"),
+        ("tape list missing.aws", "missing.aws: "),
+        ("tape create a.het", "a.het: "),
+        ("tape split b.aws e.aws x", "the number of files x is not correct"),
+    ] {
+        let result = directory.run(&line.split(' ').collect::<Vec<_>>(), "");
+        assert_eq!(result.status.code(), Some(1));
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.starts_with(message), "{error}");
+    }
+}

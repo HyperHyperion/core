@@ -1,6 +1,6 @@
 [package]
 name = "hh-volume"
-description = "The data sets on a disk, which a program can read without a machine"
+description = "The data sets on a disk or a tape, which a program can read without a machine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
