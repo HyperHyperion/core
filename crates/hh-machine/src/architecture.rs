@@ -41,6 +41,11 @@ impl Architecture {
         (Self::ZArch, &["z/Arch", "zArch", "z", "900", "Z900", "z/900", "ESAME", "ESA/ME"]),
     ];
 
+    /// Returns each name that the operator can use for an architecture.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        Self::NAMES.iter().flat_map(|(_, names)| names.iter().copied())
+    }
+
     /// Returns the name that the operator sees.
     pub fn name(self) -> &'static str {
         match self {

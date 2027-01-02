@@ -4,18 +4,22 @@
 
 use std::path::Path;
 
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
     Action, ClockProperties, ConfigErrors, ConsoleProperties, DeviceConfig, DeviceNumbers, Format,
-    MachineConfig, MachineProperties, Place, Step, failure, read_text, text,
+    MachineConfig, MachineProperties, Place, Step, failure, read_text, schema::Text, text,
 };
 use crate::Symbols;
 
-/// The contents of a file.
-#[derive(Default, Serialize, Deserialize)]
+/// The configuration of a machine.
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, default)]
-struct Contents {
+pub(super) struct Contents {
+    /// The address of the JSON Schema. Only an editor uses it.
+    #[serde(rename = "$schema", skip_serializing)]
+    _schema: Option<String>,
     /// The commands before the system attaches the devices.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     commands: Vec<String>,
@@ -29,19 +33,26 @@ struct Contents {
     #[serde(skip_serializing_if = "is_default")]
     console: ConsoleProperties,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    /// The devices.
     device: Vec<DeviceEntry>,
 }
 
 /// One device, or more.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct DeviceEntry {
+    /// The device number: 4 hexadecimal digits. It can also be a range or a list.
     #[serde(deserialize_with = "text::read")]
+    #[schemars(with = "Text<DeviceNumbers>")]
     number: String,
+    /// The number of devices. Their numbers follow the first one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(range(min = 1, max = 256))]
     count: Option<u32>,
+    /// The device type, such as `3390`.
     #[serde(rename = "type", deserialize_with = "text::read")]
     device_type: String,
+    /// The arguments of the device type, such as the name of a file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     args: Vec<String>,
 }
