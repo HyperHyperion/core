@@ -2,7 +2,7 @@
 
 This document tells you how HyperHyperion connects a guest to the network of the host, and which drivers Windows needs.
 
-The guest device CTCI uses these adapters. [Devices](DEVICES.md) tells you how to configure it. The devices LCS and OSA are not available yet.
+The guest devices CTCI and LCS use these adapters. [Devices](DEVICES.md) tells you how to configure them. The device OSA is not available yet.
 
 ## Types of adapters
 
@@ -13,7 +13,7 @@ The module `network` of the crate `hh-host` opens a virtual network adapter on t
 | `Layer::Ip` (TUN) | IP packets | CTC, and OSA in layer 3 mode | In the kernel | Wintun |
 | `Layer::Ethernet` (TAP) | Ethernet frames | LCS, and OSA in layer 2 mode | In the kernel | TAP-Windows |
 
-The library [tun-rs](https://crates.io/crates/tun-rs) operates the drivers. All hosts use the same interface, `Adapter`.
+The library [tun-rs](https://crates.io/crates/tun-rs) operates the drivers, and [route_manager](https://crates.io/crates/route_manager) makes the routes of the host. All hosts use the same interface, `Adapter`.
 
 ## Prepare a Windows host
 

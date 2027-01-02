@@ -9,7 +9,30 @@ use std::time::Duration;
 #[derive(Default)]
 struct State {
     data: Vec<u8>,
+    /// The largest number of bytes.
+    limit: usize,
     is_closed: bool,
+}
+
+impl State {
+    /// Returns true if data cannot go into the area now, but can later.
+    ///
+    /// - `length`: the number of bytes.
+    fn must_wait(&self, length: usize) -> bool {
+        !self.is_closed && length <= self.limit && self.data.len() + length > self.limit
+    }
+
+    /// Adds data. It returns false if this is not possible.
+    ///
+    /// - `length`: the number of bytes that `append` adds.
+    /// - `append`: adds the data at the end of the buffer.
+    fn add(&mut self, length: usize, append: impl FnOnce(&mut Vec<u8>)) -> bool {
+        let has_space = !self.is_closed && self.data.len() + length <= self.limit;
+        if has_space {
+            append(&mut self.data);
+        }
+        has_space
+    }
 }
 
 /// An area that collects data of the network until the program reads them.
@@ -20,7 +43,6 @@ pub struct Inbox {
     state: Mutex<State>,
     /// A notification tells that the state changed.
     changed: Condvar,
-    limit: usize,
 }
 
 impl Inbox {
@@ -28,7 +50,16 @@ impl Inbox {
     ///
     /// - `limit`: the largest number of bytes.
     pub fn new(limit: usize) -> Self {
-        Self { state: Mutex::default(), changed: Condvar::new(), limit }
+        let state = State { limit, ..State::default() };
+        Self { state: Mutex::new(state), changed: Condvar::new() }
+    }
+
+    /// Changes the largest number of bytes.
+    ///
+    /// - `limit`: the number.
+    pub fn set_limit(&self, limit: usize) {
+        self.state().limit = limit;
+        self.changed.notify_all();
     }
 
     /// Locks the state.
@@ -42,21 +73,34 @@ impl Inbox {
     /// - `length`: the number of bytes that `append` adds.
     /// - `append`: adds the data at the end of the buffer.
     pub fn add(&self, length: usize, append: impl FnOnce(&mut Vec<u8>)) -> bool {
-        if length > self.limit {
-            return false;
-        }
         let mut state = self
             .changed
-            .wait_while(self.state(), |state| {
-                !state.is_closed && state.data.len() + length > self.limit
-            })
+            .wait_while(self.state(), |state| state.must_wait(length))
             .unwrap_or_else(PoisonError::into_inner);
-        if state.is_closed {
-            return false;
-        }
-        append(&mut state.data);
+        let is_added = state.add(length, append);
         self.changed.notify_all();
-        true
+        is_added
+    }
+
+    /// Adds data. If there is not sufficient space, it waits for a given time. It returns false
+    /// if the area did not accept the data.
+    ///
+    /// - `length`: the number of bytes that `append` adds.
+    /// - `limit`: the time to wait.
+    /// - `append`: adds the data at the end of the buffer.
+    pub fn add_within(
+        &self,
+        length: usize,
+        limit: Duration,
+        append: impl FnOnce(&mut Vec<u8>),
+    ) -> bool {
+        let (mut state, _) = self
+            .changed
+            .wait_timeout_while(self.state(), limit, |state| state.must_wait(length))
+            .unwrap_or_else(PoisonError::into_inner);
+        let is_added = state.add(length, append);
+        self.changed.notify_all();
+        is_added
     }
 
     /// Takes all data. It returns false if no data arrive in a given time.
@@ -117,5 +161,14 @@ mod tests {
             inbox.close();
             assert!(!waits.join().unwrap());
         });
+    }
+
+    #[test]
+    fn the_size_of_the_area_can_change() {
+        let inbox = Inbox::new(4);
+        let add = |text: &[u8]| inbox.add_within(text.len(), NOW, |data| data.extend(text));
+        assert!(add(b"123") && !add(b"45"));
+        inbox.set_limit(5);
+        assert!(add(b"45") && !add(b"6"));
     }
 }

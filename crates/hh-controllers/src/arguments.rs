@@ -26,6 +26,16 @@ pub enum ConfigurationError {
     Conflict(&'static str, &'static str),
     /// The machine has an incomplete group of devices of this type, which has other arguments.
     OtherGroup,
+    /// The machine has an incomplete group of devices of this type, which needs a device with
+    /// another number.
+    NotInGroup(u16),
+    /// A file of the configuration is not correct.
+    File {
+        /// The name of the file.
+        name: String,
+        /// The reason.
+        reason: String,
+    },
     /// The host cannot open a file, a socket or a program.
     Host {
         /// The name of the file, the socket or the program.
@@ -50,6 +60,12 @@ impl fmt::Display for ConfigurationError {
                 "a group of devices of this type is not complete, and it has other arguments. \
                  Detach its devices first",
             ),
+            Self::NotInGroup(number) => write!(
+                f,
+                "the device number {number:04X} does not belong to the group of devices of this \
+                 type that is not complete"
+            ),
+            Self::File { name, reason } => write!(f, "the file {name:?} is not correct: {reason}"),
             Self::Host { name, error } => write!(f, "the host cannot open {name:?}: {error}"),
         }
     }

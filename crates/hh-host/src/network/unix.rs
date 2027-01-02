@@ -48,10 +48,18 @@ pub(super) fn try_receive(device: &SyncDevice, buffer: &mut [u8]) -> io::Result<
     device.recv(buffer)
 }
 
-/// Sends data if the queue has space.
+/// Sends data if the queue has space. The type of the error is `NetworkDown` if the adapter is
+/// not in operation.
 ///
 /// - `device`: the device.
 /// - `data`: the packet or the frame.
 pub(super) fn try_send(device: &SyncDevice, data: &[u8]) -> io::Result<usize> {
-    device.send(data)
+    /// The kernel reports an input or output error for an adapter that is not in operation.
+    const EIO: i32 = 5;
+    device.send(data).map_err(|error| match error.raw_os_error() {
+        Some(EIO) => {
+            io::Error::new(io::ErrorKind::NetworkDown, "the network adapter is not in operation")
+        }
+        _ => error,
+    })
 }

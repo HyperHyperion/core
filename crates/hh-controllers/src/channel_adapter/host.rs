@@ -14,13 +14,12 @@
 use std::io;
 use std::net::Ipv4Addr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use hh_channel::{Transfer, UnitStatus};
 use hh_devices::network::block::{self, OVERHEAD};
-use hh_devices::network::{AdapterConfig, HostNetwork, Inbox, Layer};
+use hh_devices::network::{AdapterConfig, HostNetwork, Inbox, Layer, station};
 
-use super::{AdapterUnit, HOST, LONGEST_BLOCK, Link};
+use super::{AdapterUnit, HOST, LONGEST_BLOCK, PacketLink, Packets, STOP_INTERVAL};
 use crate::arguments::{Argument, Options, Switch, host_error};
 use crate::group::{Member, Shared};
 use crate::{ConfigurationError, Device, DeviceClass, Environment, Panel};
@@ -29,8 +28,6 @@ use crate::{ConfigurationError, Device, DeviceClass, Environment, Panel};
 const DEVICES: usize = 2;
 /// The usual number of bytes in the largest block for the program.
 const USUAL_BLOCK: usize = 0x5000;
-/// The time between two examinations if the program stopped the command.
-const STOP_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The options of the adapter.
 const SWITCHES: &[Switch] = &[
@@ -55,7 +52,7 @@ pub(super) fn create(
     let open = || Network::open(&configure(arguments)?);
     let member = environment.groups.join(HOST, DEVICES, arguments, open)?;
     let panel = HostPanel(member.share());
-    let link = HostLink { member, block: Vec::new() };
+    let link = Packets::new(HostLink { member, block: Vec::new() }, environment);
     Ok(Device { unit: Box::new(AdapterUnit::new(link, true, environment)), panel: Box::new(panel) })
 }
 
@@ -70,11 +67,7 @@ fn address(argument: Argument<'_>) -> Result<Ipv4Addr, ConfigurationError> {
 ///
 /// - `argument`: the argument.
 fn prefix(argument: Argument<'_>) -> Result<u8, ConfigurationError> {
-    let mask = address(argument)?.to_bits();
-    if mask.leading_ones() + mask.trailing_zeros() != 32 && mask != u32::MAX {
-        return Err(argument.error("this is not a network mask"));
-    }
-    Ok(mask.leading_ones() as u8)
+    station::prefix(address(argument)?).ok_or_else(|| argument.error("this is not a network mask"))
 }
 
 /// Reads the largest number of bytes in a packet.
@@ -182,11 +175,7 @@ struct HostLink {
     block: Vec<u8>,
 }
 
-impl Link for HostLink {
-    fn is_ready(&self) -> bool {
-        true
-    }
-
+impl PacketLink for HostLink {
     fn send(&mut self, packet: &[u8]) -> io::Result<()> {
         self.member.host.send(packet)
     }

@@ -3,7 +3,9 @@
 //! The network devices, without their control units.
 
 pub mod block;
+pub mod ethernet;
 mod inbox;
+pub mod station;
 
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -63,6 +65,12 @@ impl HostNetwork {
     /// Returns the name of the adapter on the host.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Returns the Ethernet address of the host on this network. An adapter that moves IP
+    /// packets has none.
+    pub fn mac(&self) -> io::Result<[u8; 6]> {
+        self.adapter.mac()
     }
 
     /// Returns the error that ended the thread. The device then gets no more data.

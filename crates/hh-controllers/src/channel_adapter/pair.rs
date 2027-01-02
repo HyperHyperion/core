@@ -16,7 +16,7 @@ use hh_devices::network::block::{self, OVERHEAD};
 use hh_devices::network::{Pair, resolve};
 use hh_host::acceptor::is_temporary;
 
-use super::{AdapterUnit, LONGEST_BLOCK, Link};
+use super::{AdapterUnit, LONGEST_BLOCK, PacketLink, Packets};
 use crate::arguments::{Argument, host_error};
 use crate::{ConfigurationError, Device, DeviceClass, Environment, Panel};
 
@@ -48,6 +48,7 @@ pub(super) fn create(
         .map_err(host_error(&name))?;
     let pair = Arc::new(pair);
     let link = PairLink { pair: Arc::clone(&pair), packet: vec![0; mtu], block: Vec::new() };
+    let link = Packets::new(link, environment);
     Ok(Device {
         unit: Box::new(AdapterUnit::new(link, false, environment)),
         panel: Box::new(PairPanel { pair, name }),
@@ -64,7 +65,7 @@ struct PairLink {
     block: Vec<u8>,
 }
 
-impl Link for PairLink {
+impl PacketLink for PairLink {
     fn is_ready(&self) -> bool {
         self.pair.is_connected()
     }

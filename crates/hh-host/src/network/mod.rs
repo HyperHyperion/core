@@ -10,6 +10,7 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use route_manager::{Route, RouteManager};
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
 
 /// The type of data that an adapter moves.
@@ -48,8 +49,14 @@ pub struct AdapterConfig {
     /// The address of the guest, if the network has only the host and the guest. The first
     /// address of the host must then be an IPv4 address.
     pub peer: Option<Ipv4Addr>,
+    /// The Ethernet address of the host on this network. If there is none, the host or the
+    /// driver selects it.
+    pub mac: Option<[u8; 6]>,
+    /// The networks to which the host sends data through this adapter, with their prefix
+    /// lengths.
+    pub routes: Vec<(Ipv4Addr, u8)>,
     /// The user prepared the adapter. Thus [`Adapter::open`] does not change its MTU, its
-    /// addresses and its state.
+    /// addresses, its routes and its state.
     pub is_prepared: bool,
 }
 
@@ -67,6 +74,8 @@ impl AdapterConfig {
             mtu: Self::DEFAULT_MTU,
             addresses: Vec::new(),
             peer: None,
+            mac: None,
+            routes: Vec::new(),
             is_prepared: false,
         }
     }
@@ -84,7 +93,14 @@ impl AdapterConfig {
             Some(name) => builder.name(name),
             None => builder,
         };
-        if self.is_prepared { builder.inherit_enable_state() } else { builder.enable(true) }
+        if self.is_prepared {
+            return builder.inherit_enable_state();
+        }
+        let builder = match self.mac {
+            Some(mac) => builder.mac_addr(mac),
+            None => builder,
+        };
+        builder.enable(true)
     }
 }
 
@@ -109,6 +125,7 @@ impl Adapter {
     pub fn open(config: &AdapterConfig) -> io::Result<Self> {
         let device = platform::open(config)
             .and_then(|device| add_addresses(device, config))
+            .and_then(|device| add_routes(device, config))
             .map_err(|error| {
                 let name = config.name.as_deref().unwrap_or("(no name)");
                 let hint = platform::hint(config.layer);
@@ -121,6 +138,12 @@ impl Adapter {
     /// Returns the name of the adapter on the host.
     pub fn name(&self) -> io::Result<String> {
         self.device.name()
+    }
+
+    /// Returns the Ethernet address of the host on this network. An adapter that moves IP
+    /// packets has none.
+    pub fn mac(&self) -> io::Result<[u8; 6]> {
+        self.device.mac_address()
     }
 
     /// Waits for data from the host. It returns the length of the data, or `None`
@@ -189,6 +212,29 @@ fn add_addresses(device: SyncDevice, config: &AdapterConfig) -> io::Result<SyncD
         match address {
             IpAddr::V4(address) => device.add_address_v4(address, prefix)?,
             IpAddr::V6(address) => device.add_address_v6(address, prefix)?,
+        }
+    }
+    Ok(device)
+}
+
+/// Tells the host which networks it can find through a device.
+///
+/// - `device`: the device.
+/// - `config`: the properties of the adapter.
+fn add_routes(device: SyncDevice, config: &AdapterConfig) -> io::Result<SyncDevice> {
+    if config.is_prepared || config.routes.is_empty() {
+        return Ok(device);
+    }
+    let index = device.if_index()?;
+    let mut manager = RouteManager::new()?;
+    for &(address, prefix) in &config.routes {
+        match manager.add(&Route::new(address.into(), prefix).with_if_index(index)) {
+            // An adapter that stays on the host can have the route already.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            result => result.map_err(|error| {
+                let text = format!("cannot make a route to {address}/{prefix}: {error}");
+                io::Error::new(error.kind(), text)
+            })?,
         }
     }
     Ok(device)
