@@ -18,6 +18,7 @@ all-devices = [
     "channel-adapter",
     "disk",
     "display",
+    "network-card",
     "printer",
     "tape",
     "typewriter",
@@ -27,6 +28,7 @@ card-reader = []
 channel-adapter = []
 disk = []
 display = []
+network-card = []
 printer = []
 tape = []
 typewriter = []

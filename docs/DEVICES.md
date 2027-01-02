@@ -262,9 +262,42 @@ Then give the file to all devices of the table: `0E20.6 LCS -o lcs.oat`.
 - `HWADD` gives the Ethernet address of the host on a port.
 - `ROUTE` tells the host that it can find a network through a port.
 
+## Network cards: OSA
+
+The type OSA (Open Systems Adapter) is the network card of newer machines. It moves the packets through queues in main storage, without a channel program for each packet. The names QETH and OSD select the same type. The program uses three devices for one card:
+
+```
+0E20.3 OSA ipaddr 10.99.0.1/24
+```
+
+HyperHyperion makes a network adapter on the host when the program selects one of these modes:
+
+- In layer 2 mode, the program sends Ethernet frames, and can use all protocols.
+- In layer 3 mode, the program sends IP packets, and the card gets only the packets for the addresses that the program registers.
+
+With Linux, the value of `layer2` of the device group selects the mode. The configuration of the card is the same for the two modes.
+
+Each option is a word, and its value is the next argument. All options are optional.
+
+| Option | Function |
+| --- | --- |
+| `ipaddr 10.99.0.1/24` | The IPv4 address of the host on this network. Without a prefix length, there is only one address in the network. |
+| `netmask 255.255.255.0` | The mask of the network, if `ipaddr` has no prefix length. |
+| `ipaddr6 fd00::1/64` | The IPv6 address of the host on this network. |
+| `hwaddr 02:00:00:00:00:10` | The Ethernet address that the card gives to the program. The address must be private, such as an address with the first byte 02. |
+| `mtu 1500` | The length of the longest packet, 60 or more. |
+| `ifname tap5` | The name of the adapter on the host. |
+| `chpid F0` | The identifier of the channel path that the card tells the program. The default is the first byte of the device number. |
+
+If you prepared an adapter on the host, give only its name: `0E20.3 OSA ifname tap5`. HyperHyperion then does not change its addresses and its state.
+
+In layer 3 mode, the host also gets a route to an address of the program that is not in the network of the host.
+
+HyperHyperion ignores the option `iface`, which selects the driver of Hyperion, and the options for debug messages.
+
 ## Groups of devices
 
-Some adapters are a group of devices, and the arguments of all devices in the group must be the same. To change the arguments, detach all devices of the group, and then attach them again.
+Some adapters are a group of devices, and the arguments of all devices in the group must be the same. An OSA card works only after all its devices are attached. To change the arguments, detach all devices of the group, and then attach them again.
 
 ## Sockets
 
@@ -312,6 +345,7 @@ The module `network` of `hh-devices` has these parts:
 - `Pair` connects two emulators for CTCT.
 - `ethernet` finds the computer for which a frame is, and calculates checksums.
 - `Station` is the adapter LCS. `command` contains the commands of the program and the replies, and `table` reads the file with the connections.
+- `OpenSystemsAdapter` is the adapter OSA. `protocol` contains the sequence of messages that starts the card, `message` contains their format, and `command` contains the commands for the network. `addresses` selects the packets for the program, and `packet` contains the headers of the packets.
 - `Link` connects two emulators for CTCE. `LinkServer` contains the ports of a machine, because many links can use the same port.
 
 The module `compression` contains the compression methods for disks and tapes.
@@ -319,6 +353,8 @@ The module `compression` contains the compression methods for disks and tapes.
 The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
 
 The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
+
+The module `network_card` of `hh-controllers` has the commands of OSA cards, and moves the packets between the data queues and the adapter.
 
 The module `channel_adapter` of `hh-controllers` has the commands of the network adapters. `Link` is the side that is different for each type. LCS implements it. CTCI and CTCT implement `PacketLink`, which sends and receives packets, and `Packets` makes a `Link` from it. `Groups` finds the group for a new device. The module `enhanced` has the commands of CTCE. Its module `state` contains the state of the two sides and the effect of each command, without a network. Thus a test can examine all sequences of messages.
 
@@ -418,3 +454,17 @@ These conditions are different:
 - If a program sends a part of a packet without checksums, the adapter calculates only the checksum of the header.
 - The table of connections cannot contain symbols, such as `$(CUU)`.
 - You can use the option `-x` together with `-m` or `-o`.
+
+### Network cards
+
+Linux on Z used OSA with its driver `qeth`, in layer 2 mode and in layer 3 mode. In each mode it sent and received 20 MB, and the data were the same.
+
+These conditions are different:
+
+- One input buffer can contain many packets. Hyperion puts one packet in each buffer.
+- If the program has no free input buffer, the card keeps the packets until there is one. It loses packets only when its own buffer is full.
+- The Ethernet address that the program gets is different from the address of the adapter of the host. In Hyperion, `hwaddr` is the address of the adapter of the host.
+- For an address of the program that is not in the network of the host, the host gets a route. Hyperion changes the address of the other side of the adapter.
+- The card sends a packet as a broadcast only if its address is a broadcast address.
+- If the header of a packet is not for the selected layer, the program gets the buffer back with an error state.
+- The adapter of the host opens when the program selects the layer. When the program stops the network, the adapter stays, but moves no data.

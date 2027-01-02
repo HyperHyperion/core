@@ -13,7 +13,7 @@ use std::net::Ipv4Addr;
 use std::str::FromStr;
 
 /// The length of the header of a frame.
-const HEADER: usize = 14;
+pub(super) const HEADER: usize = 14;
 /// The position of the type of a frame.
 const TYPE: usize = 12;
 /// A field with a smaller value contains the length of the data, not their type.
@@ -24,7 +24,7 @@ const TYPED_DATA: [u8; 6] = [0xAA, 0xAA, 3, 0, 0, 0];
 const SNA_SERVICE: u8 = 0x04;
 
 /// The address of a network adapter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct MacAddress(pub [u8; 6]);
 
 impl MacAddress {
@@ -174,7 +174,7 @@ fn number(data: &[u8], at: usize) -> u16 {
 /// in a number. Thus the function can add numbers of the host, and the compiler can use vectors.
 ///
 /// - `data`: the data. If their length is odd, a zero follows them.
-fn sum(data: &[u8]) -> u64 {
+pub(super) fn sum(data: &[u8]) -> u64 {
     let (words, rest) = data.as_chunks();
     let mut last = [0; 4];
     last[..rest.len()].copy_from_slice(rest);
@@ -195,7 +195,7 @@ fn fold(mut sum: u64) -> u64 {
 /// Changes a sum into the bytes of a checksum.
 ///
 /// - `sum`: the sum.
-fn checksum(sum: u64) -> [u8; 2] {
+pub(super) fn checksum(sum: u64) -> [u8; 2] {
     (!(fold(sum) as u16)).to_ne_bytes()
 }
 

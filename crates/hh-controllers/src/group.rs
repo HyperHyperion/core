@@ -86,6 +86,11 @@ impl<T> Member<T> {
         Self { group, index }
     }
 
+    /// Returns true if the machine has all devices of the group.
+    pub(crate) fn is_complete(&self) -> bool {
+        lock(&self.group.members).iter().all(|is_used| *is_used)
+    }
+
     /// Returns the shared part for the operator. It has no place in the group.
     pub(crate) fn share(&self) -> Shared<T> {
         Shared(Arc::clone(&self.group))
@@ -127,7 +132,9 @@ mod tests {
         let arguments = ["a".to_owned()];
         let join = |name, value| groups.join(name, 2, &arguments, || Ok::<u32, _>(value)).unwrap();
         let (first, other) = (join("LCS", 1), join("CTCI", 2));
+        assert!(!first.is_complete());
         let second = join("LCS", 3);
+        assert!(first.is_complete());
         assert_eq!((*first, *second, *other), (1, 1, 2));
         assert_eq!((first.index, second.index, other.index), (0, 1, 0));
         // The group is complete. Thus the next device starts a new one.

@@ -69,6 +69,8 @@ pub enum DeviceClass {
     Tape,
     /// Channel-to-channel adapters, and network adapters that operate in the same way.
     ChannelAdapter,
+    /// Network cards with data queues.
+    NetworkCard,
 }
 
 impl fmt::Display for DeviceClass {
@@ -83,6 +85,7 @@ impl fmt::Display for DeviceClass {
             Self::Disk => "DASD",
             Self::Tape => "TAPE",
             Self::ChannelAdapter => "CTCA",
+            Self::NetworkCard => "OSA",
         })
     }
 }
