@@ -38,4 +38,14 @@ else
   gh release create latest --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
     --title "Latest build" --notes "$notes" --prerelease
 fi
-gh release upload latest --repo "$GITHUB_REPOSITORY" --clobber "${archives[@]}" SHA256SUMS
+
+# The upload removes each old file before it sends the new one. Thus an error of GitHub must not
+# end the script, because the release then has no files.
+for delay in 5 20 60 0; do
+  if gh release upload latest --repo "$GITHUB_REPOSITORY" --clobber "${archives[@]}" SHA256SUMS; then
+    exit 0
+  fi
+  echo "The upload was not successful."
+  sleep "$delay"
+done
+exit 1

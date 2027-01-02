@@ -2,28 +2,20 @@
 
 //! Tests that make tapes and read their files.
 
+mod common;
+
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
 use hh_devices::tape::{Compression, ImageOptions, Item, open};
 use hh_text::CodePage;
-use hh_volume::RecordReader;
-use hh_volume::tape::{Tape, TapeOptions, create_tape};
+use hh_volume::tape::{NewLabels, NewTape, Source, Tape, TapeOptions, build_tape, create_tape};
+use hh_volume::{Date, RecordReader};
 
-/// A directory for the files of a test. The test removes it at its end.
-struct Directory(PathBuf);
+use common::Directory;
 
 impl Directory {
-    /// Makes the directory.
-    ///
-    /// - `name`: the name of the test.
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("hh-tape-{}-{name}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
     /// Makes a tape.
     ///
     /// - `name`: the name of the file.
@@ -36,12 +28,6 @@ impl Directory {
             image.write(Item::Mark, &[]).unwrap();
         }
         path
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -209,4 +195,84 @@ fn a_copy_has_the_same_blocks() {
         assert!(tape.copy(&directory.0.join("g.aws"), TapeOptions::default(), None).is_err());
     }
     assert!(!directory.0.join("g.aws").exists());
+}
+
+/// The blocks of a file as text in the character set of the guest.
+///
+/// - `tape`: the tape.
+/// - `number`: the number of the file, from 1.
+fn read_text(tape: &mut Tape, number: u32) -> Vec<String> {
+    let mut blocks = Vec::new();
+    tape.select(number).unwrap();
+    tape.read(&mut |block| {
+        let mut block = block.to_vec();
+        page().decode(&mut block);
+        blocks.push(String::from_utf8(block).unwrap());
+        Ok(())
+    })
+    .unwrap();
+    blocks
+}
+
+#[test]
+fn files_become_data_sets() {
+    let directory = Directory::new("build");
+    let source = |name: &str, contents: &[u8], is_binary| Source {
+        path: directory.file(name, contents).into(),
+        is_binary,
+    };
+    let sources = [
+        source("a", b"first\r\n\na line with more than 20\nlast", false),
+        source("b", &[7; 45], true),
+    ];
+    let labels = |dataset: &str, is_ascii| NewLabels {
+        volume: "tape01".into(),
+        dataset: dataset.into(),
+        created: Date { year: 2024, day: 60 },
+        is_ascii,
+    };
+    let build = |name: &str, tape: &NewTape| {
+        build_tape(&directory.0.join(name), TapeOptions::default(), page(), tape, &sources)
+    };
+    let mut tape = NewTape {
+        labels: Some(labels("my.long.name.x", false)),
+        record_length: 20,
+        blocking: 2,
+        is_separate: true,
+    };
+    assert_eq!(build("a.aws", &tape).unwrap(), [2, 2]);
+    let mut image = Tape::open(&directory.0.join("a.aws"), page()).unwrap();
+    assert_eq!(image.name(), Some("TAPE01"));
+    let datasets = image.datasets().unwrap();
+    let names: Vec<_> = datasets.iter().map(|dataset| dataset.name.as_str()).collect();
+    assert_eq!(names, ["MY.LONG.NAM.F0001", "MY.LONG.NAM.F0002"]);
+    assert_eq!(datasets[0].created, Some(Date { year: 2024, day: 60 }));
+    let format = datasets[1].format.unwrap();
+    assert_eq!((format.format.to_string(), format.record_length), ("FB".into(), 20));
+    assert_eq!(format.block_length, 40);
+    let lines = [format!("{:40}", "first"), format!("{}{:20}", "a line with more tha", "last")];
+    assert_eq!(read_text(&mut image, 2), lines);
+    let files = image.files().unwrap();
+    assert_eq!((files[4].shortest, files[4].longest), (5, 40));
+    assert_eq!(files[5].labels[0].as_str()[54..60], *"000002");
+
+    // One data set can contain both files. A tape without labels has only the data.
+    tape = NewTape { labels: Some(labels("a", true)), is_separate: false, ..tape };
+    assert_eq!(build("b.aws", &tape).unwrap(), [4]);
+    let mut image = Tape::open(&directory.0.join("b.aws"), page()).unwrap();
+    assert_eq!(image.datasets().unwrap()[0].name, "A");
+    tape.labels = None;
+    assert_eq!(build("c.aws", &tape).unwrap(), [4]);
+    let mut image = Tape::open(&directory.0.join("c.aws"), page()).unwrap();
+    assert_eq!(image.name(), None);
+    assert_eq!(image.files().unwrap().len(), 1);
+
+    for dataset in ["", "a..b", "1a", "a.b!", "toolong23", "a.more.than.17.ch"] {
+        tape.labels = Some(labels(dataset, false));
+        assert!(build("d.aws", &tape).is_err(), "{dataset}");
+    }
+    for (record_length, blocking) in [(17, 2), (80, 0), (80, 820)] {
+        let tape = NewTape { labels: None, record_length, blocking, is_separate: false };
+        assert!(build("d.aws", &tape).is_err());
+    }
 }

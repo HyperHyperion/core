@@ -8,11 +8,11 @@ use std::path::Path;
 
 use hh_text::CodePage;
 use hh_volume::{Corrections, Dataset, Date, Member, NewVolume, Transfer, Volume};
-use jiff::ZonedDateTime;
 
 use crate::arguments::{DatasetCommand, ImageSource};
 use crate::converter::{Converter, write_output};
 use crate::disk::{Result, describe, report};
+use crate::time::today;
 
 /// Does a function.
 ///
@@ -41,11 +41,10 @@ pub fn run(code_page: &str, command: &DatasetCommand) -> Result<()> {
                 .and_then(|corrections| show_corrections(&corrections))
         }
         DatasetCommand::Load { layout, file, alternate, format } => {
-            let today = ZonedDateTime::now();
             let options = NewVolume {
                 format: format.into(),
                 with_alternates: *alternate,
-                created: Date { year: today.year() as u16, day: today.day_of_year() as u16 },
+                created: today(),
                 page,
             };
             load(layout, file, options)

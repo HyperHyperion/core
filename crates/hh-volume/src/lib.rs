@@ -12,8 +12,10 @@
 //! - [`RecordReader`] finds the records in the blocks.
 //! - [`load`] makes a new disk with data sets. [`layout`] contains the description.
 //! - [`tape`] reads and makes the files and the labels of a tape.
+//! - [`cms`] reads and writes the files of CMS on a tape.
 //! - [`correct_transfers`] corrects the addresses in the supervisor library of OS/360.
 
+pub mod cms;
 mod dataset;
 mod directory;
 pub mod layout;

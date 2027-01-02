@@ -12,6 +12,7 @@
 //! - `screen` writes on the terminal of the host.
 
 mod arguments;
+mod cms;
 mod converter;
 mod dataset;
 mod disk;
@@ -19,6 +20,7 @@ mod editor;
 mod screen;
 mod session;
 mod tape;
+mod time;
 
 use std::error::Error;
 use std::fs::OpenOptions;

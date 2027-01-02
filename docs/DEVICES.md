@@ -422,7 +422,7 @@ A device has one client at a time. Other clients wait until the first one closes
 | --- | --- |
 | `hh-text` | The code pages, which convert characters between the guest and the host, and the symbols in a text. |
 | `hh-devices` | The devices. They know files and cards, but not channels. |
-| `hh-volume` | The data sets on the disks and the tapes of MVS: the functions that read them, and that make new disks and tapes. Only the commands `dataset` and `tape` use it. |
+| `hh-volume` | The data sets on the disks and the tapes of MVS, and the files of CMS on a tape: the functions that read them, and that make new disks and tapes. Only the commands `dataset` and `tape` use it. |
 | `hh-controllers` | The control units. They do the channel commands with the devices. |
 | `hh-host` | Files, sockets and programs of the host. |
 
