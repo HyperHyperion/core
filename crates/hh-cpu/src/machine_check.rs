@@ -63,15 +63,18 @@ mod code {
 }
 
 impl<A: Arch> Cpu<A> {
+    /// Returns true if there is a new channel report and the program permits the interruption.
+    pub(crate) fn has_machine_check(&self) -> bool {
+        A::CHANNELS != ChannelMode::System370
+            && self.channels().has_new_report()
+            && self.psw.has_state(Psw::MACHINE_CHECK)
+            && self.control[14] & CHANNEL_REPORT_MASK != 0
+    }
+
     /// Does a machine-check interruption if there is a new channel report and the program
     /// permits it. It returns true if an interruption occurred.
     pub(crate) fn take_machine_check(&mut self) -> bool {
-        if A::CHANNELS == ChannelMode::System370
-            || !self.channels().has_new_report()
-            || !self.psw.has_state(Psw::MACHINE_CHECK)
-            || self.control[14] & CHANNEL_REPORT_MASK == 0
-            || !self.channels().accept_report()
-        {
+        if !self.has_machine_check() || !self.channels().accept_report() {
             return false;
         }
         self.abort_between_instructions(Abort::MACHINE_CHECK);

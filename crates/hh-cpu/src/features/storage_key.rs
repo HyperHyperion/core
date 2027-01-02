@@ -152,7 +152,7 @@ fn block_address(cpu: &Cpu<S370>, register: Register) -> Result<u64, Trap> {
     cpu.require_supervisor()?;
     let address: u64 = cpu.register(register);
     cpu.require_alignment(address, 16)?;
-    cpu.absolute_in_storage(address & 0x00FF_F800)
+    Ok(cpu.absolute(address & 0x00FF_F800))
 }
 
 /// `SSK`: replaces the key of a 2K block.
@@ -162,8 +162,7 @@ fn block_address(cpu: &Cpu<S370>, register: Register) -> Result<u64, Trap> {
 fn set_storage_key(cpu: &mut Cpu<S370>, op: Rr) -> Result<(), Trap> {
     let address = block_address(cpu, op.r2)?;
     let key = StorageKey::new(cpu.register(op.r1));
-    cpu.storage().keys().set(address, KeyBlock::TwoK, key);
-    Ok(())
+    cpu.set_storage_key(address, KeyBlock::TwoK, key)
 }
 
 /// `ISK`: inserts the key of a 2K block into a register. In BC mode, the
@@ -174,7 +173,7 @@ fn set_storage_key(cpu: &mut Cpu<S370>, op: Rr) -> Result<(), Trap> {
 fn insert_storage_key(cpu: &mut Cpu<S370>, op: Rr) -> Result<(), Trap> {
     let address = block_address(cpu, op.r2)?;
     let mask = if cpu.psw.has_state(Psw::EXTENDED_CONTROL) { 0xFE } else { 0xF8 };
-    let key = cpu.storage().keys().get(address, KeyBlock::TwoK).bits() & mask;
+    let key = cpu.storage_key(address, KeyBlock::TwoK)?.bits() & mask;
     cpu.set_register(op.r1, insert_byte(cpu.register::<u32>(op.r1), key.into()));
     Ok(())
 }
@@ -185,8 +184,8 @@ fn insert_storage_key(cpu: &mut Cpu<S370>, op: Rr) -> Result<(), Trap> {
 /// - `op`: the operands. `r1` receives the key. `r2` contains the real address.
 fn insert_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     cpu.require_supervisor()?;
-    let address = cpu.absolute_in_storage(cpu.address_register(op.r2))?;
-    let key = cpu.storage().keys().get(address, KeyBlock::FourK).bits();
+    let address = cpu.absolute(cpu.address_register(op.r2));
+    let key = cpu.storage_key(address, KeyBlock::FourK)?.bits();
     cpu.set_register(op.r1, insert_byte(cpu.register::<u32>(op.r1), key.into()));
     Ok(())
 }
@@ -202,7 +201,7 @@ fn set_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: RrfC) -> Result<(), T
     let is_segment = mask & KEY_MULTIPLE != 0 && cpu.instructions().has_facility(LARGE_SEGMENTS);
     let key: u8 = cpu.register(op.r1);
     cpu.for_each_frame(op.r2, is_segment, |cpu, absolute| {
-        if let Some((old, is_changed)) = update_key(cpu, absolute, key, mask) {
+        if let Some((old, is_changed)) = update_key(cpu, absolute, key, mask)? {
             let value: u32 = cpu.register(op.r1);
             cpu.set_register(op.r1, value & !0xFF00 | u32::from(old) << 8);
             cpu.psw.condition = if is_segment { 3 } else { is_changed.into() };
@@ -218,10 +217,7 @@ fn set_storage_key_extended<A: Arch>(cpu: &mut Cpu<A>, op: RrfC) -> Result<(), T
 /// - `real`: the real address of the block.
 /// - `block`: the size of the block.
 fn reset_reference_bit<A: Arch>(cpu: &mut Cpu<A>, real: u64, block: KeyBlock) -> Result<(), Trap> {
-    let address = cpu.absolute_in_storage(real)?;
-    let keys = cpu.storage().keys();
-    let old = keys.get(address, block).bits();
-    keys.reset_bits(address, block, StorageKey::REFERENCE);
+    let old = cpu.reset_reference(cpu.absolute(real), block)?.bits();
     let referenced = u8::from(old & StorageKey::REFERENCE != 0);
     let changed = u8::from(old & StorageKey::CHANGE != 0);
     cpu.psw.condition = referenced << 1 | changed;

@@ -216,7 +216,8 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub fn require_vector(&self) -> Result<(), Trap> {
         const PERMITTED: u64 = Cr0::VECTOR | Cr0::ALL_FLOAT_REGISTERS;
-        if self.control[0] & PERMITTED == PERMITTED { Ok(()) } else { Err(Trap::VECTOR) }
+        let control = self.control[0] & self.permitted_controls;
+        if control & PERMITTED == PERMITTED { Ok(()) } else { Err(Trap::VECTOR) }
     }
 
     /// Reads 16 bytes from storage.

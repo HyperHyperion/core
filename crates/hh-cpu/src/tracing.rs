@@ -310,7 +310,7 @@ impl<A: Arch> Cpu<A> {
         if self.is_low_address_protected(real, &mapping) {
             return Err(self.protection_exception(Space::REAL.at(real), &mapping, Access::Store));
         }
-        let absolute = self.absolute_in_storage(real)?;
+        let absolute = self.absolute_in_storage(real, Access::Store)?;
         if (real & 0xFFF) + entry.reserved as u64 > 0xFFF {
             return Err(ProgramCode::TRACE_TABLE.into());
         }

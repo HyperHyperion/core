@@ -20,6 +20,7 @@ use hh_processor::Clock;
 
 use crate::arch::{Arch, Cr0};
 use crate::cpu::Cpu;
+use crate::interpretive::Host;
 
 /// The interruption code of an emergency signal.
 const EMERGENCY_SIGNAL: u16 = 0x1201;
@@ -113,7 +114,7 @@ impl<A: Arch> Cpu<A> {
             code: 0x1004,
             mask: Cr0::CLOCK_COMPARATOR,
             // The interruption occurs when the clock is more than the comparator.
-            delay: match self.timers.comparator.checked_sub(self.clock.now()) {
+            delay: match self.timers.comparator.checked_sub(self.time()) {
                 Some(delay) => delay.saturating_add(1),
                 None => 0,
             },
@@ -123,7 +124,7 @@ impl<A: Arch> Cpu<A> {
             mask: Cr0::CPU_TIMER,
             delay: self.cpu_timer().saturating_add(1).max(0) as u64,
         };
-        let interval = A::HAS_INTERVAL_TIMER.then(|| Source {
+        let interval = self.has_interval_timer().then(|| Source {
             code: INTERVAL_TIMER_CODE,
             mask: Cr0::INTERVAL_TIMER,
             delay: self.interval_delay(),
@@ -142,6 +143,38 @@ impl<A: Arch> Cpu<A> {
         self.psw.system_mask & EXTERNAL_MASK != 0
     }
 
+    /// Returns true if an external interruption must occur now.
+    pub(crate) fn has_external(&self) -> bool {
+        self.pending_external().is_some()
+    }
+
+    /// Returns true if the CPU has an interval timer.
+    pub(crate) fn has_interval_timer(&self) -> bool {
+        A::HAS_INTERVAL_TIMER && self.host.as_deref().is_none_or(Host::has_interval_timer)
+    }
+
+    /// Starts the interval timer of a virtual machine.
+    ///
+    /// - `is_pending`: an interruption was pending when the virtual machine stopped.
+    /// - `idle`: the time in which the virtual machine did not execute. Its first 20 bits are
+    ///   a number of microseconds.
+    pub(crate) fn load_interval_timer(&mut self, is_pending: bool, idle: u32) {
+        /// The units of the field in one count of the timer.
+        const UNITS_IN_COUNT: u32 = 3333 * 16;
+        self.timers.interval_mark = self.clock.elapsed() * 3;
+        self.timers.interval_pending = is_pending;
+        self.subtract_from_interval_timer(idle / UNITS_IN_COUNT);
+    }
+
+    /// Returns true if an interruption of the interval timer is pending. The virtual machine
+    /// stops, and its host program keeps the interruption.
+    pub(crate) fn take_interval_interruption(&mut self) -> bool {
+        if self.has_interval_timer() {
+            self.update_interval_timer();
+        }
+        std::mem::take(&mut self.timers.interval_pending)
+    }
+
     /// Returns the code of the interruption that must occur now.
     fn pending_external(&self) -> Option<u16> {
         if !self.permits_external() {
@@ -153,7 +186,7 @@ impl<A: Arch> Cpu<A> {
     /// Updates the interval timer, and does an external interruption if one is
     /// pending and permitted. It returns true if an interruption occurred.
     pub(crate) fn take_external(&mut self) -> bool {
-        if A::HAS_INTERVAL_TIMER {
+        if self.has_interval_timer() {
             self.update_interval_timer();
         }
         let Some(code) = self.pending_external() else { return false };
@@ -209,7 +242,7 @@ impl<A: Arch> Cpu<A> {
         if self.timers.interval_pending {
             return 0;
         }
-        match self.storage.load::<u32>(self.prefix + INTERVAL_TIMER) {
+        match self.storage.load::<u32>(self.prefix_place(INTERVAL_TIMER)) {
             Ok(value) if value as i32 >= 0 => (u64::from(value) + 1) * UNITS_IN_THREE_COUNTS / 3,
             _ => u64::MAX,
         }
@@ -223,9 +256,16 @@ impl<A: Arch> Cpu<A> {
             return;
         }
         self.timers.interval_mark += counts * UNITS_IN_THREE_COUNTS;
-        let address = self.prefix + INTERVAL_TIMER;
+        self.subtract_from_interval_timer(counts as u32);
+    }
+
+    /// Subtracts a number from the interval timer in main storage.
+    ///
+    /// - `counts`: the number.
+    fn subtract_from_interval_timer(&mut self, counts: u32) {
+        let address = self.prefix_place(INTERVAL_TIMER);
         let Ok(old) = self.storage.load::<u32>(address) else { return };
-        let new = old.wrapping_sub(counts as u32);
+        let new = old.wrapping_sub(counts);
         // The timer became negative if the sign changed from plus to minus.
         self.timers.interval_pending |= !old & new & 0x8000_0000 != 0;
         // The load found the address. Thus the store cannot fail.

@@ -24,6 +24,7 @@ use crate::arch::{Arch, Cr0};
 use crate::float::FloatControl;
 use crate::format::{Address, Instruction, Register};
 use crate::instruction_set::InstructionSet;
+use crate::interpretive::{Guests, Host};
 use crate::operand::{Operand, Word};
 use crate::operation::Outcome;
 use crate::program::{ProgramCode, Trap};
@@ -36,7 +37,7 @@ use crate::translation::{AccessListBuffer, LookasideBuffer};
 use crate::vector::Vector;
 
 /// The number of instructions after which the CPU examines its timers.
-const POLL_INTERVAL: u64 = 1024;
+pub(crate) const POLL_INTERVAL: u64 = 1024;
 
 /// One guest CPU that uses the interpreter.
 ///
@@ -64,6 +65,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) length: u8,
     /// The address of the instruction that an execute instruction now executes.
     pub(crate) execute_target: Option<u64>,
+    /// The last instruction that an execute instruction executed, after its modification.
+    pub(crate) executed: Instruction,
     /// The address of the last instruction that did not continue in sequence.
     pub(crate) breaking_event: u64,
     /// The TOD programmable field. It is a part of each value that `STCKE` stores.
@@ -102,6 +105,18 @@ pub struct Cpu<A: Arch> {
     pub(crate) clock: Arc<Clock>,
     pub(crate) system: Arc<System>,
     pub(crate) storage: Arc<MainStorage>,
+    /// An absolute address below this number is also the place of the byte in main storage.
+    /// This is the size of main storage, but it is zero for the CPU of most virtual machines.
+    pub(crate) limit: u64,
+    /// The host of the virtual machine, if the CPU is in one.
+    pub(crate) host: Option<Box<Host>>,
+    /// The CPUs of virtual machines that this CPU executed.
+    pub(crate) guests: Option<Box<Guests<A>>>,
+    /// The time of the virtual machine minus the time of the clock.
+    pub(crate) epoch: u64,
+    /// The bits of control register 0 that can have an effect. The host of a virtual machine
+    /// can prevent the use of registers.
+    pub(crate) permitted_controls: u64,
     instructions: Arc<InstructionSet<A>>,
     pub(crate) observer: Box<dyn Observer>,
 }
@@ -119,6 +134,12 @@ impl<A: Arch> Cpu<A> {
     ) -> Self {
         let system = Arc::new(System::new(Arc::clone(&storage), A::CHANNELS));
         let mut cpu = Self {
+            limit: storage.size(),
+            host: None,
+            guests: None,
+            epoch: 0,
+            permitted_controls: u64::MAX,
+            executed: Instruction(0),
             general: [0; 16],
             control: [0; 16],
             access: [0; 16],
@@ -160,16 +181,34 @@ impl<A: Arch> Cpu<A> {
         &self.instructions
     }
 
+    /// Returns the instructions of the features that are on, for a run loop.
+    pub(crate) fn shared_instructions(&self) -> Arc<InstructionSet<A>> {
+        Arc::clone(&self.instructions)
+    }
+
     /// Replaces the instructions, after the operator turns features on or off.
     ///
     /// - `instructions`: the new instructions.
     pub fn set_instructions(&mut self, instructions: Arc<InstructionSet<A>>) {
         self.instructions = instructions;
+        // The CPUs of virtual machines have the same features.
+        self.guests = None;
     }
 
     /// Returns the time-of-day clock.
     pub fn clock(&self) -> &Clock {
         &self.clock
+    }
+
+    /// Returns the time of day.
+    #[inline]
+    pub fn time(&self) -> u64 {
+        self.clock.now().wrapping_add(self.epoch)
+    }
+
+    /// Returns the time of day as a value that is different from all earlier results.
+    pub fn unique_time(&self) -> u64 {
+        self.clock.unique().wrapping_add(self.epoch)
     }
 
     /// Examines the timers again before the next instruction, for example because
@@ -610,6 +649,7 @@ impl<A: Arch> Cpu<A> {
         }
         self.count += 1;
         self.execute_target = Some(target);
+        self.executed = instruction;
         let execute = self.instructions.find(instruction);
         let result = execute(self, instruction);
         self.execute_target = None;
@@ -621,7 +661,7 @@ impl<A: Arch> Cpu<A> {
     /// - `instructions`: the same set as in `self`. The run loop holds it, so
     ///   that the function does not read the pointer for each instruction.
     #[inline(always)]
-    fn step(&mut self, instructions: &InstructionSet<A>) {
+    pub(crate) fn step(&mut self, instructions: &InstructionSet<A>) {
         self.count += 1;
         let result = match self.fetch_instruction(self.psw.address) {
             Ok(instruction) => {
@@ -647,7 +687,7 @@ impl<A: Arch> Cpu<A> {
     /// - `maximum`: the maximum number of instructions, 1 or more.
     /// - `step`: executes one instruction.
     #[inline(always)]
-    fn run_interval(&mut self, maximum: u64, step: impl Fn(&mut Self)) -> u64 {
+    pub(crate) fn run_interval(&mut self, maximum: u64, step: impl Fn(&mut Self)) -> u64 {
         for number in 1..=maximum {
             step(self);
             if self.attention {

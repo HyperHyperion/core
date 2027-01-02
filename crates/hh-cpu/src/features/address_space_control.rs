@@ -108,8 +108,7 @@ fn insert_virtual_storage_key<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), 
     let at = cpu.register_operand(op.r2);
     let Mapping { real, .. } =
         cpu.map(at).map_err(|fault| cpu.translation_exception(fault, at, None))?;
-    let absolute = cpu.absolute_in_storage(real)?;
-    let key = cpu.storage().keys().get(absolute, A::KEY_BLOCK).bits() & 0xF8;
+    let key = cpu.storage_key(cpu.absolute(real), A::KEY_BLOCK)?.bits() & 0xF8;
     cpu.set_register(op.r1, insert_byte(cpu.register::<u32>(op.r1), key.into()));
     Ok(())
 }

@@ -99,9 +99,10 @@ impl<A: Arch> Cpu<A> {
         numbers: impl IntoIterator<Item = usize>,
     ) -> Result<(), Trap> {
         for number in numbers {
-            self.storage.store(unit.address + 4 * number as u64, unit.words[number])?;
+            let place = self.locate(unit.address + 4 * number as u64, Access::Store)?;
+            self.storage.store(place, unit.words[number])?;
+            self.storage.keys().record_access(place, A::KEY_BLOCK, true);
         }
-        self.storage.keys().record_access(unit.address, A::KEY_BLOCK, true);
         Ok(())
     }
 }

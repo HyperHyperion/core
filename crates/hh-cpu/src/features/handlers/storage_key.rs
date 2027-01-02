@@ -40,26 +40,25 @@ pub fn update_key<A: Arch>(
     absolute: u64,
     key: u8,
     mask: u8,
-) -> Option<(u8, bool)> {
-    let keys = cpu.storage().keys();
+) -> Result<Option<(u8, bool)>, Trap> {
     let mut result = None;
     if mask & (IGNORE_REFERENCE | IGNORE_CHANGE) != 0
         && cpu.instructions().has_facility(CONDITIONAL_KEY)
     {
-        let old = keys.get(absolute, KeyBlock::FourK).bits();
+        let old = cpu.storage_key(absolute, KeyBlock::FourK)?.bits();
         let is_same = |bits: u8| (old ^ key) & bits == 0;
         let is_sufficient = is_same(0xF8)
             && (mask & IGNORE_REFERENCE != 0 && mask & IGNORE_CHANGE != 0
                 || mask & IGNORE_REFERENCE == 0 && is_same(StorageKey::REFERENCE)
                 || mask & IGNORE_CHANGE == 0 && is_same(StorageKey::CHANGE));
         if is_sufficient {
-            return Some((old, false));
+            return Ok(Some((old, false)));
         }
         result = Some((old, true));
     }
-    keys.set(absolute, KeyBlock::FourK, StorageKey::new(key));
+    cpu.set_storage_key(absolute, KeyBlock::FourK, StorageKey::new(key))?;
     cpu.events.record_key(absolute);
-    result
+    Ok(result)
 }
 
 impl<A: Arch> Cpu<A> {
@@ -78,8 +77,9 @@ impl<A: Arch> Cpu<A> {
     ) -> Result<(), Trap> {
         let address = self.address_register(register) & !0xFFF;
         if !is_segment {
-            return operation(self, self.absolute_in_storage(address)?);
+            return operation(self, self.absolute(address));
         }
+        self.leave_if_guest()?;
         let end = (address | 0xF_FFFF) + 1;
         for block in (address..end).step_by(0x1000) {
             if block >= self.storage().size() {

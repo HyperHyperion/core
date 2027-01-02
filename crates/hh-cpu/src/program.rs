@@ -120,6 +120,10 @@ impl ProgramCode {
     /// A `MONITOR CALL` instruction has a class that the control program selected.
     pub const MONITOR_EVENT: Self = Self(0x0040);
 
+    /// This is not an exception. The CPU must stop the execution of a virtual machine. The
+    /// connection to the host contains the reason.
+    pub(crate) const LEAVE: Self = Self(0xFFFF);
+
     /// Returns true if the exception nullifies the instruction. The program old
     /// PSW then points to the instruction itself, and not to the next one.
     pub const fn nullifies(self) -> bool {

@@ -186,7 +186,7 @@ fn perform_frame_management(cpu: &mut Cpu<ZArch>, op: Rre) -> Result<(), Trap> {
     }
     cpu.for_each_frame(op.r2, is_large, |cpu, absolute| {
         if request & SET_KEY != 0 {
-            update_key(cpu, absolute, request as u8, (request >> 8) as u8);
+            update_key(cpu, absolute, request as u8, (request >> 8) as u8)?;
         }
         if request & CLEAR_FRAME != 0 {
             cpu.storage().write(absolute, &[0; 0x1000])?;

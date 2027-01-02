@@ -63,12 +63,29 @@ pub mod characteristic {
     pub const SPECIAL_CPUS: (usize, u8) = (4, 0x01);
     /// A CPU can sense if a different CPU runs.
     pub const SENSE_RUNNING: (usize, u8) = (5, 0x08);
+    /// After a protection exception, the CPU always tells if the translation tables caused it.
+    pub const ENHANCED_SUPPRESSION: (usize, u8) = (5, 0x02);
     /// The machine has z/Architecture.
     pub const Z_ARCHITECTURE: (usize, u8) = (5, 0x01);
 }
 
 /// The bits that describe the functions of a CPU: the number of the byte, and the bit.
 pub mod cpu_function {
+    /// The CPU can execute virtual machines of S/370.
+    pub const S370_GUESTS: (usize, u8) = (0, 0x80);
+    /// The CPU can execute virtual machines of ESA/390.
+    pub const ESA390_GUESTS: (usize, u8) = (0, 0x40);
+    /// The state description of a virtual machine contains the instruction that caused an
+    /// interception.
+    pub const INTERCEPTED_INSTRUCTION: (usize, u8) = (0, 0x08);
+    /// The CPU saves the reference and change bits of virtual machines.
+    pub const STORAGE_KEY_ASSIST: (usize, u8) = (0, 0x04);
+    /// The host program can see the program events of a virtual machine.
+    pub const GUEST_PROGRAM_EVENTS: (usize, u8) = (1, 0x20);
+    /// A virtual machine can use the real reference and change bits.
+    pub const REAL_STORAGE_KEYS: (usize, u8) = (1, 0x04);
+    /// The CPU can wait for the timers of a virtual machine.
+    pub const GUEST_WAIT: (usize, u8) = (5, 0x40);
     /// The control for private address spaces.
     pub const PRIVATE_SPACE: (usize, u8) = (3, 0x80);
     /// The control that permits only fetches from an access-list entry.

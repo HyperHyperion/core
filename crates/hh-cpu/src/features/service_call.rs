@@ -13,6 +13,7 @@ use hh_processor::system::speed_factors;
 use hh_service::characteristic as machine;
 use hh_service::{MachineFacts, Outcome, cpu_function};
 
+use crate::access::Access;
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
 use crate::feature::Feature;
@@ -48,7 +49,7 @@ fn service_call<A: Arch>(cpu: &mut Cpu<A>, op: Rre) -> Result<(), Trap> {
     cpu.require_supervisor()?;
     let (command, real): (u32, u32) = (cpu.register(op.r1), cpu.register(op.r2));
     cpu.require_alignment(real.into(), HEADER)?;
-    let address = cpu.absolute_in_storage(real.into())?;
+    let address = cpu.absolute_in_storage(real.into(), Access::Store)?;
     let length = u64::from(cpu.storage.load::<u16>(address)?);
     let end = address + length;
     // The block must not be in the real or the absolute prefix area.
@@ -99,6 +100,15 @@ fn describe<A: Arch>(cpu: &Cpu<A>) -> MachineFacts {
     /// The characteristics that depend on a facility.
     const FACILITIES: [(u16, (usize, u8)); 2] =
         [(16, machine::EXTENDED_TRANSLATION_2), (9, machine::SENSE_RUNNING)];
+    /// The functions of a CPU with the instruction `SIE`.
+    const VIRTUAL_MACHINES: [(usize, u8); 6] = [
+        cpu_function::ESA390_GUESTS,
+        cpu_function::INTERCEPTED_INSTRUCTION,
+        cpu_function::STORAGE_KEY_ASSIST,
+        cpu_function::GUEST_PROGRAM_EVENTS,
+        cpu_function::REAL_STORAGE_KEYS,
+        cpu_function::GUEST_WAIT,
+    ];
 
     let system = cpu.system();
     let mut facts = MachineFacts {
@@ -114,10 +124,12 @@ fn describe<A: Arch>(cpu: &Cpu<A>) -> MachineFacts {
         INSTRUCTIONS.into_iter().filter(|(opcode, _)| instructions.contains(*opcode));
     let with_facility =
         FACILITIES.into_iter().filter(|(number, _)| instructions.has_facility(*number));
+    let has_z_architecture = A::NAME == ZArch::NAME || instructions.has_facility(1);
     let others = [
         (system.identity().partition.is_some(), machine::PARTITION),
         (A::HAS_SUPPRESSION_ON_PROTECTION, machine::SUPPRESSION_ON_PROTECTION),
-        (A::NAME == ZArch::NAME || instructions.has_facility(1), machine::Z_ARCHITECTURE),
+        (has_z_architecture, machine::Z_ARCHITECTURE),
+        (has_z_architecture, machine::ENHANCED_SUPPRESSION),
         (true, machine::SPECIAL_CPUS),
     ];
     let others = others.into_iter().filter(|(is_present, _)| *is_present);
@@ -132,6 +144,12 @@ fn describe<A: Arch>(cpu: &Cpu<A>) -> MachineFacts {
         [cpu_function::PRIVATE_SPACE, cpu_function::FETCH_ONLY, cpu_function::PROGRAM_EVENT_2]
     {
         facts.cpu_functions[byte] |= bit;
+    }
+    if instructions.contains(Opcode::Two(0xB214)) {
+        let s370 = (A::NAME != ZArch::NAME).then_some(cpu_function::S370_GUESTS);
+        for (byte, bit) in VIRTUAL_MACHINES.into_iter().chain(s370) {
+            facts.cpu_functions[byte] |= bit;
+        }
     }
     facts
 }

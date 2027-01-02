@@ -17,6 +17,7 @@ use hh_processor::{Event, Exit};
 
 use crate::arch::{Arch, PswSlots};
 use crate::cpu::Cpu;
+use crate::interpretive::Leave;
 use crate::operand::Operand;
 use crate::program::{ProgramCode, Trap};
 use crate::psw::{InvalidPsw, Psw};
@@ -46,7 +47,7 @@ impl<A: Arch> Cpu<A> {
         // The prefix area can be outside main storage. The operator can cause
         // this error, and the guest cannot continue. Thus ignore the result: the
         // next PSW then comes from `load_from_prefix`, and is not valid.
-        let _ = value.store(&self.storage, self.prefix + offset);
+        let _ = value.store(&self.storage, self.prefix_place(offset));
     }
 
     /// Stores bytes in the prefix area. Protection does not apply.
@@ -55,7 +56,18 @@ impl<A: Arch> Cpu<A> {
     /// - `bytes`: the bytes.
     pub(crate) fn store_bytes_in_prefix(&self, offset: u64, bytes: &[u8]) {
         // See `store_in_prefix` about the result.
-        let _ = self.storage.write(self.prefix + offset, bytes);
+        let _ = self.storage.write(self.prefix_place(offset), bytes);
+    }
+
+    /// Returns the place of a field of the prefix area in main storage.
+    ///
+    /// - `offset`: the offset in the prefix area.
+    #[inline(always)]
+    pub(crate) fn prefix_place(&self, offset: u64) -> u64 {
+        match &self.host {
+            None => self.prefix + offset,
+            Some(host) => host.prefix_place(offset),
+        }
     }
 
     /// Replaces the PSW and makes the necessary changes to the CPU state.
@@ -134,14 +146,14 @@ impl<A: Arch> Cpu<A> {
     pub(crate) fn exchange_psw(&mut self, slots: PswSlots) -> Result<(), Trap> {
         let mut bytes = [0; 16];
         A::encode_psw(&self.psw, self.length, &mut bytes);
-        let old = self.storage.write(self.prefix + slots.old, &bytes[..A::PSW_SIZE]);
+        let old = self.storage.write(self.prefix_place(slots.old), &bytes[..A::PSW_SIZE]);
         if old.is_err()
-            || self.storage.read(self.prefix + slots.new, &mut bytes[..A::PSW_SIZE]).is_err()
+            || self.storage.read(self.prefix_place(slots.new), &mut bytes[..A::PSW_SIZE]).is_err()
         {
             self.stop(Exit::Unsupported("a prefix area outside main storage"));
             return Ok(());
         }
-        self.storage.keys().record_access(self.prefix, A::KEY_BLOCK, true);
+        self.storage.keys().record_access(self.prefix_place(0), A::KEY_BLOCK, true);
         self.accept_psw(A::decode_psw(&bytes))
     }
 
@@ -170,7 +182,10 @@ impl<A: Arch> Cpu<A> {
     /// - `code`: the external interruption code.
     /// - `sender`: the address of the CPU, if a CPU sent the signal.
     pub(crate) fn external_interruption(&mut self, code: u16, sender: Option<u16>) {
-        self.abort_between_instructions(Abort::EXTERNAL);
+        let is_intercepted = self.host.as_ref().is_some_and(|host| host.intercepts_external());
+        if !is_intercepted {
+            self.abort_between_instructions(Abort::EXTERNAL);
+        }
         self.psw.interruption_code = code;
         if A::stores_interruption_code(&self.psw) {
             self.store_in_prefix(EXTERNAL_CODE, code);
@@ -178,6 +193,10 @@ impl<A: Arch> Cpu<A> {
         // In BC mode, the field changes only if there is a sender.
         if sender.is_some() || A::stores_interruption_code(&self.psw) {
             self.store_in_prefix(EXTERNAL_SENDER, sender.unwrap_or(0));
+        }
+        if is_intercepted {
+            self.leave_virtual_machine(Leave::External);
+            return;
         }
         if let Err(trap) = self.exchange_psw(A::EXTERNAL) {
             self.program_interruption(trap);
@@ -210,7 +229,12 @@ impl<A: Arch> Cpu<A> {
     /// - `trap`: the reason for the interruption. It has code 0 if there is only a program
     ///   event.
     pub(crate) fn program_interruption(&mut self, mut trap: Trap) {
+        if trap.code == ProgramCode::LEAVE {
+            self.complete_leave();
+            return;
+        }
         let event = self.event_flag(trap.code);
+        let is_intercepted = self.intercepts_program(trap, event);
         let mut flags = event;
         self.execute_target = None;
         let length = self.length;
@@ -220,7 +244,12 @@ impl<A: Arch> Cpu<A> {
         };
         if self.transaction.is_active() {
             // The old PSW then points to the start of the transaction.
-            let Some(unfiltered) = self.abort_by_exception(trap, event) else { return };
+            let Some(unfiltered) = self.abort_by_exception(trap, event) else {
+                if let Some(host) = &self.host {
+                    host.set_intercepting(false);
+                }
+                return;
+            };
             trap = unfiltered;
             flags |= TRANSACTION_EVENT;
         } else {
@@ -246,12 +275,21 @@ impl<A: Arch> Cpu<A> {
             }
         }
         self.observer.event(Event::ProgramInterruption { code, length, address: self.psw.address });
+        if is_intercepted {
+            let is_operation = trap.code == ProgramCode::OPERATION;
+            self.leave_virtual_machine(Leave::Program { is_operation });
+            return;
+        }
 
         let loaded = self.exchange_psw(A::PROGRAM);
         // If the new PSW points to the instruction that failed, and nothing else
         // changed, the interruption occurs again and again. The same is true if
-        // the new PSW is not valid.
-        if loaded.is_err() || is_same_state(&failed, &self.psw) {
+        // the new PSW is not valid. A virtual machine is different: its host can stop it.
+        if self.host.is_some() {
+            if loaded.is_err() {
+                self.program_interruption(ProgramCode::SPECIFICATION.into());
+            }
+        } else if loaded.is_err() || is_same_state(&failed, &self.psw) {
             self.stop(Exit::ProgramLoop);
         }
     }

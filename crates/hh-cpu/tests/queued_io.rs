@@ -155,14 +155,14 @@ fn the_functions_depend_on_the_features() {
     let mut machine_z = machine::<ZArch>();
     let (code, data) = call(&mut machine_z, functions);
     assert_eq!((code, data.len()), (1, 0xFE8));
-    assert_eq!(bits(&data[..0x7F8]), [6, 7, 10, 12, 13, 41, 58, 61, 66, 67]);
+    assert_eq!(bits(&data[..0x7F8]), [6, 7, 10, 12, 13, 41, 58, 66, 67]);
     assert_eq!(bits(&data[0x7F8..]), [1, 2, 3, 8, 107]);
     let (_, data) = call(&mut machine_z, queues);
     assert_eq!(data[..0x18], hex("C000 0000 0000 EF00 0001 0004 0000 6000 0000 0000 FFFE FFFF"));
 
     let mut machine_390 = machine::<Esa390>();
     let (_, data) = call(&mut machine_390, functions);
-    assert_eq!(bits(&data[..0x7F8]), [6, 7, 10, 12, 13, 41, 61]);
+    assert_eq!(bits(&data[..0x7F8]), [6, 7, 10, 12, 13, 41]);
     let (_, data) = call(&mut machine_390, queues);
     assert_eq!(data[..0x18], hex("C000 0000 0000 E400 0001 0004 0000 6000 0000 0000 0000 0000"));
     assert_eq!(call(&mut machine_390, "0021 0000 0000 0000 0000 0000 0000").0, 2);

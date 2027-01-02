@@ -81,7 +81,7 @@ fn trace<A: Arch, W: Word, const LONG: bool>(cpu: &mut Cpu<A>, op: Rs<LONG>) -> 
 
     let is_fast = cpu.control[0] & Cr0::FAST_TRACE_CLOCK != 0
         && cpu.instructions().has_facility(STORE_CLOCK_FAST);
-    let clock = if is_fast && W::BITS == 32 { cpu.clock().now() } else { cpu.clock().unique() };
+    let clock = if is_fast && W::BITS == 32 { cpu.time() } else { cpu.unique_time() };
     if is_fast {
         // Each machine puts a different value here. This one is zero.
         operand &= 0xFF00_FFFF;
