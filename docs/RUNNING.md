@@ -71,6 +71,7 @@ If the program has a window and its terminal goes away, the program ends in the 
 | --- | --- |
 | `hyperhyperion config check FILE` | Examines a file, and shows all errors. |
 | `hyperhyperion config convert OLD NEW` | Writes a configuration in a different format. The name of the new file selects the format. |
+| `hyperhyperion config schema` | Shows the JSON Schema of the formats TOML, YAML and JSON. |
 
 `convert` does not replace a file that exists. It tells you which parts of the old file are not in the new file, such as comments.
 

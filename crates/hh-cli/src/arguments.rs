@@ -69,6 +69,8 @@ pub enum ConfigCommand {
         /// The new file
         new: PathBuf,
     },
+    /// Shows the JSON Schema of the formats TOML, YAML and JSON. An editor can use it
+    Schema,
 }
 
 impl Arguments {

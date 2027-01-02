@@ -119,6 +119,30 @@ device:
 }
 ```
 
+## Help from your editor
+
+The file [config.schema.json](config.schema.json) is a JSON Schema. It describes the TOML, YAML and JSON formats. With it, many editors show the properties while you type, and mark the errors. Put its address in the configuration file:
+
+| Format | Position | Text |
+| --- | --- | --- |
+| TOML | First line | `#:schema ADDRESS` |
+| YAML | First line | `# yaml-language-server: $schema=ADDRESS` |
+| JSON | First property | `"$schema": "ADDRESS"` |
+
+`ADDRESS` can be the name of a file, or this address:
+
+```
+https://raw.githubusercontent.com/HyperHyperion/core/main/docs/config.schema.json
+```
+
+That address gives the schema of the newest version. To get the schema of the version that you use, write it to a file:
+
+```sh
+hyperhyperion config schema > config.schema.json
+```
+
+The schema does not know the device types and their arguments. Use `hyperhyperion config check machine.toml` to examine a file without an editor.
+
 ## Properties
 
 All properties are optional. If the type is "text", put the value in quotation marks.
@@ -210,4 +234,6 @@ To add a property:
 1. Add a field to `MachineProperties`, `ClockProperties` or `ConsoleProperties`.
 2. Add the Hyperion statement to `MachineConfig::set` and to `write` in the module `hyperion`.
 3. If the value has a special form, add its type to the module `value`.
-4. Add the property to this document, and to the test `all_properties_stay_in_each_format`.
+4. If the value is text with a special form, write `#[schemars(with = "Text<...>")]` before the field, and implement `TextForm` in the module `schema`.
+5. Add the property to this document, and to the test `all_properties_stay_in_each_format`.
+6. Write the schema again with `cargo run -p hh-cli -- config schema > docs/config.schema.json`. A test fails if you do not do this.

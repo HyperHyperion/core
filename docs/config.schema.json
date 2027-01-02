@@ -1,0 +1,218 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "HyperHyperion configuration",
+  "description": "The configuration of a machine.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "The address of the JSON Schema. Only an editor uses it.",
+      "type": "string"
+    },
+    "commands": {
+      "description": "The commands before the system attaches the devices.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "start_commands": {
+      "description": "The commands after the system attached the devices.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "machine": {
+      "description": "The properties of the machine. A property without a value has its default value.",
+      "type": "object",
+      "properties": {
+        "architecture": {
+          "description": "The architecture.",
+          "type": "string",
+          "pattern": "^([Ss]/370|[Ss]370|370|[Ee][Ss][Aa]/390|[Ee][Ss][Aa]390|[Ee]390|[Ee]/390|[Ee][Ss][Aa]|[Ss]/390|[Oo][Ss]/390|[Ss]390|[Oo][Ss]390|390|[Zz]/[Aa][Rr][Cc][Hh]|[Zz][Aa][Rr][Cc][Hh]|[Zz]|900|[Zz]900|[Zz]/900|[Ee][Ss][Aa][Mm][Ee]|[Ee][Ss][Aa]/[Mm][Ee])$",
+          "examples": [
+            "S/370",
+            "ESA/390",
+            "z/Arch"
+          ]
+        },
+        "cpus": {
+          "description": "The number of CPUs at the start.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "max_cpus": {
+          "description": "The largest number of CPUs.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "main_storage": {
+          "description": "The size of main storage. Without a letter, the number is in megabytes.",
+          "type": "string",
+          "pattern": "^([0-9]+[BKMGTPEbkmgtpe]?)$",
+          "examples": [
+            "16M"
+          ]
+        },
+        "expanded_storage": {
+          "description": "The size of expanded storage. Without a letter, the number is in megabytes.",
+          "type": "string",
+          "pattern": "^([0-9]+[BKMGTPEbkmgtpe]?)$",
+          "examples": [
+            "16M"
+          ]
+        },
+        "serial": {
+          "description": "The serial number of the CPU: up to 6 hexadecimal digits.",
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{1,6})$"
+        },
+        "model": {
+          "description": "The type of the CPU, such as `3090`.",
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{1,4})$"
+        },
+        "version": {
+          "description": "The version code of the CPU: 2 hexadecimal digits.",
+          "type": "string",
+          "pattern": "^([0-9A-Fa-f]{1,2})$"
+        },
+        "always_has_version": {
+          "description": "A z/Architecture CPU also shows the version code.",
+          "type": "boolean"
+        },
+        "manufacturer": {
+          "description": "The name of the manufacturer.",
+          "type": "string",
+          "pattern": "^([0-9A-Z]{1,16})$"
+        },
+        "model_name": {
+          "description": "The name of the model.",
+          "type": "string",
+          "pattern": "^([0-9A-Z]{1,16})$"
+        },
+        "plant": {
+          "description": "The plant that made the machine.",
+          "type": "string",
+          "pattern": "^([0-9A-Z]{1,4})$"
+        },
+        "partition": {
+          "description": "The number of the logical partition, or `BASIC`.",
+          "type": "string",
+          "pattern": "^([Bb][Aa][Ss][Ii][Cc]|[0-9A-Fa-f]{1,2})$",
+          "examples": [
+            "BASIC"
+          ]
+        },
+        "partition_name": {
+          "description": "The name of the logical partition.",
+          "type": "string"
+        },
+        "load_parameter": {
+          "description": "The parameter for the program that starts first.",
+          "type": "string"
+        },
+        "code_page": {
+          "description": "The character sets of the host and of the guest, such as `819/1047`.",
+          "type": "string"
+        },
+        "legacy_sense_id": {
+          "description": "The old card readers and printers accept the command `SENSE ID`.",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "clock": {
+      "description": "The properties of the time-of-day clock.",
+      "type": "object",
+      "properties": {
+        "epoch": {
+          "description": "The year in which the clock starts from zero: 1900 or 1960.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "year_offset": {
+          "description": "The difference between the year of the guest and that of the host.",
+          "type": "integer",
+          "minimum": -32768,
+          "maximum": 32767
+        },
+        "time_zone": {
+          "description": "The difference between the time of the guest and UTC.",
+          "type": "string",
+          "pattern": "^([+-]([01][0-9]|2[0-3])[0-5][0-9])$",
+          "examples": [
+            "+0200"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "console": {
+      "description": "The properties of the server for the consoles and the terminals.",
+      "type": "object",
+      "properties": {
+        "address": {
+          "description": "The address of the host at which the server accepts clients. If it is not given, the server accepts clients at all addresses.",
+          "type": "string"
+        },
+        "port": {
+          "description": "The TCP port.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "logo": {
+          "description": "The file with the first screen.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "device": {
+      "description": "The devices.",
+      "type": "array",
+      "items": {
+        "description": "One device, or more.",
+        "type": "object",
+        "properties": {
+          "number": {
+            "description": "The device number: 4 hexadecimal digits. It can also be a range or a list.",
+            "type": "string",
+            "pattern": "^((0*[0-3]:)?0*[0-9A-Fa-f]{1,4}(-0*[0-9A-Fa-f]{1,4}|\\.[0-9]+)?(,0*[0-9A-Fa-f]{1,4}(-0*[0-9A-Fa-f]{1,4}|\\.[0-9]+)?)*)$",
+            "examples": [
+              "0200"
+            ]
+          },
+          "count": {
+            "description": "The number of devices. Their numbers follow the first one.",
+            "type": "integer",
+            "maximum": 256,
+            "minimum": 1
+          },
+          "type": {
+            "description": "The device type, such as `3390`.",
+            "type": "string"
+          },
+          "args": {
+            "description": "The arguments of the device type, such as the name of a file.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "type"
+        ]
+      }
+    }
+  },
+  "additionalProperties": false
+}

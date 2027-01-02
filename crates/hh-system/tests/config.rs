@@ -212,6 +212,24 @@ fn all_properties_stay_in_each_format() {
 }
 
 #[test]
+fn a_file_can_give_the_address_of_the_schema() {
+    let directory = TestDirectory::new("schema");
+    let (config, _) =
+        directory.load("a.json", r#"{ "$schema": "schema.json", "machine": { "cpus": 3 } }"#);
+    assert_eq!(config.machine.cpus, Some(3));
+}
+
+#[test]
+fn the_published_schema_agrees_with_the_program() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/config.schema.json");
+    let published = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert!(
+        published == MachineConfig::schema(),
+        "write the schema again: cargo run -p hh-cli -- config schema > docs/config.schema.json"
+    );
+}
+
+#[test]
 fn a_file_can_include_others_and_use_symbols() {
     let directory = TestDirectory::new("include");
     let inner = directory.file("inner.cnf", "mainsize ${SIZE=16}\n0200.2 3390 d$(CUU).cckd\n");

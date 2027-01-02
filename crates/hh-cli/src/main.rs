@@ -30,6 +30,9 @@ fn main() -> ExitCode {
         None => session::run(&arguments),
         Some(Command::Config(ConfigCommand::Check { file })) => check(file),
         Some(Command::Config(ConfigCommand::Convert { old, new })) => convert(old, new),
+        Some(Command::Config(ConfigCommand::Schema)) => {
+            std::io::stdout().write_all(MachineConfig::schema().as_bytes()).map_err(Into::into)
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
