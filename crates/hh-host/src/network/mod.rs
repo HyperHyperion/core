@@ -146,6 +146,19 @@ impl Adapter {
         self.device.mac_address()
     }
 
+    /// Returns the maximum length of an IP packet, in bytes.
+    pub fn mtu(&self) -> io::Result<u16> {
+        self.device.mtu()
+    }
+
+    /// Tells the host that it can find a network through this adapter.
+    ///
+    /// - `address`: the address of the network.
+    /// - `prefix`: the prefix length of the network.
+    pub fn add_route(&self, address: Ipv4Addr, prefix: u8) -> io::Result<()> {
+        add_route(&self.device, address, prefix)
+    }
+
     /// Waits for data from the host. It returns the length of the data, or `None`
     /// after [`Adapter::stop`].
     ///
@@ -222,20 +235,27 @@ fn add_addresses(device: SyncDevice, config: &AdapterConfig) -> io::Result<SyncD
 /// - `device`: the device.
 /// - `config`: the properties of the adapter.
 fn add_routes(device: SyncDevice, config: &AdapterConfig) -> io::Result<SyncDevice> {
-    if config.is_prepared || config.routes.is_empty() {
-        return Ok(device);
-    }
-    let index = device.if_index()?;
-    let mut manager = RouteManager::new()?;
-    for &(address, prefix) in &config.routes {
-        match manager.add(&Route::new(address.into(), prefix).with_if_index(index)) {
-            // An adapter that stays on the host can have the route already.
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            result => result.map_err(|error| {
-                let text = format!("cannot make a route to {address}/{prefix}: {error}");
-                io::Error::new(error.kind(), text)
-            })?,
+    if !config.is_prepared {
+        for &(address, prefix) in &config.routes {
+            add_route(&device, address, prefix)?;
         }
     }
     Ok(device)
+}
+
+/// Tells the host that it can find a network through a device.
+///
+/// - `device`: the device.
+/// - `address`: the address of the network.
+/// - `prefix`: the prefix length of the network.
+fn add_route(device: &SyncDevice, address: Ipv4Addr, prefix: u8) -> io::Result<()> {
+    let route = Route::new(address.into(), prefix).with_if_index(device.if_index()?);
+    match RouteManager::new()?.add(&route) {
+        // An adapter that stays on the host can have the route already.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        result => result.map_err(|error| {
+            let text = format!("cannot make a route to {address}/{prefix}: {error}");
+            io::Error::new(error.kind(), text)
+        }),
+    }
 }

@@ -5,9 +5,11 @@
 pub mod block;
 pub mod ethernet;
 mod inbox;
+pub mod osa;
 pub mod station;
 
 use std::io;
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -71,6 +73,19 @@ impl HostNetwork {
     /// packets has none.
     pub fn mac(&self) -> io::Result<[u8; 6]> {
         self.adapter.mac()
+    }
+
+    /// Returns the maximum length of an IP packet, in bytes.
+    pub fn mtu(&self) -> io::Result<u16> {
+        self.adapter.mtu()
+    }
+
+    /// Tells the host that it can find a network through this adapter.
+    ///
+    /// - `address`: the address of the network.
+    /// - `prefix`: the prefix length of the network.
+    pub fn add_route(&self, address: Ipv4Addr, prefix: u8) -> io::Result<()> {
+        self.adapter.add_route(address, prefix)
     }
 
     /// Returns the error that ended the thread. The device then gets no more data.

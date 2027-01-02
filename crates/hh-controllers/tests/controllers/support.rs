@@ -19,7 +19,7 @@ use hh_storage::{MainStorage, PAGE_SIZE};
 use hh_text::CodePage;
 
 /// The number of the device.
-const DEVICE: u16 = 0x00C;
+pub const DEVICE: u16 = 0x00C;
 /// The address of the channel program.
 const PROGRAM: u32 = 0x1000;
 /// The address of the data that the first command uses.
@@ -142,7 +142,9 @@ pub const fn ends(unit: UnitStatus) -> End {
 pub struct Bench {
     storage: Arc<MainStorage>,
     channels: ChannelSubsystem,
-    subchannel: Arc<Subchannel>,
+    /// The subchannels of all devices, and the position of the one that the test uses.
+    subchannels: Vec<Arc<Subchannel>>,
+    current: usize,
     pub panel: Box<dyn Panel>,
     pub window: Window,
     pub terminals: TerminalServer,
@@ -163,6 +165,15 @@ impl Bench {
     /// - `name`: the name of the device type.
     /// - `arguments`: the arguments of the device.
     pub fn configure(name: &str, arguments: &[&str]) -> Result<Self, ConfigurationError> {
+        Self::group(name, arguments, 1)
+    }
+
+    /// Makes a machine with a group of devices, or returns the error in the configuration.
+    ///
+    /// - `name`: the name of the device type.
+    /// - `arguments`: the arguments of the devices.
+    /// - `count`: the number of devices.
+    pub fn group(name: &str, arguments: &[&str], count: u16) -> Result<Self, ConfigurationError> {
         let storage = Arc::new(MainStorage::new(16 * PAGE_SIZE).unwrap());
         // With S/370 channels, the program does not enable the subchannel.
         let channels = ChannelSubsystem::new(Arc::clone(&storage), ChannelMode::System370);
@@ -174,7 +185,7 @@ impl Bench {
         });
         let window = Window::default();
         let terminals = TerminalServer::new(<&CodePage>::default(), |_| None);
-        let environment = Environment {
+        let mut environment = Environment {
             page: <&CodePage>::default(),
             identifies_old_devices: false,
             station: &|| Box::new(window.clone()),
@@ -188,10 +199,25 @@ impl Bench {
             }),
         };
         let arguments = arguments.iter().map(|&text| text.to_owned()).collect::<Vec<_>>();
-        let line = DeviceLine::default();
-        let device = create(name, &arguments, &line, &environment)?;
-        let subchannel = channels.attach(0, DEVICE, &line, device.unit).unwrap();
-        Ok(Self { storage, channels, subchannel, panel: device.panel, window, terminals, arrived })
+        let mut subchannels = Vec::new();
+        let mut panel = None;
+        for index in 0..count {
+            environment.location = Location { number: DEVICE + index, index, set: 0 };
+            let line = DeviceLine::default();
+            let device = create(name, &arguments, &line, &environment)?;
+            let number = environment.location.number;
+            subchannels.push(channels.attach(0, number, &line, device.unit).unwrap());
+            panel = Some(device.panel);
+        }
+        let panel = panel.expect("the machine has a device");
+        Ok(Self { storage, channels, subchannels, current: 0, panel, window, terminals, arrived })
+    }
+
+    /// Selects the device that the test uses.
+    ///
+    /// - `index`: the position of the device.
+    pub fn select(&mut self, index: usize) {
+        self.current = index;
     }
 
     /// Starts a channel program. The data of command `n` are at a fixed address.
@@ -210,7 +236,7 @@ impl Bench {
             self.storage.write((PROGRAM + 8 * index).into(), &word).unwrap();
         }
         let request = Request { program: PROGRAM, ..Request::default() };
-        assert_eq!(self.subchannel.start(&request), Outcome::Accepted);
+        assert_eq!(self.subchannels[self.current].start(&request), Outcome::Accepted);
     }
 
     /// Waits for an interruption, and returns the status.
@@ -239,7 +265,7 @@ impl Bench {
 
     /// Ends the channel program that runs.
     pub fn halt(&self) {
-        self.subchannel.halt();
+        self.subchannels[self.current].halt();
     }
 
     /// Returns data that a command read.

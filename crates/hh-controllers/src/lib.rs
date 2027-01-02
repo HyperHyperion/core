@@ -23,6 +23,8 @@ mod disk;
 mod display;
 #[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
 mod group;
+#[cfg(feature = "network-card")]
+mod network_card;
 #[cfg(feature = "printer")]
 mod printer;
 #[cfg(feature = "tape")]
@@ -55,6 +57,8 @@ const DEVICE_TYPES: &[&dyn DeviceType] = &[
     &disk::TrackDiskType,
     #[cfg(feature = "display")]
     &display::DisplayType,
+    #[cfg(feature = "network-card")]
+    &network_card::NetworkCardType,
     #[cfg(feature = "printer")]
     &printer::PrinterType,
     #[cfg(feature = "tape")]
