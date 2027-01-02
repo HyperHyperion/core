@@ -78,7 +78,7 @@ impl Feature<ZArch> for ConfigurationTopology {
 }
 
 /// A block of system information. The fields that the program does not write contain zeros.
-struct Block(Vec<u8>);
+pub(super) struct Block(pub(super) Vec<u8>);
 
 impl Block {
     /// Makes a block.
@@ -90,7 +90,7 @@ impl Block {
     ///
     /// - `offset`: the place of the field.
     /// - `bytes`: the contents.
-    fn put(&mut self, offset: usize, bytes: impl AsRef<[u8]>) {
+    pub(super) fn put(&mut self, offset: usize, bytes: impl AsRef<[u8]>) {
         let bytes = bytes.as_ref();
         let end = offset + bytes.len();
         self.0.resize(self.0.len().max(end), 0);
@@ -102,7 +102,7 @@ impl Block {
     /// - `offset`: the place of the field.
     /// - `length`: the length of the field.
     /// - `text`: the characters. The function ignores those that do not fit.
-    fn put_text(&mut self, offset: usize, length: usize, text: &str) {
+    pub(super) fn put_text(&mut self, offset: usize, length: usize, text: &str) {
         self.put(offset, code_page::to_guest(&format!("{text:<length$.length$}")));
     }
 

@@ -21,10 +21,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockE
 use std::time::Duration;
 
 use crate::command::{Direction, Program};
-use crate::control_unit::ControlUnit;
+use crate::control_unit::{ChannelPath, ControlUnit};
 use crate::execution::{self, Completion};
 use crate::interruption::{SubchannelId, Waiting};
 use crate::path_control::{PathControl, PathFlags};
+use crate::queue::QueueControl;
 use crate::request::{Request, RequestFlags};
 use crate::status::{ChannelStatus, PATH, Response, StatusFlags, StatusWord, UnitStatus};
 use crate::subsystem::Shared;
@@ -77,6 +78,12 @@ struct State {
     controlled: StatusWord,
     /// The status that the device supplied without a request.
     attention: StatusWord,
+    /// The class of an interruption for the data queues, if one is pending. It is independent of
+    /// the status words.
+    queue_class: Option<u8>,
+    /// The connection to the data queues of the device.
+    queues: Option<Arc<QueueControl>>,
+    channel_path: ChannelPath,
     /// A CPU accepted an interruption, and the program did not test the subchannel after it.
     needs_test: bool,
     phase: Phase,
@@ -140,9 +147,20 @@ impl State {
     fn forget_status(&mut self) {
         self.controlled = StatusWord::default();
         self.attention = StatusWord::default();
+        self.queue_class = None;
         self.response.status.flags.remove(StatusFlags::CONTROL);
         self.needs_test = false;
     }
+}
+
+/// The data of an interruption that a CPU accepted.
+pub(crate) struct Accepted {
+    /// The interruption parameter.
+    pub(crate) parameter: u32,
+    /// The interruption subclass, or the channel of S/370.
+    pub(crate) class: u8,
+    /// See [`Interruption::is_for_queues`](crate::Interruption::is_for_queues).
+    pub(crate) is_for_queues: bool,
 }
 
 /// One subchannel, and the device that it has.
@@ -187,6 +205,18 @@ impl Subchannel {
         let state = self.lock();
         let is_controlled = state.controlled.is_pending();
         (state.path, if is_controlled { state.controlled } else { state.response.status })
+    }
+
+    /// Returns the properties of the channel path that the control unit supplied.
+    pub fn channel_path(&self) -> ChannelPath {
+        self.lock().channel_path
+    }
+
+    /// Returns the connection to the data queues of the device, if the device has queues. The
+    /// result does not depend on [`Subchannel::is_enabled`].
+    pub fn queues(&self) -> Option<Arc<QueueControl>> {
+        let state = self.lock();
+        state.queues.clone().filter(|_| state.path.flags.contains(PathFlags::VALID))
     }
 
     /// Changes the path management control word.
@@ -383,6 +413,9 @@ impl Subchannel {
             response: Response::new(StatusWord::default()),
             controlled: StatusWord::default(),
             attention: StatusWord::default(),
+            queue_class: None,
+            queues: None,
+            channel_path: ChannelPath::default(),
             needs_test: false,
             phase: Phase::Idle,
             run: 0,
@@ -408,14 +441,15 @@ impl Subchannel {
         self.lock().path.flags.remove(PathFlags::VALID);
         self.reset();
         let mut unit = self.unit.lock().unwrap_or_else(PoisonError::into_inner);
-        let (path, new) = match device {
-            Some((number, new)) => (Some(PathControl::new(number)), Some(new)),
-            None => (None, None),
+        let Some((number, new)) = device else {
+            *unit = None;
+            return;
         };
-        *unit = new;
-        if let Some(path) = path {
-            self.lock().path = path;
-        }
+        let (path, queues) = (new.channel_path(), new.queues());
+        *unit = Some(new);
+        let mut state = self.lock();
+        state.path = PathControl::new(number, path, queues.is_some());
+        (state.channel_path, state.queues) = (path, queues);
     }
 
     /// Exchanges the control unit, but keeps the state that the program sees. The operator thus
@@ -454,6 +488,9 @@ impl Subchannel {
         state.request = Request::default();
         state.response = Response::new(StatusWord::default());
         state.must_reset_unit = true;
+        if let Some(queues) = &state.queues {
+            queues.reset();
+        }
         self.publish(&state);
         drop(state);
         self.line().reset();
@@ -493,15 +530,21 @@ impl Subchannel {
         (state.phase == Phase::Running).then_some(state.path.path_identifiers[0])
     }
 
-    /// Records that a CPU accepted the interruption. It returns the interruption parameter and
-    /// the class, or `None` if the program removed the status before the CPU could accept it.
-    pub(crate) fn accept(&self) -> Option<(u32, u8)> {
+    /// Records that a CPU accepted the interruption. The result is `None` if the program removed
+    /// the status before the CPU could accept it.
+    pub(crate) fn accept(&self) -> Option<Accepted> {
         let mut state = self.lock();
+        let parameter = state.path.parameter;
+        if let Some(class) = state.queue_class.take() {
+            // The subchannel can also have a status.
+            self.publish(&state);
+            return Some(Accepted { parameter, class, is_for_queues: true });
+        }
         if !state.is_pending() || state.needs_test {
             return None;
         }
         state.needs_test = true;
-        Some((state.path.parameter, self.class(&state)))
+        Some(Accepted { parameter, class: self.class(&state), is_for_queues: false })
     }
 
     /// Gives a status of the device that is not the result of a command. If the subchannel
@@ -554,8 +597,10 @@ impl Subchannel {
     ///
     /// - `state`: the state.
     fn publish(&self, state: &State) {
-        if state.is_pending() && !state.needs_test && self.is_operational(state) {
-            let (class, priority) = (self.class(state), state.request.priority);
+        let for_status = (state.is_pending() && !state.needs_test).then(|| self.class(state));
+        let class = state.queue_class.or(for_status);
+        if let Some(class) = class.filter(|_| self.is_operational(state)) {
+            let priority = state.request.priority;
             self.shared.add_interruption(Waiting { id: self.id, class, priority });
         } else {
             self.shared.interruptions.remove(self.id);
@@ -716,6 +761,7 @@ impl Monitor for RunningProgram<'_> {
             let options = RequestFlags::KEY | RequestFlags::FORMAT_1;
             state.controlled = StatusWord {
                 flags: StatusFlags((self.request.flags & options).0)
+                    | *state.flags() & StatusFlags::QUEUES_ACTIVE
                     | StatusFlags::START
                     | StatusFlags::ACTIVE
                     | StatusFlags::INTERMEDIATE
@@ -724,6 +770,22 @@ impl Monitor for RunningProgram<'_> {
                 channel: ChannelStatus::PROGRAM_CONTROLLED,
                 ..StatusWord::default()
             };
+        });
+    }
+
+    fn interrupt_for_queues(&self, class: Option<u8>) {
+        match class {
+            Some(class) => self.change(|state| state.queue_class = Some(class)),
+            None => self.interrupt(0),
+        }
+    }
+
+    fn set_queues_active(&self, is_active: bool) {
+        self.change(|state| {
+            state.flags().remove(StatusFlags::QUEUES_ACTIVE);
+            if is_active {
+                *state.flags() |= StatusFlags::QUEUES_ACTIVE;
+            }
         });
     }
 

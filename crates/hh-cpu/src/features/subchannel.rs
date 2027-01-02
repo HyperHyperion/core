@@ -24,9 +24,9 @@ use crate::program::{ProgramCode, Trap};
 use crate::space::Location;
 
 /// The register that contains the name of the subchannel.
-const SUBCHANNEL: Register = Register::new(1);
+pub(super) const SUBCHANNEL: Register = Register::new(1);
 /// The condition code if the subchannel does not exist or does not operate.
-const NOT_OPERATIONAL: u8 = 3;
+pub(super) const NOT_OPERATIONAL: u8 = 3;
 
 /// The instructions of the channel subsystem.
 #[derive(Clone, Copy, Debug)]
@@ -75,7 +75,7 @@ impl<A: Arch> Feature<A> for CancelSubchannel {
 /// Returns the subchannel that general register 1 names, or `None` if it does not exist.
 ///
 /// - `cpu`: the CPU.
-fn named_subchannel<A: Arch>(cpu: &Cpu<A>) -> Result<Option<Arc<Subchannel>>, Trap> {
+pub(super) fn named_subchannel<A: Arch>(cpu: &Cpu<A>) -> Result<Option<Arc<Subchannel>>, Trap> {
     let id = SubchannelId::from_word(cpu.register(SUBCHANNEL)).ok_or(ProgramCode::OPERAND)?;
     Ok(cpu.channels().subchannel(id))
 }

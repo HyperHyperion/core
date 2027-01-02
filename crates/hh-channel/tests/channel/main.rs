@@ -4,5 +4,6 @@
 
 mod functions;
 mod programs;
+mod queues;
 mod support;
 mod system370;

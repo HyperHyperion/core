@@ -5,6 +5,9 @@
 
 //! The interface between the channel subsystem and a control unit.
 
+use std::sync::Arc;
+
+use crate::queue::QueueControl;
 use crate::status::UnitStatus;
 use crate::transfer::Transfer;
 
@@ -98,6 +101,30 @@ pub struct Command {
     pub chains: bool,
 }
 
+/// The channel path to a device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChannelPath {
+    /// The type of the channel path, as `CHANNEL SUBSYSTEM CALL` reports it.
+    pub kind: u8,
+    /// The identifier. With `None`, it is the first byte of the device number.
+    pub identifier: Option<u8>,
+    /// The address of the control unit on the channel path, or zero if it has none.
+    pub link_address: u16,
+}
+
+impl ChannelPath {
+    /// The type for a device that the emulator supplies.
+    pub const EMULATED: u8 = 0x1F;
+    /// The type for a network adapter with data queues.
+    pub const NETWORK: u8 = 0x11;
+}
+
+impl Default for ChannelPath {
+    fn default() -> Self {
+        Self { kind: Self::EMULATED, identifier: None, link_address: 0 }
+    }
+}
+
 /// A control unit with one device. It executes the commands of a channel program.
 ///
 /// The channel does one channel program at a time for each device. Different devices operate at
@@ -124,6 +151,16 @@ pub trait ControlUnit: Send {
     /// command.
     fn identifier(&self) -> &[u8] {
         &[]
+    }
+
+    /// Returns the channel path to the device.
+    fn channel_path(&self) -> ChannelPath {
+        ChannelPath::default()
+    }
+
+    /// Returns the connection between the CPUs and the device, if the device has data queues.
+    fn queues(&self) -> Option<Arc<QueueControl>> {
+        None
     }
 
     /// Prepares the device for a channel program, or for the part after a suspension.

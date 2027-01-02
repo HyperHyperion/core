@@ -125,9 +125,9 @@ impl<A: Arch> Feature<A> for ExecuteExtensions {
 | `neural-network-assist` | 165 |
 | `bear-enhancement` | 193 |
 
-Some features contain no instructions: the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, and use the new functions only if the bit is on.
+Some features contain no instructions: `thin-interruption`, the two extended-translation enhancements, `compare-and-swap-and-store-2`, `compression-enhancement`, `conditional-storage-key`, `ipte-range`, `local-purging`, `access-indication`, `sense-running-status` and `vector-packed-decimal-enhancements-1`. They only report their facility bits. The instructions of the related feature examine the bit with `InstructionSet::has_facility`, or the name with `InstructionSet::has_feature`, and use the new functions only if the bit is on.
 
-The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `subchannel-control`, `cancel-subchannel`, `channels`, `channel-set-switching`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage` and `dat-enhancement-2` features have no facility bit.
+The `mvs-assist`, `mvs-assist-370`, `signal-processor`, `subchannel-control`, `cancel-subchannel`, `channel-subsystem-call`, `queued-direct-io`, `queue-buffer-state`, `thin-interruption`, `vector-summary`, `channels`, `channel-set-switching`, `store-system-information`, `decimal`, `compression`, `perform-locked-operation`, `page-lock`, `expanded-storage` and `dat-enhancement-2` features have no facility bit.
 
 The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-float-extensions`, `hexadecimal-float-integers`, `binary-float`, `binary-float-integers`, `decimal-float-integers` and `float-format-conversion` also have no facility bit.
 
@@ -688,16 +688,23 @@ If a PSW is not valid in the new architecture, the CPU does a program interrupti
 
 ## Input and output
 
-`System` contains the `ChannelSubsystem` of the machine. See [Channel design](CHANNELS.md). The CPU has two groups of instructions for it:
+`System` contains the `ChannelSubsystem` of the machine. See [Channel design](CHANNELS.md). The CPU has these groups of instructions for it:
 
 | Feature | Architecture | Instructions |
 | --- | --- | --- |
 | `subchannel-control` | ESA/390 and z/Architecture | `SSCH`, `TSCH`, `MSCH`, `STSCH`, `HSCH`, `CSCH`, `RSCH`, `TPI`, `SAL`, `STCPS`, `STCRW`, `RCHP` and `SCHM` |
 | `cancel-subchannel` | ESA/390 and z/Architecture | `XSCH` |
+| `channel-subsystem-call` | ESA/390 and z/Architecture | `CHSC` |
+| `queued-direct-io` | ESA/390 and z/Architecture | `SIGA` |
+| `queue-buffer-state` | z/Architecture | `EQBS` and `SQBS` |
+| `thin-interruption` | z/Architecture | None. `CHSC` has the request 0021 only if the feature is on. |
+| `vector-summary` | z/Architecture | `SVS` |
 | `channels` | S/370 | `SIO`, `SIOF`, `RIO`, `TIO`, `CLRIO`, `HIO`, `HDV`, `TCH` and `STIDC` |
 | `channel-set-switching` | S/370 | `CONCS` and `DISCS` |
 
 An instruction only examines its operands and calls a function of `Subchannel`. The function does not wait for the device.
+
+`CHSC` has these requests: 0002 (channel paths), 0004 (subchannels), 0006 (control units), 0010 (functions of the channel subsystem), 0012 (partition), 0021 (indicators for data queues) and 0024 (data queues). A program finds the functions of the other features with the request 0010.
 
 The CPU examines the queue of input/output interruptions at the same time as its timers. If no interruption is pending, this is one load from host storage. `Arch::input_output_mask` returns the classes that the PSW and the control registers permit. In S/370, a class is a channel. External interruptions are first.
 
