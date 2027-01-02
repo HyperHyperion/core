@@ -15,6 +15,8 @@ mod card_punch;
 mod card_reader;
 #[cfg(feature = "channel-adapter")]
 mod channel_adapter;
+#[cfg(feature = "communication-adapter")]
+mod communication_adapter;
 #[cfg(feature = "communication-controller")]
 mod communication_controller;
 #[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
@@ -55,6 +57,8 @@ const DEVICE_TYPES: &[&dyn DeviceType] = &[
     &card_reader::CardReaderType,
     #[cfg(feature = "channel-adapter")]
     &channel_adapter::ChannelAdapterType,
+    #[cfg(feature = "communication-adapter")]
+    &communication_adapter::CommunicationAdapterType,
     #[cfg(feature = "communication-controller")]
     &communication_controller::CommunicationControllerType,
     #[cfg(feature = "disk")]

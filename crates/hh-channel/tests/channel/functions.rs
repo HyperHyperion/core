@@ -22,13 +22,20 @@ const SUSPEND: u8 = 0x02;
 fn waiting() -> Bench {
     let bench = Bench::new(ChannelMode::ZArchitecture);
     bench.program(&[(code::WAIT, 0, 1, 0x3000)]);
+    start_to_wait(&bench);
+    bench
+}
+
+/// Starts the channel program, and waits until the device has a command.
+///
+/// - `bench`: the machine.
+fn start_to_wait(bench: &Bench) {
     assert_eq!(bench.start(RequestFlags(0)), Outcome::Accepted);
     let end = Instant::now() + Duration::from_secs(20);
     while bench.medium.lock().unwrap().commands.is_empty() {
         assert!(Instant::now() < end, "the channel program did not start");
         std::thread::yield_now();
     }
-    bench
 }
 
 #[test]
@@ -83,6 +90,26 @@ fn the_halt_function_without_a_program_gives_a_status() {
     assert_eq!(bench.subchannel.halt(), Outcome::Accepted);
     assert_eq!(bench.subchannel.halt(), Outcome::StatusPending);
     assert_eq!(bench.status().status.flags, StatusFlags::HALT | StatusFlags::PENDING);
+}
+
+#[test]
+fn a_device_can_give_a_status_after_the_halt_function() {
+    let halted = UnitStatus::COMPLETE | UnitStatus::UNIT_EXCEPTION;
+    let bench = Bench::with_halt_status(ChannelMode::ZArchitecture, Some(halted));
+    bench.program(&[(code::WAIT, CHAIN_COMMAND | 0x20, 1, 0x3000), (code::READ, 0, 5, 0x3000)]);
+    start_to_wait(&bench);
+    assert_eq!(bench.subchannel.halt(), Outcome::Accepted);
+    let status = bench.status().status;
+    // The second command did not start, but it has the status.
+    assert_eq!((status.unit, status.address, status.count), (halted, PROGRAM + 16, 5));
+    assert!(status.flags.contains(StatusFlags::HALT | StatusFlags::PRIMARY | StatusFlags::ALERT));
+    assert!(!status.flags.contains(StatusFlags::HALT_PENDING));
+    assert_eq!(bench.medium.lock().unwrap().commands.len(), 1);
+    // The clear function gives no status.
+    bench.medium.lock().unwrap().commands.clear();
+    start_to_wait(&bench);
+    assert_eq!(bench.subchannel.clear(), Outcome::Accepted);
+    assert_eq!(bench.status().status.unit, UnitStatus::default());
 }
 
 #[test]

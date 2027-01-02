@@ -6,7 +6,9 @@
 //! Addresses of the host to which other programs can connect.
 
 use std::io::{self, Read, Write};
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{
+    IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, SocketAddrV4, TcpListener, TcpStream,
+};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,6 +21,8 @@ use socket2::{SockRef, TcpKeepalive};
 
 /// The longest time that [`Stream::read`] waits for data.
 pub(crate) const READ_LIMIT: Duration = Duration::from_millis(100);
+/// The longest time to wait for the answer to [`call`].
+const CALL_LIMIT: Duration = Duration::from_secs(30);
 /// The time before the thread calls the listener again after an error.
 const RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// The longest time to wait until the thread closes the address.
@@ -96,6 +100,15 @@ impl Stream for UnixStream {
     fn make_interactive(&self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// Connects to a program that waits for clients.
+///
+/// - `remote`: the address of the program.
+pub fn call(remote: SocketAddrV4) -> io::Result<Arc<dyn Stream>> {
+    let stream = TcpStream::connect_timeout(&remote.into(), CALL_LIMIT)?;
+    stream.set_read_timeout(Some(READ_LIMIT))?;
+    Ok(Arc::new(stream))
 }
 
 /// The socket that waits for clients.

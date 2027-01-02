@@ -56,7 +56,7 @@ pub(crate) fn run(
     let mut execution = Execution { program, unit, monitor, previous: None, has_started: false };
     let completion = loop {
         if monitor.is_stopped() {
-            break None;
+            break execution.halted();
         }
         match execution.command() {
             Step::Next => {}
@@ -79,6 +79,20 @@ enum Step {
 }
 
 impl<'a> Execution<'a> {
+    /// Ends the channel program because of the halt function. If the device has a status for this
+    /// event, the next command gets it, and does not start.
+    fn halted(&mut self) -> Option<Completion> {
+        let unit = self.unit.halt_status()?;
+        let word = self.program.fetch(false).ok()?;
+        Some(Completion {
+            address: self.program.next,
+            unit,
+            channel: ChannelStatus::default(),
+            residual: word.count,
+            direction: None,
+        })
+    }
+
     /// Does one command.
     fn command(&mut self) -> Step {
         let word = match self.program.fetch(false) {

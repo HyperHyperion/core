@@ -135,6 +135,17 @@ impl<'a> Argument<'a> {
         }
     }
 
+    /// Reads the answer to a question.
+    ///
+    /// - `value`: the answer.
+    pub(crate) fn switch(self, value: &str) -> Result<bool, ConfigurationError> {
+        match value.to_ascii_lowercase().as_str() {
+            "yes" | "y" | "1" => Ok(true),
+            "no" | "n" | "0" => Ok(false),
+            _ => Err(self.error("the value must be yes or no")),
+        }
+    }
+
     /// Makes the error for this argument.
     ///
     /// - `reason`: the reason.

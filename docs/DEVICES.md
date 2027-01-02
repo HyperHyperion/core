@@ -332,6 +332,58 @@ Two controllers are in the network: the local one is on the channel, and the rem
 | `emu3791=yes` | The device is a controller 3791 on the channel. It has no remote controller, and it does not call. |
 | `debug=yes` | Show each message of the program and of the controller to the operator. |
 
+## Communication lines: 2703
+
+This device is one line of the communication adapter 2703. The program itself does the protocol of the line. Thus the line can have different terminals and computers at its other end:
+
+```
+0680 2703 dial=in lport=33351 lnctl=tele2 uctrans=yes term=tty skip=88C9DF
+0688 2703 dial=in lport=27411 lnctl=ibm1 term=2741 skip=5EDE code=corr
+0670 2703 dial=in lport=37801 lnctl=bsc
+```
+
+The first two lines have a typewriter terminal. A person connects to the port with a Telnet program. The third line has the protocol Binary Synchronous Communications (BSC). A remote job entry station, or a different emulator, can connect to it.
+
+The line accepts a call only while the program waits for one. Thus the line closes a connection immediately if the access method did not enable it.
+
+These arguments are for all lines:
+
+| Argument | Function |
+| --- | --- |
+| `lnctl=bsc` | The protocol: `bsc`, or `tele2` or `ibm1` for a typewriter terminal. |
+| `dial=out` | How the line gets its connection. `in`: the other end calls. `out`: the program calls. `inout`: both can call. `no`: the line is leased, and always has the same other end. |
+| `lport=33351` | The port for the calls of the other end. It is necessary, other than for `dial=out`. |
+| `lhost=127.0.0.1` | The address of the host that the port uses. The default is all addresses. |
+| `rhost=192.168.1.2` | The address of the other end of a leased line. |
+| `rport=33351` | The port of the other end of a leased line. |
+| `rto=3000` | The time in milliseconds that the program waits for data. The default for a typewriter terminal is 28000. 0 is no limit. |
+| `pto=3000` | The time in milliseconds that the program waits for the answer of a station in a polling list. 0 is no limit. |
+
+If the program calls, it dials the address and the port of the other end. The separator `D` is between the parts. For example, `127D0D0D1D37801` calls port 37801 of the same computer.
+
+If the other end of a leased line does not answer, the next `ENABLE` command waits for a call from the other end.
+
+These arguments are for typewriter terminals:
+
+| Argument | Function |
+| --- | --- |
+| `term=tty` | The type of the terminal: `tty` is a teletype, `2741` is a typewriter 2741, and `rxvt4apl` is a typewriter 2741 with APL characters for the program `rxvt4apl`. |
+| `code=ebcd` | The code of a typewriter 2741: `ebcd`, `corr` (correspondence code), or `none` (no conversion). |
+| `uctrans=yes` | Change lowercase letters of the operator to uppercase letters. |
+| `skip=88C9DF` | Do not send these characters of the program, in the code of the line. |
+| `iskip=0A` | Ignore these characters of the operator, in ASCII. |
+| `bs=dumb` | A backspace removes the last character. Use it if the Telnet program does not edit the line. |
+| `break=dumb` | Ctrl-C interrupts the program. |
+| `eol=0D` | The character at the end of a line. |
+| `prepend=16` | Put a maximum of four characters before each line, in the code of the line. |
+| `append=5B1F` | Put a maximum of four characters after each line, in the code of the line. |
+| `crlf=yes` | Send a line feed after each carriage return. Only for `rxvt4apl`. |
+| `sendcr=yes` | Send a carriage return after each line of the operator. |
+| `binary=yes` | Ask the Telnet program for characters of eight bits. |
+| `crlf2cr=yes` | Remove a line feed after a carriage return. |
+
+The arguments `eto` and `ka` have no function.
+
 ## Groups of devices
 
 Some adapters are a group of devices, and the arguments of all devices in the group must be the same. An OSA card works only after all its devices are attached. To change the arguments, detach all devices of the group, and then attach them again.
@@ -389,6 +441,7 @@ The module `communication` of `hh-devices` has these parts:
 
 - `unit` contains the format of the messages between the program and a controller 3705.
 - `network` contains the state of the controllers and of the terminal. It has no connection to the host. Thus a test can send all messages of an access method.
+- `line` contains a line of the adapter 2703. A `Line` has the connection to the host, and its operations are the functions of the adapter. A `Discipline` contains a protocol, without a connection: `bisync` is BSC, and `start_stop` is for typewriter terminals. `code` contains the codes of the typewriters.
 - `FrontEnd` connects the network to a port. `TerminalServer::open_port` makes the port, and reads the protocol of the clients.
 
 The module `compression` contains the compression methods for disks and tapes.
@@ -399,7 +452,7 @@ The module `tape` of `hh-controllers` has the same structure. `model` contains t
 
 The module `network_card` of `hh-controllers` has the commands of OSA cards, and moves the packets between the data queues and the adapter.
 
-The module `communication_controller` of `hh-controllers` has the commands of the controller 3705. Its `Pacer` asks the program to read the messages.
+The module `communication_controller` of `hh-controllers` has the commands of the controller 3705. Its `Pacer` asks the program to read the messages. The module `communication_adapter` has the commands of the adapter 2703.
 
 The module `channel_adapter` of `hh-controllers` has the commands of the network adapters. `Link` is the side that is different for each type. LCS implements it. CTCI and CTCT implement `PacketLink`, which sends and receives packets, and `Packets` makes a `Link` from it. `Groups` finds the group for a new device. The module `enhanced` has the commands of CTCE. Its module `state` contains the state of the two sides and the effect of each command, without a network. Thus a test can examine all sequences of messages.
 
@@ -528,3 +581,24 @@ These conditions are different:
 - A long line from a typewriter becomes a chain of messages. Hyperion ignores the characters that do not agree with the size of a block.
 - Hyperion uses each value of `emu3791` that is not `1` as `yes`. HyperHyperion accepts only `yes`, `no`, `1` and `0`.
 - The controller ignores input of a terminal that the program did not start.
+
+### Communication lines
+
+These tests were done with MVS 3.8j:
+
+- A teletype used TSO through TCAM: logon, commands, an interruption and logoff.
+- A remote job entry station sent a job to JES2 through a BSC line, and got the printed result.
+- A typewriter 2741 connected to TSO through TCAM with the two codes. TCAM needs each carriage return two times. This is a known problem of this MVS system with Hyperion too.
+
+These conditions are different from Hyperion:
+
+- If the operator sends two lines at the same time, each command of the program gets one line. Hyperion gives all of them to one command.
+- If a line fills the storage of a command exactly, the next command gets the next line. In Hyperion it gets an empty line, and TCAM then ends the connection.
+- An interruption of the operator has an immediate effect. In Hyperion it has an effect after the program reads.
+- If the program polls stations, the line also sends the character `ENQ`, which a station needs for its answer. If no station has data, the command is complete. In Hyperion this is an error in the list.
+- If a polled station does not answer, the command has a time-out error.
+- After a transparent block, the line can receive the end of the transmission. Hyperion handles it as text.
+- The program can make calls. In Hyperion, the command `DIAL` always fails.
+- If the program halts a wait, it always gets the status unit exception. Hyperion can lose the halt function when the command starts at the same time.
+- An argument with an incorrect value is an error. Hyperion ignores some of them.
+- The port must be free when the line starts. Hyperion tries again each 5 seconds.
