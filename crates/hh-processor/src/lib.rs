@@ -44,8 +44,24 @@ pub enum Exit {
     /// The guest requested a change of the architecture. The machine must replace its CPUs.
     /// See [`Processor::into_state`].
     ChangeMode(ModeChange),
+    /// The guest requested a reset of the machine and a new start.
+    Restart(Restart),
     /// The guest used a function that this version does not contain.
     Unsupported(&'static str),
+}
+
+/// The place of the program that runs after the guest requested a reset of the machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restart {
+    /// The program is in main storage. Its PSW is at the address zero.
+    Storage,
+    /// The program is on a device.
+    Device {
+        /// The device.
+        source: system::LoadDevice,
+        /// Clears main storage first.
+        clear: bool,
+    },
 }
 
 /// Something that occurred in a CPU, for messages, traces and tests.
@@ -84,6 +100,11 @@ pub trait Observer: Send {
     /// - `_reason`: the reason.
     /// - `_psw`: the PSW in its storage format.
     fn halted(&mut self, _cpu: u16, _reason: Exit, _psw: &[u8]) {}
+
+    /// Receives a message for the operator.
+    ///
+    /// - `_text`: the message.
+    fn message(&mut self, _text: &str) {}
 }
 
 /// An [`Observer`] that ignores all events.
@@ -118,6 +139,13 @@ impl<O: Observer + ?Sized> Observer for Arc<Mutex<O>> {
     /// - `cpu`, `reason`, `psw`: see [`Observer::halted`].
     fn halted(&mut self, cpu: u16, reason: Exit, psw: &[u8]) {
         self.lock().unwrap_or_else(PoisonError::into_inner).halted(cpu, reason, psw);
+    }
+
+    /// Gives the message to the shared observer.
+    ///
+    /// - `text`: the message.
+    fn message(&mut self, text: &str) {
+        self.lock().unwrap_or_else(PoisonError::into_inner).message(text);
     }
 }
 

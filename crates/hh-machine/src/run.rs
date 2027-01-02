@@ -128,7 +128,7 @@ impl<'a> Run<'a> {
                 Exit::Wait { interruptible: true } if let Some(time) = cpu.wait_time() => {
                     cpu.port().wait(time.min(remaining));
                 }
-                Exit::ChangeMode(_) => {
+                Exit::ChangeMode(_) | Exit::Restart(_) => {
                     self.end(&mut self.active());
                     return exit;
                 }

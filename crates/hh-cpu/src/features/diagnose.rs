@@ -12,10 +12,11 @@
 //! `DIAGNOSE`, which gives a program access to functions of the machine and not of the
 //! architecture.
 //!
-//! This version contains only the function for commands of the operator. Each different
-//! function causes a specification exception.
+//! This version contains the function for commands of the operator, and the function that starts
+//! a program again. Each different function causes a specification exception.
 
-use hh_processor::{Exit, code_page};
+use hh_processor::system::LoadDevice;
+use hh_processor::{Exit, Restart, code_page};
 
 use crate::arch::Arch;
 use crate::cpu::Cpu;
@@ -35,6 +36,13 @@ const STORE_LIMIT: usize = 256;
 const RESPONSE: u32 = 0x4000_0000;
 /// The flags that must be zero.
 const RESERVED: u32 = 0x1F00_0000;
+
+/// The function that resets the machine and starts a program.
+const LOAD: u32 = 0x308;
+/// The function was successful.
+const LOAD_SUCCESS: u32 = 0x001;
+/// The machine has no data about the program load.
+const LOAD_NO_DATA: u32 = 0x102;
 
 /// The instruction `DIAGNOSE`.
 #[derive(Clone, Copy, Debug)]
@@ -58,6 +66,7 @@ fn diagnose<A: Arch>(cpu: &mut Cpu<A>, op: Rs) -> Result<(), Trap> {
     cpu.require_supervisor()?;
     match cpu.address(op.a2) as u32 {
         COMMAND => operator_command(cpu, op.r1, op.r3),
+        LOAD => program_load(cpu, op.r1, op.r3),
         _ => Err(ProgramCode::SPECIFICATION.into()),
     }
 }
@@ -111,4 +120,86 @@ fn operator_command<A: Arch>(
     }
     cpu.set_register(length, 0_u32);
     Ok(())
+}
+
+/// Starts a program again, or reads or changes the description of the program load.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `area`: this register contains the real address of the description. The next register
+///   receives the result.
+/// - `function`: this register contains the number of the function.
+fn program_load<A: Arch>(cpu: &mut Cpu<A>, area: Register, function: Register) -> Result<(), Trap> {
+    let function: u32 = cpu.register(function);
+    match function {
+        // The two types of reset are different only for the registers of the other CPUs.
+        0 | 1 => cpu.stop(Exit::Restart(Restart::Storage)),
+        // Linux uses function 4, which also keeps main storage for a dump, as the usual function.
+        3 | 4 | 7 => match cpu.system().load_device() {
+            Some(source) => {
+                let clear = function == 3;
+                cpu.stop(Exit::Restart(Restart::Device { source, clear }));
+            }
+            None => return Err(ProgramCode::SPECIFICATION.into()),
+        },
+        5 | 6 => {
+            let address = cpu.address_register(area);
+            if !area.index().is_multiple_of(2) || !address.is_multiple_of(0x1000) {
+                return Err(ProgramCode::SPECIFICATION.into());
+            }
+            let result = if function == 5 { select(cpu, address) } else { describe(cpu, address) }?;
+            cpu.set_register(area.next(), result);
+        }
+        _ => return Err(ProgramCode::SPECIFICATION.into()),
+    }
+    Ok(())
+}
+
+/// The description of a program load from a device. It contains the length of all data, the
+/// length of the part after the first eight bytes, and the fields below.
+type Description = [u8; 200];
+/// The place of the type of the device.
+const TYPE: usize = 12;
+/// The type for a device that uses channel programs.
+const CHANNEL_DEVICE: u8 = 2;
+/// The place of the load parameter.
+const PARAMETER: usize = 16;
+/// The place of the subchannel set. The device number is after it.
+const DEVICE: usize = 109;
+
+/// Writes the description of the last program load. The result is a return code.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `address`: the real address of the area.
+fn describe<A: Arch>(cpu: &mut Cpu<A>, address: u64) -> Result<u32, Trap> {
+    let Some(LoadDevice { set, number }) = cpu.system().load_device() else {
+        return Ok(LOAD_NO_DATA);
+    };
+    let mut description: Description = [0; _];
+    let length = description.len() as u32;
+    description[..4].copy_from_slice(&length.to_be_bytes());
+    description[8..12].copy_from_slice(&(length - 8).to_be_bytes());
+    description[TYPE] = CHANNEL_DEVICE;
+    description[PARAMETER..][..8].copy_from_slice(&cpu.system().service.load_parameter());
+    description[DEVICE] = set;
+    description[DEVICE + 1..][..2].copy_from_slice(&number.to_be_bytes());
+    cpu.store_bytes(Space::REAL.at(address), &description)?;
+    Ok(LOAD_SUCCESS)
+}
+
+/// Selects the device and the parameter for the next program load. The result is a return code.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `address`: the real address of the description.
+fn select<A: Arch>(cpu: &mut Cpu<A>, address: u64) -> Result<u32, Trap> {
+    let mut description: Description = [0; _];
+    cpu.fetch_bytes(Space::REAL.at(address), &mut description)?;
+    if description[TYPE] != CHANNEL_DEVICE {
+        return Ok(LOAD_NO_DATA);
+    }
+    let [set, high, low] = [0, 1, 2].map(|index| description[DEVICE + index]);
+    let device = LoadDevice { set: set & 7, number: u16::from_be_bytes([high, low]) };
+    cpu.system().set_load_device(Some(device));
+    let parameter = code_page::to_host(&description[PARAMETER..][..8]);
+    cpu.system().service.set_load_parameter(parameter.trim_end_matches([' ', '\0']));
+    Ok(LOAD_SUCCESS)
 }

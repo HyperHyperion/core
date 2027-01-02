@@ -11,7 +11,7 @@
 //! The machine and the functions of the operator.
 
 use std::error::Error;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use std::{fmt, mem};
 
@@ -168,7 +168,8 @@ impl Machine {
         exits
     }
 
-    /// Runs the CPUs, and changes the architecture when a program requests it.
+    /// Runs the CPUs. It changes the architecture or resets the machine when a program requests
+    /// it.
     ///
     /// - `limit`: the time limit, or `None` to continue until an interrupt.
     fn execute(&mut self, limit: Option<Duration>) -> Vec<Exit> {
@@ -176,14 +177,18 @@ impl Machine {
         loop {
             let run = Run::new(&self.system, &self.observer, &self.interrupter, begin, limit);
             let mut exits = run.drive_all(&mut self.cpus, &mut self.halts);
-            let request = exits.iter().enumerate().find_map(|(index, exit)| match exit {
-                Exit::ChangeMode(change) => Some((index, *change)),
-                _ => None,
-            });
-            let Some((sender, change)) = request else { return exits };
-            if self.change_mode(change, sender).is_err() {
-                exits[sender] = Exit::Unsupported("the CPU features of the new architecture");
-                return exits;
+            let request = exits
+                .iter()
+                .position(|exit| matches!(exit, Exit::ChangeMode(_) | Exit::Restart(_)));
+            let Some(sender) = request else { return exits };
+            match exits[sender] {
+                Exit::ChangeMode(change) if self.change_mode(change, sender).is_err() => {
+                    exits[sender] = Exit::Unsupported("the CPU features of the new architecture");
+                    return exits;
+                }
+                // The addresses agree with `MAX_CPUS`.
+                Exit::Restart(restart) => self.restart(restart, sender as u16),
+                _ => {}
             }
             if limit.is_some_and(|limit| begin.elapsed() >= limit) {
                 exits[sender] = Exit::Budget;
@@ -230,6 +235,13 @@ impl Machine {
             cpu.observe(Box::new(Arc::clone(&self.observer)));
         }
         Ok(cpus)
+    }
+
+    /// Gives a message to the operator.
+    ///
+    /// - `text`: the message.
+    pub(crate) fn tell(&self, text: &str) {
+        self.observer.lock().unwrap_or_else(PoisonError::into_inner).message(text);
     }
 
     /// Returns the data that all CPUs share.

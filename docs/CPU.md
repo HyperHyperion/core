@@ -133,7 +133,12 @@ The features `hexadecimal-float`, `square-root`, `float-support`, `hexadecimal-f
 
 The features `message-security-assist-1` and `-2` have no facility bit. The guest finds them with the query functions.
 
-The `diagnose` feature contains `DIAGNOSE`. Its only function at this time is function 8, which gives an operator command to `Observer::command`. The machine tells if the guest is permitted to use commands.
+The `diagnose` feature contains `DIAGNOSE`. It has two functions at this time:
+
+- Function 8 gives an operator command to `Observer::command`. The machine tells if the guest is permitted to use commands.
+- Function 308 starts a program again. An operating system uses it to restart the machine, and a boot loader uses it to start the kernel. The CPU ends with `Exit::Restart`, and the machine does the reset and the program load. The function can also read and change the device for the program load.
+
+In Hyperion, function 308 starts no program. It only returns data about the device.
 
 Facility bit 41 is for `float-sign-handling`, `float-register-transfer` and `float-support-enhancement`. The last of these features needs the other two and `decimal-float`, and reports the bit. Thus the guest sees the bit only if all of them are on.
 
