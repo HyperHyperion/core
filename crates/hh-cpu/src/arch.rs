@@ -59,6 +59,8 @@ pub trait Arch: Copy + Debug + Send + Sync + 'static {
     const PROGRAM: PswSlots;
     /// The PSWs of the external interruption.
     const EXTERNAL: PswSlots;
+    /// The PSWs of the machine-check interruption.
+    const MACHINE_CHECK: PswSlots = PswSlots { old: 0x30, new: 0x70 };
     /// The PSWs of the input/output interruption.
     const INPUT_OUTPUT: PswSlots;
     /// The type of the channels.
@@ -454,6 +456,7 @@ impl Arch for ZArch {
     const SUPERVISOR_CALL: PswSlots = PswSlots { old: 0x140, new: 0x1C0 };
     const PROGRAM: PswSlots = PswSlots { old: 0x150, new: 0x1D0 };
     const EXTERNAL: PswSlots = PswSlots { old: 0x130, new: 0x1B0 };
+    const MACHINE_CHECK: PswSlots = PswSlots { old: 0x160, new: 0x1E0 };
     const INPUT_OUTPUT: PswSlots = PswSlots { old: 0x170, new: 0x1F0 };
     const CHANNELS: ChannelMode = ChannelMode::ZArchitecture;
     const MONITOR_CODE: u64 = 0xB0;

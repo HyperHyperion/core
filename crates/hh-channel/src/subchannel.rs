@@ -233,6 +233,7 @@ impl Subchannel {
         }
         (state.path.failed_paths, state.path.last_path) = (0, PATH);
         state.request = *request;
+        self.count_program(&mut state);
         self.submit(&mut state, false);
         Outcome::Accepted
     }
@@ -251,8 +252,22 @@ impl Subchannel {
         }
         state.path.failed_paths = 0;
         *state.flags() |= StatusFlags::RESUME_PENDING;
+        self.count_program(&mut state);
         self.submit(&mut state, true);
         Outcome::Accepted
+    }
+
+    /// Counts the channel program in the measurement block. If this is not possible, the
+    /// measurement of this subchannel ends.
+    ///
+    /// - `state`: the state of the subchannel.
+    fn count_program(&self, state: &mut State) {
+        let path = &mut state.path;
+        if path.flags.contains(PathFlags::MEASUREMENT_BLOCK)
+            && !self.shared.measurement.count(&self.shared.storage(), path.measurement_index)
+        {
+            path.flags.remove(PathFlags::MEASUREMENT_BLOCK);
+        }
     }
 
     /// Ends the channel program at the next possible point.

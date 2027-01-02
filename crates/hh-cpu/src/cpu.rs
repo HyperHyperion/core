@@ -681,7 +681,7 @@ impl<A: Arch> Cpu<A> {
             if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
                 return exit;
             }
-            if self.take_external() || self.take_input_output() {
+            if self.take_machine_check() || self.take_external() || self.take_input_output() {
                 // The new PSW can also be a wait state, or permit an interruption.
                 remaining -= 1;
                 continue;

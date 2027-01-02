@@ -47,7 +47,10 @@ impl<A: Arch> Feature<A> for SubchannelControl {
         set.add(Two(0xB236), "TPI", test_pending_interruption);
         set.add(Two(0xB237), "SAL", set_address_limit);
         set.add(Two(0xB238), "RSCH", |cpu, _: S| request(cpu, Subchannel::resume));
+        set.add(Two(0xB239), "STCRW", store_channel_report);
         set.add(Two(0xB23A), "STCPS", store_channel_path_status);
+        set.add(Two(0xB23B), "RCHP", reset_channel_path);
+        set.add(Two(0xB23C), "SCHM", set_channel_monitor);
     }
 }
 
@@ -231,4 +234,66 @@ fn store_channel_path_status<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Tra
     cpu.require_alignment(at.address, 32)?;
     let paths = cpu.channels().busy_paths();
     cpu.store_bytes(at, &paths)
+}
+
+/// `STCRW`: stores the next word of the channel reports, or zeros if there is none.
+///
+/// - `cpu`: the CPU that executes the instruction.
+/// - `op`: the address of the operand.
+fn store_channel_report<A: Arch>(cpu: &mut Cpu<A>, op: S) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let at = word_operand(cpu, op)?;
+    // An exception must occur before the report is lost.
+    let span = cpu.span(at, 4, Access::Store)?;
+    let report = cpu.channels().next_report();
+    cpu.write_span(span, &report.unwrap_or(0).to_be_bytes())?;
+    cpu.psw.condition = report.is_none().into();
+    Ok(())
+}
+
+/// `RCHP`: ends all functions that use a channel path. A channel report tells the result.
+///
+/// - `cpu`: the CPU that executes the instruction. General register 1 contains the identifier
+///   of the channel path.
+fn reset_channel_path<A: Arch>(cpu: &mut Cpu<A>, _op: S) -> Result<(), Trap> {
+    cpu.require_supervisor()?;
+    let identifier: u32 = cpu.register(Register::new(1));
+    let identifier = u8::try_from(identifier).map_err(|_| ProgramCode::OPERAND)?;
+    cpu.channels().reset_path(identifier);
+    cpu.psw.condition = 0;
+    cpu.attention = true;
+    Ok(())
+}
+
+/// `SCHM`: starts or stops the measurement of the channel subsystem.
+///
+/// - `cpu`: the CPU that executes the instruction. General register 1 contains the options, and
+///   general register 2 contains the address of the measurement blocks.
+fn set_channel_monitor<A: Arch>(cpu: &mut Cpu<A>, _op: S) -> Result<(), Trap> {
+    /// The channel subsystem updates the measurement blocks.
+    const UPDATES_BLOCKS: u32 = 2;
+    /// The program must not use these options. They include the options for zones.
+    const RESERVED: u32 = 0x0FFF_FFFC;
+    /// The blocks start on a multiple of this number.
+    const ALIGNMENT: u64 = 32;
+    cpu.require_supervisor()?;
+    let options: u32 = cpu.register(Register::new(1));
+    if options & RESERVED != 0 {
+        return Err(ProgramCode::OPERAND.into());
+    }
+    let has_long_addresses = A::CHANNELS == ChannelMode::ZArchitecture;
+    let origin = if has_long_addresses {
+        cpu.register::<u64>(Register::new(2))
+    } else {
+        cpu.register::<u32>(Register::new(2)).into()
+    };
+    let updates_blocks = options & UPDATES_BLOCKS != 0;
+    if updates_blocks
+        && (!origin.is_multiple_of(ALIGNMENT) || !has_long_addresses && origin >= 1 << 31)
+    {
+        return Err(ProgramCode::OPERAND.into());
+    }
+    let key = (options >> 24) as u8;
+    cpu.channels().set_measurement(updates_blocks.then_some((origin, key)));
+    Ok(())
 }

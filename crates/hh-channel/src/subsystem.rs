@@ -22,7 +22,9 @@ use hh_storage::{KeyBlock, MainStorage};
 use crate::channel_set::ChannelSets;
 use crate::control_unit::ControlUnit;
 use crate::interruption::{Interruptions, SubchannelId, Waiting};
+use crate::measurement::Measurement;
 use crate::path_control::{PathControl, PathFlags};
+use crate::report::Reports;
 use crate::request::{Request, RequestFlags};
 use crate::subchannel::{DeviceLine, Subchannel};
 use crate::view::View;
@@ -66,6 +68,9 @@ pub(crate) struct Shared {
     mode: AtomicU8,
     /// See [`ChannelSubsystem::set_address_limit`].
     address_limit: AtomicU64,
+    /// See [`ChannelSubsystem::set_measurement`].
+    pub(crate) measurement: Measurement,
+    reports: Reports,
     /// See [`ChannelSubsystem::is_busy`].
     running: AtomicUsize,
     /// See [`ChannelSubsystem::on_interruption`].
@@ -191,6 +196,8 @@ impl ChannelSubsystem {
             interruptions: Interruptions::default(),
             mode: AtomicU8::new(mode as u8),
             address_limit: AtomicU64::new(0),
+            measurement: Measurement::default(),
+            reports: Reports::default(),
             running: AtomicUsize::new(0),
             listener: OnceLock::new(),
         };
@@ -265,6 +272,7 @@ impl ChannelSubsystem {
         let is_new = line.connect(&subchannel);
         debug_assert!(is_new, "the line belongs to a different subchannel");
         subchannel.set_unit(Some((device, unit)));
+        self.report_device(&subchannel);
         Some(subchannel)
     }
 
@@ -320,8 +328,46 @@ impl ChannelSubsystem {
         let found = self.find_device(set, device);
         if let Some(subchannel) = &found {
             subchannel.set_unit(None);
+            self.report_device(subchannel);
         }
         found.is_some()
+    }
+
+    /// Makes a channel report about a subchannel with a different device.
+    ///
+    /// - `subchannel`: the subchannel.
+    fn report_device(&self, subchannel: &Subchannel) {
+        // In S/370, there are no subchannels and no reports.
+        if self.mode().has_subchannels() {
+            self.shared.reports.add_device(subchannel.id());
+            self.shared.call_listener();
+        }
+    }
+
+    /// Returns true if there are channel reports that the program does not know about. This
+    /// function is fast, so that a CPU can call it often.
+    pub fn has_new_report(&self) -> bool {
+        self.shared.reports.is_new()
+    }
+
+    /// Tells that the program gets an interruption for the new reports. The result is false if
+    /// a different CPU was first.
+    pub fn accept_report(&self) -> bool {
+        self.shared.reports.accept()
+    }
+
+    /// Removes the next word of the channel reports.
+    pub fn next_report(&self) -> Option<u32> {
+        self.shared.reports.next()
+    }
+
+    /// Selects the measurement blocks. The channel subsystem counts the channel programs of
+    /// each subchannel in its block, if the program enables this for the subchannel.
+    ///
+    /// - `blocks`: the absolute address of the first block and the access key. `None` stops the
+    ///   measurement.
+    pub fn set_measurement(&self, blocks: Option<(u64, u8)>) {
+        self.shared.measurement.set(blocks);
     }
 
     /// Returns a subchannel.
@@ -426,12 +472,15 @@ impl ChannelSubsystem {
     /// state.
     pub fn reset(&self) {
         self.sets.reset();
+        self.shared.reports.clear();
+        self.shared.measurement.set(None);
         for subchannel in self.subchannels() {
             subchannel.reset();
         }
     }
 
-    /// Ends all functions that use a channel path. It returns false if no device uses it.
+    /// Ends all functions that use a channel path. It returns false if no device uses it. A
+    /// channel report also contains this result.
     ///
     /// - `identifier`: the identifier of the channel path.
     pub fn reset_path(&self, identifier: u8) -> bool {
@@ -442,6 +491,8 @@ impl ChannelSubsystem {
                 is_used = true;
             }
         }
+        self.shared.reports.add_path(identifier, is_used);
+        self.shared.call_listener();
         is_used
     }
 }

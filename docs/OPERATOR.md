@@ -54,6 +54,8 @@ ipl vmlinuz initrd initrd.gz parm root=/dev/dasda1
 
 [Devices](DEVICES.md) tells you the types and their arguments. If a command cannot open a new file, the device keeps the old one.
 
+An ESA/390 or z/Architecture operating system receives a message from the machine when you add or remove a device. For example, Linux finds a new disk automatically.
+
 To type on a console in the window, start the line with the command prefix of the console. The first console has the prefix `/`, unless its configuration gives a different one. For example, `/r 0,clpa` sends `r 0,clpa`. Each console has a different prefix.
 
 ### The console of the service processor
