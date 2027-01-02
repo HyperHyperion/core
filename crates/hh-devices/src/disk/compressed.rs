@@ -31,9 +31,9 @@ use std::thread::{self, JoinHandle};
 use super::header::{Kind, SerialNumber, VolumeHeader};
 use super::track::{END_OF_TRACK, TrackBuilder, used_length};
 use super::{Access, Geometry, TrackStore, invalid};
+use crate::compression::Compression;
 use layer::{Content, Layer};
 use layout::{FreeTotals, Place, SecondHeader, TABLE_ENTRIES, option};
-pub use method::Compression;
 use queue::WriteQueue;
 
 /// The largest number of shadow files.
@@ -133,7 +133,7 @@ impl Shared {
         // The files are not locked during the compression. Thus the program can read tracks.
         let small = match empty {
             Some(_) => Vec::new(),
-            None => self.method.compress(image, self.level),
+            None => method::compress(self.method, image, self.level),
         };
         let content = empty.map_or(Content::Bytes(&small), Content::Empty);
         let mut layers = self.layers();

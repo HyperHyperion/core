@@ -11,12 +11,13 @@ use std::path::{Path, PathBuf};
 
 use hh_text::CodePage;
 
-use super::compressed::{CompressedImage, Compression};
+use super::compressed::CompressedImage;
 use super::header::{Kind, VolumeHeader, random_serial};
 use super::model::DiskType;
 use super::plain::{MOST_FILES, segment_character};
 use super::track::{COUNT_LENGTH, HOME_LENGTH, TrackBuilder};
 use super::{Geometry, TrackStore, invalid};
+use crate::compression::Compression;
 
 /// The largest number of bytes in a file, if the files must be smaller than 2 GB.
 const SMALL_FILE: u64 = 0x7FFF_FFFF;

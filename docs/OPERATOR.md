@@ -56,9 +56,12 @@ If you use the command `reboot` in Linux, the machine starts from the same disk 
 | `detach device` | Removes one or more devices. |
 | `devinit device [arguments]` | Puts a different file into a device, or opens the same file again. |
 | `devlist [device \| class]` | Shows the devices. |
+| `devinit device *` | Removes the tape from a drive. |
 | `i device` | Gives the status "attention" of a device to the program. |
 
 [Devices](DEVICES.md) tells you the types and their arguments. If a command cannot open a new file, the device keeps the old one.
+
+To put a tape into a drive, use `devinit` with the name of the tape file, for example `devinit 480 tapes/backup.het`. The program then gets a signal that the drive is ready. If a cartridge drive shows a message, the window shows it too, for example `device 0:0480: the display shows "MBACKUP "`.
 
 An ESA/390 or z/Architecture operating system receives a message from the machine when you add or remove a device. For example, Linux finds a new disk automatically.
 

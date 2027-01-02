@@ -116,11 +116,12 @@ fn list(context: &Context, arguments: &[&str]) -> Reply {
 }
 
 /// All classes of devices.
-const CLASSES: [DeviceClass; 6] = [
+const CLASSES: [DeviceClass; 7] = [
     DeviceClass::CardReader,
     DeviceClass::CardPunch,
     DeviceClass::Printer,
     DeviceClass::Console,
     DeviceClass::Display,
     DeviceClass::Disk,
+    DeviceClass::Tape,
 ];

@@ -24,9 +24,9 @@ use std::io;
 use std::ops::Range;
 use std::path::Path;
 
+pub use crate::compression::Compression;
 use cache::TrackCache;
 use compressed::CompressedImage;
-pub use compressed::Compression;
 use header::{Kind, VolumeHeader};
 pub use header::{SERIAL_LENGTH, SerialNumber};
 

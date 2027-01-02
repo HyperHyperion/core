@@ -6,5 +6,6 @@ mod cards;
 mod disks;
 mod paper;
 mod support;
+mod tapes;
 mod terminals;
 mod typewriter;
