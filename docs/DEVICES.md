@@ -577,7 +577,7 @@ Random channel programs were also compared for the disks with blocks: approximat
 These tests were done with shared disks:
 
 - MVS 3.8j used all its 28 disks from a server. It started, and it ran COBOL, FORTRAN, PL/I and sort jobs. The server was Hyperion, and then HyperHyperion with compression.
-- Hyperion started the same system with 18 disks from a server of HyperHyperion, and it ran the same jobs.
+- Hyperion started the same system with 22 disks from a server of HyperHyperion, and it ran the same jobs. Its other 6 disks are 2314 disks, which had files.
 - Three systems changed the same record 600 times at the same time, and no change was lost.
 
 These conditions are different from Hyperion:
