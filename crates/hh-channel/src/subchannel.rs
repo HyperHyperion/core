@@ -84,6 +84,8 @@ struct State {
     /// The connection to the data queues of the device.
     queues: Option<Arc<QueueControl>>,
     channel_path: ChannelPath,
+    /// The device gives a status after the halt function.
+    answers_halt: bool,
     /// A CPU accepted an interruption, and the program did not test the subchannel after it.
     needs_test: bool,
     phase: Phase,
@@ -320,7 +322,9 @@ impl Subchannel {
         if flags.contains(StatusFlags::ACTIVE | StatusFlags::INTERMEDIATE | StatusFlags::PENDING) {
             state.flags().remove(StatusFlags::INTERMEDIATE | StatusFlags::PENDING);
         }
-        if state.phase == Phase::Running {
+        // Only the host thread can ask the device for its status.
+        let must_start = state.phase == Phase::Queued && state.answers_halt;
+        if state.phase == Phase::Running || must_start {
             *state.flags() |= StatusFlags::HALT | StatusFlags::HALT_PENDING;
             self.signal_stop(&state);
         } else {
@@ -416,6 +420,7 @@ impl Subchannel {
             queue_class: None,
             queues: None,
             channel_path: ChannelPath::default(),
+            answers_halt: false,
             needs_test: false,
             phase: Phase::Idle,
             run: 0,
@@ -446,10 +451,12 @@ impl Subchannel {
             return;
         };
         let (path, queues) = (new.channel_path(), new.queues());
+        let answers_halt = new.halt_status().is_some();
         *unit = Some(new);
         let mut state = self.lock();
         state.path = PathControl::new(number, path, queues.is_some());
         (state.channel_path, state.queues) = (path, queues);
+        state.answers_halt = answers_halt;
     }
 
     /// Exchanges the control unit, but keeps the state that the program sees. The operator thus
@@ -659,9 +666,12 @@ impl Subchannel {
         let flags = *state.flags();
         if flags.contains(StatusFlags::CLEAR_PENDING) {
             state.complete_clear();
-        } else if flags.contains(StatusFlags::HALT_PENDING) {
+        } else if flags.contains(StatusFlags::HALT_PENDING)
+            && (completion.is_none() || !state.answers_halt)
+        {
             state.complete_halt();
         } else if let Some(completion) = completion {
+            state.flags().remove(StatusFlags::HALT_PENDING);
             self.complete(&mut state, &completion, unit);
         }
         self.publish(&state);

@@ -169,6 +169,12 @@ pub trait ControlUnit: Send {
     /// Releases the device after a channel program, or when the program suspends itself.
     fn end(&mut self) {}
 
+    /// Returns the status that the device gives when the program ends the operation with the halt
+    /// function. If it is `None`, the program gets no status of the device.
+    fn halt_status(&self) -> Option<UnitStatus> {
+        None
+    }
+
     /// Returns the device to its initial state. The position of the medium stays the same.
     fn reset(&mut self) {
         self.sense().clear();

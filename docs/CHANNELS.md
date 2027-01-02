@@ -80,6 +80,8 @@ If a buffer has an incorrect address, length or storage key, the program gets th
 5. If a command waits, use `Transfer::wait`. It returns true if the program halts the operation. The command must then end.
 6. Make a `DeviceLine`. Give it and the device to `ChannelSubsystem::attach`. The device uses a copy of the line to ask for attention. If the device must always know that the program halted or cleared the subchannel, give a function to `DeviceLine::on_reset`.
 
+After the halt function, the program usually gets no status of the device. If the operating system must know which command ended, return a status in `halt_status`. The next command of the channel program then does not start, and it gets this status.
+
 If the device has data queues, return its `QueueControl` in `queues`, and connect `DeviceLine::on_reset` to `QueueControl::call`. Return the type of the channel path in `channel_path`.
 
 The trait contains the commands `NO OPERATION`, `SENSE` and `SENSE ID`. A device can replace them. [Devices](DEVICES.md) tells you how to make a device that the configuration can use.

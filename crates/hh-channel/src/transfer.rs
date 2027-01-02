@@ -141,7 +141,15 @@ impl<'a> Transfer<'a> {
     ///
     /// - `data`: the bytes.
     pub fn put(&mut self, data: &[u8]) -> bool {
-        self.transfer(Buffer::Store(data)) == data.len()
+        self.put_part(data) == data.len()
+    }
+
+    /// Gives data of the device to the program, and returns the number of bytes for which the
+    /// program had storage. See [`Transfer::put`].
+    ///
+    /// - `data`: the bytes.
+    pub fn put_part(&mut self, data: &[u8]) -> usize {
+        self.transfer(Buffer::Store(data))
     }
 
     /// Gets data of the program for the device. It returns the number of bytes, which is less

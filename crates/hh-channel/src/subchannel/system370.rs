@@ -109,9 +109,11 @@ impl Subchannel {
             if !state.is_running() {
                 let is_pending = state.is_pending();
                 let status = state.response.status;
+                let has_status = state.answers_halt;
                 drop(state);
-                // Some devices must always know about the halt function.
-                return if self.line().reset() {
+                // Some devices must always know about the halt function. But if a device gives a
+                // status after it, the function has no effect now.
+                return if self.line().reset() && !has_status {
                     Answer::Stopping
                 } else if is_pending {
                     Answer::Accepted

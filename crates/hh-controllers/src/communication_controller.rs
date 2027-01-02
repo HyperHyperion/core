@@ -128,8 +128,8 @@ impl Arguments {
             match key.to_ascii_lowercase().as_str() {
                 "lport" => port = Some(argument.number::<u16>(value, |_| true)?),
                 "lhost" => host = Some(value).filter(|host| *host != "*"),
-                "debug" => result.is_traced = switch(argument, value)?,
-                "emu3791" => result.is_local = switch(argument, value)?,
+                "debug" => result.is_traced = argument.switch(value)?,
+                "emu3791" => result.is_local = argument.switch(value)?,
                 "locsuba" => result.nodes[0].subarea = subarea(argument, value)?,
                 "rmtsuba" => result.nodes[1].subarea = subarea(argument, value)?,
                 "locncpnm" => result.nodes[0].name = checked_name(argument, value, page)?,
@@ -196,18 +196,6 @@ fn checked_name(
 /// - `value`: the digits.
 fn subarea(argument: Argument<'_>, value: &str) -> Result<u8, ConfigurationError> {
     argument.number(value, |number| (1..=31).contains(&number))
-}
-
-/// Reads the answer to a question.
-///
-/// - `argument`: the argument.
-/// - `value`: the answer.
-fn switch(argument: Argument<'_>, value: &str) -> Result<bool, ConfigurationError> {
-    match value.to_ascii_lowercase().as_str() {
-        "yes" | "y" | "1" => Ok(true),
-        "no" | "n" | "0" => Ok(false),
-        _ => Err(argument.error("the value must be yes or no")),
-    }
 }
 
 /// Reads a hexadecimal number.

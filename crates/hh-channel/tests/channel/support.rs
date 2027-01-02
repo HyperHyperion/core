@@ -47,6 +47,7 @@ struct Unit {
     medium: Arc<Mutex<Medium>>,
     sense: Sense,
     retries: u32,
+    halt_status: Option<UnitStatus>,
 }
 
 impl ControlUnit for Unit {
@@ -60,6 +61,10 @@ impl ControlUnit for Unit {
 
     fn identifier(&self) -> &[u8] {
         &[0xFF, 0x12, 0x34, 0x01]
+    }
+
+    fn halt_status(&self) -> Option<UnitStatus> {
+        self.halt_status
     }
 
     fn begin(&mut self) {
@@ -130,6 +135,14 @@ impl Bench {
     ///
     /// - `mode`: the type of the channels.
     pub fn new(mode: ChannelMode) -> Self {
+        Self::with_halt_status(mode, None)
+    }
+
+    /// Makes a machine with a device that can give a status after the halt function.
+    ///
+    /// - `mode`: the type of the channels.
+    /// - `halt_status`: the status.
+    pub fn with_halt_status(mode: ChannelMode, halt_status: Option<UnitStatus>) -> Self {
         let storage = Arc::new(MainStorage::new(16 * PAGE_SIZE).unwrap());
         let channels = ChannelSubsystem::new(Arc::clone(&storage), mode);
         let arrived = Arc::new((Mutex::new(0), Condvar::new()));
@@ -140,7 +153,8 @@ impl Bench {
         });
         let medium = Arc::new(Mutex::new(Medium::default()));
         let line = DeviceLine::default();
-        let unit = Unit { medium: Arc::clone(&medium), sense: Sense::new(4), retries: 0 };
+        let unit =
+            Unit { medium: Arc::clone(&medium), sense: Sense::new(4), retries: 0, halt_status };
         let subchannel = channels.attach(0, DEVICE, &line, Box::new(unit)).unwrap();
         let bench = Self { storage, channels, subchannel, medium, line, arrived };
         bench.modify(PathFlags::ENABLED, 0);

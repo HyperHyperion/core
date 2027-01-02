@@ -13,7 +13,7 @@ mod logo;
 mod port;
 mod server;
 mod session;
-mod telnet;
+pub(crate) mod telnet;
 
 pub use logo::Logo;
 pub use port::{Caller, Port, PortUser};
