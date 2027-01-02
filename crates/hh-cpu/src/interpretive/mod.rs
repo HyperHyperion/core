@@ -536,7 +536,7 @@ impl<A: Arch> Cpu<A> {
             if remaining == 0 || host.has_work() {
                 return Leave::HostWork;
             }
-            self.attention = false;
+            self.start_interval();
             self.select_events();
             if self.take_external() {
                 remaining -= 1;

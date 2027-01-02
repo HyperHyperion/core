@@ -105,27 +105,52 @@ pub fn registers(first: Register, last: Register) -> impl ExactSizeIterator<Item
 }
 
 /// The registers that one instruction loads or stores: 16 elements or less.
-type Multiple<W> = [W; 16];
+pub type Multiple<W> = [<W as Word>::Integer; 16];
 
-/// Loads values for the registers `r1` to `r3` from consecutive storage. An
-/// exception occurs before the function returns. Thus no register changes.
+/// Reads values for the registers `r1` to `r3` from consecutive storage. The elements after
+/// the last register are zero.
 ///
 /// - `W`: the part of each register that the instruction loads.
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
+#[inline(always)]
 pub fn fetch_multiple<A: Arch, W: Word, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rs<LONG>,
-) -> Result<impl Iterator<Item = (Register, W)> + use<A, W, LONG>, Trap> {
-    let mut bytes = [0; 16 * 8];
-    let size = W::SIZE as usize;
-    let length = registers(op.r1, op.r3).count() * size;
-    cpu.fetch_bytes(cpu.operand(op.a2), &mut bytes[..length])?;
-    let mut values: Multiple<W> = [W::default(); 16];
-    for (value, part) in values.iter_mut().zip(bytes[..length].chunks_exact(size)) {
-        *value = W::from_bits(part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte)));
+) -> Result<Multiple<W>, Trap> {
+    let mut values: Multiple<W> = [W::Integer::default(); 16];
+    let used = &mut values[..registers(op.r1, op.r3).len()];
+    let length = size_of_val(used);
+    let span = cpu.span(cpu.operand(op.a2), length as u64, Access::Fetch)?;
+    if let Some(address) = span.in_one_block(length as u64) {
+        cpu.storage().load_all(address, used)?;
+    } else {
+        let mut bytes = [0; 16 * 8];
+        cpu.read_span(span, &mut bytes[..length])?;
+        for (value, part) in used.iter_mut().zip(bytes.chunks_exact(W::SIZE as usize)) {
+            let bits = part.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte));
+            *value = W::from_bits(bits).to_integer();
+        }
     }
-    Ok(registers(op.r1, op.r3).zip(values))
+    Ok(values)
+}
+
+/// Loads values for the registers `r1` to `r3` from consecutive storage. If an exception
+/// occurs, no register changes.
+///
+/// - `W`, `cpu`, `op`: see [`fetch_multiple`].
+/// - `write`: changes the value of one register.
+#[inline(always)]
+pub fn get_multiple<A: Arch, W: Word, const LONG: bool>(
+    cpu: &mut Cpu<A>,
+    op: Rs<LONG>,
+    write: impl Fn(&mut Cpu<A>, Register, W),
+) -> Result<(), Trap> {
+    let values = fetch_multiple::<A, W, LONG>(cpu, op)?;
+    for (register, value) in registers(op.r1, op.r3).zip(values) {
+        write(cpu, register, W::from_bits(value.into()));
+    }
+    Ok(())
 }
 
 /// Stores values for the registers `r1` to `r3` in consecutive storage.
@@ -134,19 +159,24 @@ pub fn fetch_multiple<A: Arch, W: Word, const LONG: bool>(
 /// - `cpu`: the CPU that executes the instruction.
 /// - `op`: the operands.
 /// - `read`: returns the value of one register.
+#[inline(always)]
 pub fn put_multiple<A: Arch, W: Word, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rs<LONG>,
     read: impl Fn(&Cpu<A>, Register) -> W,
 ) -> Result<(), Trap> {
+    let length = registers(op.r1, op.r3).len() as u64 * W::SIZE;
+    let span = cpu.span(cpu.operand(op.a2), length, Access::Store)?;
+    if let Some(address) = span.in_one_block(length) {
+        let values = registers(op.r1, op.r3).map(|register| read(cpu, register).to_integer());
+        return Ok(cpu.storage().store_all(address, values)?);
+    }
     let mut bytes = [0; 16 * 8];
     let size = W::SIZE as usize;
-    let mut length = 0;
     for (register, part) in registers(op.r1, op.r3).zip(bytes.chunks_exact_mut(size)) {
         part.copy_from_slice(&read(cpu, register).to_bits().to_be_bytes()[8 - size..]);
-        length += size;
     }
-    cpu.store_bytes(cpu.operand(op.a2), &bytes[..length])
+    cpu.write_span(span, &bytes[..length as usize])
 }
 
 /// `LM`, `LMG` and others: loads registers from consecutive storage.
@@ -158,10 +188,7 @@ pub fn load_multiple<A: Arch, W: Word, const LONG: bool>(
     cpu: &mut Cpu<A>,
     op: Rs<LONG>,
 ) -> Result<(), Trap> {
-    for (register, value) in fetch_multiple::<A, W, LONG>(cpu, op)? {
-        cpu.set_register(register, value);
-    }
-    Ok(())
+    get_multiple::<A, W, LONG>(cpu, op, Cpu::set_register)
 }
 
 /// `STM`, `STMG` and others: stores registers in consecutive storage.
@@ -426,10 +453,7 @@ pub fn load_control<A: Arch, W: Word, const LONG: bool>(
 ) -> Result<(), Trap> {
     cpu.require_supervisor()?;
     cpu.require_alignment(cpu.address(op.a2), W::SIZE)?;
-    for (register, value) in fetch_multiple::<A, W, LONG>(cpu, op)? {
-        cpu.set_control_register(register, value);
-    }
-    Ok(())
+    get_multiple::<A, W, LONG>(cpu, op, Cpu::set_control_register)
 }
 
 /// `STCTL`, `STCTG`: stores control registers in consecutive storage.
@@ -622,9 +646,15 @@ pub fn copy_left_to_right<A: Arch, const MAXIMUM: usize>(
     from: Span,
     length: u64,
 ) -> Result<(), Trap> {
+    let overlap = Overlap::new(&to, &from, length);
+    if overlap == Overlap::None
+        && let (Some(to), Some(from)) = (to.in_one_block(length), from.in_one_block(length))
+    {
+        return Ok(cpu.storage().copy(to, from, length as usize)?);
+    }
     let mut buffer = [0; MAXIMUM];
     let bytes = &mut buffer[..length as usize];
-    match Overlap::new(&to, &from, length) {
+    match overlap {
         Overlap::None => cpu.read_span(from, bytes)?,
         Overlap::Irregular => {
             let storage = cpu.storage();

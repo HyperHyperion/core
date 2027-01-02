@@ -23,6 +23,7 @@ mod main_storage;
 mod private;
 mod program_locks;
 
+pub use block::Difference;
 pub use cpu_group::{CpuGroup, Member};
 pub use expanded_storage::{ExpandedBlock, ExpandedStorage};
 pub use keys::{KeyBlock, StorageKey, StorageKeys};

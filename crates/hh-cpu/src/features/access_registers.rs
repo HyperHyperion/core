@@ -15,7 +15,7 @@
 //! In the access-register mode, an access register selects the address space of an
 //! operand. See [`translation`](crate::translation).
 
-use super::handlers::{fetch_multiple, put_multiple};
+use super::handlers::{get_multiple, put_multiple};
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::feature::Feature;
@@ -119,10 +119,7 @@ pub fn load_access_multiple<A: Arch, const LONG: bool>(
     op: Rs<LONG>,
 ) -> Result<(), Trap> {
     cpu.require_alignment(cpu.address(op.a2), 4)?;
-    for (register, value) in fetch_multiple::<A, u32, LONG>(cpu, op)? {
-        cpu.set_access_register(register, value);
-    }
-    Ok(())
+    get_multiple(cpu, op, Cpu::set_access_register)
 }
 
 /// `STAM`, `STAMY`: stores access registers in consecutive storage.

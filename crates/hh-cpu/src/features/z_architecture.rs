@@ -15,7 +15,7 @@ use super::handlers::{
     branch_on_count, branch_on_count_register, branch_on_index, compare_and_swap,
     compare_characters_under_mask, convert_to_binary, convert_to_decimal, divide_logical,
     divide_single, fetch_multiple, insert_characters_under_mask, load_control, load_multiple,
-    load_real_address, load_reversed, multiply_logical, multiply_single, rotate, shift,
+    load_real_address, load_reversed, multiply_logical, multiply_single, registers, rotate, shift,
     shift_signed, store, store_characters_under_mask, store_control, store_multiple,
     store_reversed,
 };
@@ -271,8 +271,8 @@ fn load_multiple_disjoint(cpu: &mut Cpu<ZArch>, op: SsE) -> Result<(), Trap> {
     // Calculate all addresses, and find all exceptions, before a register changes.
     let high = fetch_multiple::<_, HighWord, false>(cpu, part(op.a2))?;
     let low = fetch_multiple::<_, u32, false>(cpu, part(op.a4))?;
-    for ((register, high), (_, low)) in high.zip(low) {
-        cpu.set_register(register, high);
+    for (register, (high, low)) in registers(op.r1, op.r3).zip(high.into_iter().zip(low)) {
+        cpu.set_register(register, HighWord(high));
         cpu.set_register(register, low);
     }
     Ok(())

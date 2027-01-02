@@ -161,6 +161,12 @@ fn translate<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
 fn compare_characters<A: Arch>(cpu: &mut Cpu<A>, op: Ss) -> Result<(), Trap> {
     let first = cpu.span(cpu.operand(op.a1), op.length, Access::Fetch)?;
     let second = cpu.span(cpu.operand(op.a2), op.length, Access::Fetch)?;
+    if let (Some(a), Some(b)) = (first.in_one_block(op.length), second.in_one_block(op.length)) {
+        let difference = cpu.storage().compare(a, b, op.length as usize)?;
+        cpu.psw.condition =
+            difference.map_or(0, |found| compare_logical(found.bytes[0], found.bytes[1]));
+        return Ok(());
+    }
     let mut buffers = [[0; MAXIMUM]; 2];
     let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..op.length as usize]);
     cpu.read_span(first, a)?;
