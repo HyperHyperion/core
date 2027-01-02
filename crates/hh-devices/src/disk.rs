@@ -4,13 +4,17 @@
 // Translated to Rust from ckddasd.c, Hyperion commit
 // e4b3c8b8a65cbbcaa81f41601ddfae5f99903c27.
 
-//! The disks that have tracks with records of different lengths.
+//! The disks.
 //!
 //! [`open`] finds the format of a disk image and returns a [`TrackStore`], which reads and writes
 //! complete tracks. A [`Disk`] adds the functions that do not depend on the format: it keeps the
 //! tracks that the program used last, and it does not permit a program to change a disk that the
 //! operator protects.
+//!
+//! The type [`Disk`] is for the disks that have tracks with records of different lengths. The
+//! module [`block`] is for the disks that have blocks of the same length.
 
+pub mod block;
 mod cache;
 mod compressed;
 pub mod create;
@@ -27,7 +31,7 @@ use std::path::Path;
 pub use crate::compression::Compression;
 use cache::TrackCache;
 use compressed::CompressedImage;
-use header::{Kind, VolumeHeader};
+use header::{Kind, Medium, VolumeHeader};
 pub use header::{SERIAL_LENGTH, SerialNumber};
 
 /// The dimensions of a disk.
@@ -90,10 +94,20 @@ pub enum Access {
     PretendsToWrite,
 }
 
+impl Access {
+    /// Returns what the program can do if the disk can have shadow files. The changes go to a
+    /// shadow file. Thus the program can write, but the first file stays as it is.
+    ///
+    /// - `has_shadows`: the disk can have shadow files.
+    pub fn with_shadows(self, has_shadows: bool) -> Self {
+        if self == Self::ReadOnly && has_shadows { Self::ReadWrite } else { self }
+    }
+}
+
 /// The reason why a disk did not do a function.
 #[derive(Debug)]
 pub enum DiskError {
-    /// The disk does not have the track.
+    /// The disk does not have the track or the block.
     NoTrack,
     /// The image of the track is not correct, or the track is too short for the data.
     InvalidTrack,
@@ -106,7 +120,7 @@ pub enum DiskError {
 impl fmt::Display for DiskError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NoTrack => f.write_str("the disk does not have this track"),
+            Self::NoTrack => f.write_str("the disk does not have this position"),
             Self::InvalidTrack => f.write_str("the format of the track is not correct"),
             Self::ReadOnly => f.write_str("the disk is read-only"),
             Self::Host(error) => write!(f, "the host reported an error: {error}"),
@@ -129,6 +143,9 @@ pub fn open(
     access: Access,
 ) -> io::Result<Box<dyn TrackStore>> {
     let header = VolumeHeader::read(path)?;
+    if header.medium != Medium::Tracks {
+        return Err(invalid("the disk has blocks, and not tracks"));
+    }
     match (header.kind, shadows) {
         (Kind::Compressed, _) => {
             Ok(Box::new(CompressedImage::open(path, &header, shadows, access)?))

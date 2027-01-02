@@ -84,7 +84,7 @@ pub struct Transfer<'a> {
     status: ChannelStatus,
     has_moved: bool,
     /// The device has more data than the program has storage.
-    is_short_of_storage: bool,
+    is_short: bool,
 }
 
 /// The result of the data transfer of a command.
@@ -129,7 +129,7 @@ impl<'a> Transfer<'a> {
             area,
             status: ChannelStatus::default(),
             has_moved: false,
-            is_short_of_storage: false,
+            is_short: false,
         })
     }
 
@@ -195,7 +195,7 @@ impl<'a> Transfer<'a> {
         while done < length {
             match self.step(&mut data, done) {
                 Ok(0) => {
-                    self.is_short_of_storage |= is_store;
+                    self.is_short |= is_store;
                     break;
                 }
                 Ok(count) => done += count,
@@ -263,6 +263,12 @@ impl<'a> Transfer<'a> {
         self.word.flags.remove(CommandFlags::CHAIN_DATA);
     }
 
+    /// Tells the channel that the device needs more data than the program has. The length of the
+    /// command is then not correct. Most devices accept such a command.
+    pub fn report_missing_data(&mut self) {
+        self.is_short = true;
+    }
+
     /// Returns the number of bytes of the current command word that the command did not use.
     pub fn remaining(&self) -> usize {
         self.area.remaining as usize
@@ -327,7 +333,7 @@ impl<'a> Transfer<'a> {
         }
         let flags = self.word.flags;
         let chains_data = flags.contains(CommandFlags::CHAIN_DATA);
-        let has_incorrect_length = self.area.remaining != 0 || self.is_short_of_storage;
+        let has_incorrect_length = self.area.remaining != 0 || self.is_short;
         // The channel ignores the length flag if the command chains data.
         let is_quiet = (flags.contains(CommandFlags::QUIET_LENGTH) && !chains_data)
             || (self.is_immediate && self.ignores_immediate_length());

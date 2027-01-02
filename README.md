@@ -16,7 +16,7 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | Processor | Most instructions work, in all three architectures |
 | Channels | Work |
 | Card devices, printers, consoles and 3270 terminals | Work |
-| Disks | Work with normal and compressed disk images, and with shadow files |
+| Disks | Disks with tracks and disks with blocks work, with normal and compressed disk images and with shadow files |
 | Tapes | Work with AWS, HET and FakeTape files |
 | Configuration files | Hyperion, TOML, YAML and JSON files can be read |
 | Operator commands | Most commands work |
