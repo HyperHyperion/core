@@ -10,10 +10,13 @@
 
 pub mod data_stream;
 mod logo;
+mod port;
 mod server;
+mod session;
 mod telnet;
 
 pub use logo::Logo;
+pub use port::{Caller, Port, PortUser};
 pub use server::TerminalServer;
 
 use std::io;

@@ -4,6 +4,7 @@
 
 mod adapters;
 mod cards;
+mod communication;
 mod disks;
 mod network_cards;
 mod paper;

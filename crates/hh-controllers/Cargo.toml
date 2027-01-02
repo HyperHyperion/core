@@ -16,6 +16,7 @@ all-devices = [
     "card-punch",
     "card-reader",
     "channel-adapter",
+    "communication-controller",
     "disk",
     "display",
     "network-card",
@@ -26,6 +27,7 @@ all-devices = [
 card-punch = []
 card-reader = []
 channel-adapter = []
+communication-controller = []
 disk = []
 display = []
 network-card = []
