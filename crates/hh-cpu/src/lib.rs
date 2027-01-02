@@ -32,6 +32,7 @@ mod instruction_set;
 mod interruption;
 pub mod linkage_stack;
 pub mod long_operand;
+mod machine_check;
 pub mod operand;
 pub mod operation;
 pub mod packed;

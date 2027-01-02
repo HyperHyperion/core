@@ -26,7 +26,7 @@ const INTERRUPTIBLE: u8 = 0x03;
 /// The place of the architecture number in main storage.
 const ARCHITECTURE_NUMBER: u64 = 163;
 /// The place where z/Architecture writes the status, in main storage.
-const LONG_STATUS: u64 = 0x1200;
+pub(crate) const LONG_STATUS: u64 = 0x1200;
 /// The facility for the breaking-event address in the status.
 const BREAKING_EVENT: u16 = 193;
 
@@ -86,8 +86,7 @@ impl<A: Arch> Cpu<A> {
                 }
                 Order::StoreStatus(address) => self.store_status(address),
                 Order::StoreAdditionalStatus(address) => {
-                    let registers = self.vector.map(|vector| vector.bits().to_be_bytes());
-                    self.write_status(address, registers.as_flattened());
+                    self.store_vector_registers(address);
                 }
                 Order::StoreExtendedStatus(address, float_address) => {
                     self.store_status(address);
@@ -119,6 +118,14 @@ impl<A: Arch> Cpu<A> {
         });
     }
 
+    /// Writes the vector registers to main storage. The result is false if this is not possible.
+    ///
+    /// - `address`: the absolute address.
+    pub(crate) fn store_vector_registers(&self, address: u64) -> bool {
+        let registers = self.vector.map(|vector| vector.bits().to_be_bytes());
+        self.storage.write(address, registers.as_flattened()).is_ok()
+    }
+
     /// Writes a part of the status to main storage.
     ///
     /// - `address`: the absolute address.
@@ -132,7 +139,7 @@ impl<A: Arch> Cpu<A> {
     /// Writes the status of the CPU to main storage.
     ///
     /// - `origin`: the absolute address of the area. It has 512 bytes.
-    fn store_status(&self, origin: u64) {
+    pub(crate) fn store_status(&self, origin: u64) {
         let write = |offset, bytes: &[u8]| self.write_status(origin + offset, bytes);
         let access = self.access.map(u32::to_be_bytes);
         let (timer, comparator) = (self.cpu_timer(), self.clock_comparator());

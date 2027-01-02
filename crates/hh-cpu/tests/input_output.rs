@@ -325,3 +325,91 @@ fn a_mask_keeps_an_interruption_pending() {
     assert_eq!(machine.read(0xB8, 4), hex("0001 0000"));
     assert_eq!(machine.read(0x708, 1), [0x80]);
 }
+
+/// Tests that the program gets a machine-check interruption for a new device.
+fn read_a_channel_report<A: Arch>() {
+    // STCRW 700; IPM 5; STCRW 704; IPM 6
+    let mut machine = Machine::<A>::new();
+    machine.write(A::MACHINE_CHECK.new, &running_psw::<A>(HANDLER));
+    machine.write_hex(HANDLER, "B239 0700 B222 0050 B239 0704 B222 0060");
+    let _device = machine.attach(0, DEVICE);
+    machine.write_hex(0x704, "FFFF FFFF");
+    machine.write_hex(0x500, "1000 0000");
+    let mut psw = wait_psw::<A>(0xBAD);
+    psw[1] |= 4;
+    machine.write(0x580, &psw);
+    let wait = if A::PSW_SIZE == 16 { "B2B2 0580" } else { "8200 0580" };
+    // LCTL 14,14,500; LA 7,123
+    let program = format!("B7EE 0500 4170 0123 {wait}");
+    assert_eq!(machine.run_with_waits(&program, |_| {}), DONE);
+    assert_eq!(machine.read(0x700, 8), hex("0384 0000 0000 0000"));
+    assert_eq!([5, 6].map(|register| machine.gr(register) >> 28), [0, 1]);
+    // The channel report is pending, and the registers are correct.
+    let code = machine.read(0xE8, 8);
+    assert_eq!((code[1], code[3] & 0x1C), (0x40, 0x1C));
+    let (area, size) = if A::PSW_SIZE == 16 { (0x1280, 8) } else { (0x180, 4) };
+    assert_eq!(machine.read(area + 8 * size - 2, 2), hex("0123"));
+    assert_eq!(machine.read(A::MACHINE_CHECK.old + A::PSW_SIZE as u64 - 2, 2), hex("0BAD"));
+}
+
+#[test]
+fn a_new_device_causes_a_channel_report() {
+    read_a_channel_report::<Esa390>();
+    read_a_channel_report::<ZArch>();
+}
+
+#[test]
+fn a_machine_check_saves_the_vector_registers() {
+    let mut machine = Machine::<ZArch>::new();
+    machine.write(ZArch::MACHINE_CHECK.new, &wait_psw::<ZArch>(0xD0));
+    let _device = machine.attach(0, DEVICE);
+    // The low bits of the address give the size of the area.
+    machine.write_hex(0x11B0, "0000 0000 0000 2C0A");
+    machine.write_hex(0x500, "1000 0000");
+    machine.write_hex(0x508, "0006 0000");
+    machine.write_hex(0x510, "0004 0001 8000 0000 0000 0000 0000 0300");
+    // LCTL 14,14,500; LCTL 0,0,508; VGBM 31,5555; LPSWE 510
+    let program = "B7EE 0500 B700 0508 E7F0 5555 0844 B2B2 0510";
+    assert_eq!(machine.run(program), DONE);
+    assert_eq!(machine.take_codes(), []);
+    assert_eq!(machine.read(0x2C00 + 31 * 16, 4), hex("00FF 00FF"));
+    // The code tells that the area is correct.
+    assert_eq!(machine.read(0xEB, 1)[0] & 0x40, 0x40);
+}
+
+#[test]
+fn the_reset_of_a_path_makes_a_channel_report() {
+    let mut machine = Machine::<ZArch>::new();
+    let _device = machine.attach(0, DEVICE);
+    machine.cpu.set_general_register(1, 1);
+    // STCRW 700; RCHP; IPM 4; STCRW 704
+    machine.run("B239 0700 B23B 0000 B222 0040 B239 0704");
+    assert_eq!(machine.take_codes(), [1]);
+    assert_eq!(machine.gr(4) >> 28, 0);
+    assert_eq!(machine.read(0x704, 4), hex("4482 0001"));
+    machine.cpu.set_general_register(1, 0x100);
+    machine.run("B23B 0000");
+    assert_eq!(machine.take_codes(), [0x15]);
+}
+
+#[test]
+fn the_monitor_counts_channel_programs() {
+    let mut machine = machine_with_subchannel::<ZArch>("B235 0700", READ);
+    let _device = machine.attach(0, DEVICE);
+    // The subchannel uses block 2.
+    machine.write_hex(0x540, "0000 0000 1890 0000 8000 0000 0002 FF00");
+    machine.cpu.set_general_register(1, 2);
+    machine.cpu.set_general_register(2, 0xA00);
+    // SCHM
+    let wait = wait_for_interruption(&machine);
+    let program = format!("B23C 0000 {ENABLE} B233 0500 {wait}");
+    assert_eq!(machine.run_with_waits(&program, |_| {}), DONE);
+    assert_eq!(machine.take_codes(), [1]);
+    assert_eq!(machine.read(0xA40, 2), hex("0001"));
+    for (options, origin) in [(4, 0), (2, 0xA10), (0x0100_0002, 0)] {
+        machine.cpu.set_general_register(1, options);
+        machine.cpu.set_general_register(2, origin);
+        machine.run("B23C 0000");
+        assert_eq!(machine.take_codes(), [0x15], "{options:X} {origin:X}");
+    }
+}

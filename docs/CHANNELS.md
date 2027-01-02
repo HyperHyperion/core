@@ -62,8 +62,17 @@ The data go directly between the buffer of the device and main storage, with hos
 
 The trait contains the commands `NO OPERATION`, `SENSE` and `SENSE ID`. A device can replace them. [Devices](DEVICES.md) tells you how to make a device that the configuration can use.
 
+## Channel reports
+
+A channel report tells the operating system that a device is new, different or removed, or that the reset of a channel path ended. `attach`, `detach` and `reset_path` put a report in a queue. `next_report` removes one word of it, for the instruction `STCRW`.
+
+`has_new_report` tells a CPU that it must do a machine-check interruption. Only one CPU gets this interruption, because `accept_report` returns true only one time. A reset removes all reports. Thus an operating system gets no reports about the devices from before its start.
+
+S/370 has no channel reports.
+
 ## Differences from Hyperion
 
+- The second word of a channel report contains the subchannel set, as the architecture tells. Hyperion puts half of this number in a different place.
 - Hyperion copies the data of a command through a buffer in each device. HyperHyperion does not.
 - In Hyperion, each device that reads records examines if a command continues a data chain. In HyperHyperion, only `Transfer` does this.
 - In Hyperion, a write command that does not use all its data never has an incorrect length. In HyperHyperion it has one, as the architecture tells.
@@ -94,6 +103,6 @@ Most of the time for a short channel program is the time in which the host start
 
 ## Not complete
 
-- The channel measurement block
-- The channel report words, and the instructions `STCRW`, `RCHP`, `SCHM` and `CHSC`
+- The times in the channel measurement block. The channel subsystem only counts the channel programs.
+- The instruction `CHSC`
 - Interpretive execution with I/O
