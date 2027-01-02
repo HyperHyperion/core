@@ -3,8 +3,8 @@
 //! Measures the speed of the interpreter with small loops.
 //!
 //! Run it with `cargo run --release -p hh-cpu --example speed`. Each loop
-//! exercises one group of instructions. The loops do not represent a real
-//! workload. The second time of each loop is with address translation, and the third time is
+//! exercises one group of instructions. An argument selects the loops whose name contains it.
+//! The loops do not represent a real workload. The second time of each loop is with address translation, and the third time is
 //! also in a virtual machine.
 
 use std::sync::Arc;
@@ -54,7 +54,7 @@ const TEXT_AREA: (u64, usize) = (0x8000, 2000);
 /// The loops. The storage at 4000 and 6000 contains zeros.
 const LOOPS: [Loop; 56] = [
     // L 1,0x800; AHI 1,1; ST 1,0x800; LR 2,1; NR 2,3; LTR 2,2
-    Loop { name: "mixed", code: "58100800 A71A0001 50100800 1821 1423 1222" },
+    Loop { name: "basic", code: "58100800 A71A0001 50100800 1821 1423 1222" },
     Loop { name: "MVC, 8 bytes", code: "D20740006000" },
     Loop { name: "MVC, 256 bytes", code: "D2FF40006000" },
     Loop { name: "MVC, 256 bytes, fill", code: "D2FF40014000" },
@@ -322,7 +322,8 @@ fn main() {
         "{:<26} {:>12} {:>12} {:>12} {:>24}",
         "loop", "ns", "ns, DAT", "ns, VM", "million instructions/s"
     );
-    for test in &LOOPS {
+    let filter = std::env::args().nth(1).unwrap_or_default();
+    for test in LOOPS.iter().filter(|test| test.name.contains(&filter)) {
         let time = measure(&instructions, test, Mode::Real);
         let translated = measure(&instructions, test, Mode::Virtual);
         let guest = measure(&instructions, test, Mode::VirtualMachine);

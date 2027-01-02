@@ -29,7 +29,7 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | Network devices | LAN adapters (LCS), OSA network cards and channel-to-channel adapters work |
 | Communications controllers | The 3705 controller and the 2703 adapter work with VTAM, TCAM, TSO and remote job entry on MVS |
 
-The next goal is to complete the devices. After that, the performance work starts.
+The work on the speed started. Loops of simple, decimal and floating-point instructions are as fast as in Hyperion or faster. Some instructions with storage operands are slower, and are the next goal.
 
 ## Documentation
 

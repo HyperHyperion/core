@@ -27,8 +27,8 @@ The compiler makes a separate interpreter for each architecture. Thus the run lo
 
 ## Execution of an instruction
 
-1. The CPU fetches the instruction. It applies prefixing and protection.
-2. The CPU moves the PSW address to the next instruction.
+1. The CPU fetches the instruction. It applies prefixing and protection, or uses a [saved result](#saved-storage-checks).
+2. The CPU moves the PSW address to the next instruction. There is a branch for each instruction length. The host processor predicts this branch. Thus it can start with the next instruction before the current instruction is complete.
 3. The CPU uses the first two bytes as an index into the instruction table, and calls the function that it finds. For some operation codes, the function uses byte 5 as an index into a second table.
 4. The function decodes the operands and executes the instruction.
 5. If the function returns a `Trap`, the CPU does a program interruption.
@@ -423,6 +423,7 @@ The module `translation` contains the translation:
 | `mod.rs` | `Cpu::map`, which finds the address space, translates an address and saves the result. |
 | `s370.rs`, `esa390.rs`, `z.rs` | The translation tables of each architecture. |
 | `lookaside.rs` | The translation-lookaside buffer. It contains 1024 blocks for each CPU. |
+| `access_buffer.rs` | The saved results of the storage checks. See [Saved storage checks](#saved-storage-checks). |
 | `access_list.rs` | Access-register translation. |
 | `address_space.rs` | The numbers of address spaces, and the primary and secondary address space in the control registers. |
 | `dispatchable_unit.rs` | The control table of a program, for `BSG` and `BSA`. |
@@ -432,6 +433,29 @@ Obey these rules:
 - To find if two operands overlap, use `Overlap::new` with their spans. It compares absolute addresses. Two different virtual addresses can be the same byte.
 - To find if two operands are in the same address space, use `Cpu::is_same_space`.
 - An instruction that changes translation tables, and that must have an effect on all CPUs, calls `Cpu::purge_all_cpus` after the change.
+
+### Saved storage checks
+
+Before an access, a CPU translates the address, applies prefixing, examines protection, and records the access in the storage key. The CPU saves the result of these steps for the full block in `AccessBuffer`. The next access to the block needs one comparison. The buffer contains 256 blocks with operands, and one block with instructions.
+
+A result is valid only while the same rules apply:
+
+| Event | Effect |
+| --- | --- |
+| The PSW has a different access key or address space | Each result contains these bits of the PSW. The CPU can use a result again when the bits are the same again. |
+| The CPU purges its lookaside buffer | Deletes all results. |
+| The prefix, or control register 0, 1, 7 or 13 changes | Deletes all results. |
+| A CPU changes a storage key, or sets a reference bit to zero | `StorageKeys::version` changes. This deletes all results in all CPUs. |
+
+Thus obey this rule: after a change of the prefix, or of a control register for address translation or protection, call `Cpu::forget_accesses`.
+
+The CPU does not save these results:
+
+- An operand in the access-register mode, or in an address space that does not agree with the PSW.
+- An access to address 0 to 8191, if low-address protection or the fetch-protection override can apply to a part of the block.
+- An access of a virtual machine that the host must examine.
+
+The CPU does not compare the version of the storage keys when it fetches an instruction. It deletes the block with instructions after each interval of 1024 instructions or less. Thus a new storage key can have an effect on instructions after this delay.
 
 ### Calls and moves between address spaces
 
@@ -883,4 +907,18 @@ Use this command to measure the interpreter with small loops. Each loop exercise
 cargo run --release -p hh-cpu --example speed
 ```
 
-The first time of each loop is with address translation off. The second time is with address translation on. The third time is also in a virtual machine.
+The first time of each loop is with address translation off. The second time is with address translation on. The third time is also in a virtual machine. To measure only some loops, add a part of their name to the command: `-- basic`.
+
+These are the times of one repetition on a host with an Intel Xeon processor of 2.1 GHz, in nanoseconds with address translation on. The same loops ran in Hyperion on the same host:
+
+| Loop | HyperHyperion | Hyperion |
+| --- | --- | --- |
+| `basic`, 7 instructions | 43 | 46 |
+| `ZAP and AP, 8 bytes` | 86 | 274 |
+| `CVB and CVD` | 49 | 71 |
+| `LD and ADB` | 26 | 68 |
+| `TR, 256 bytes` | 110 | 121 |
+| `MVC, 8 bytes` | 33 | 23 |
+| `STM and LM, 15 registers` | 50 | 27 |
+| `MVCL, 4095 bytes` | 474 | 134 |
+| `CLCL, 4095 bytes` | 639 | 129 |

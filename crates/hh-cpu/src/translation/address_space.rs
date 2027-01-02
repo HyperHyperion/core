@@ -138,6 +138,7 @@ impl<A: Arch> Cpu<A> {
         let index = u64::from(primary.index) << 16;
         let identity = primary.space.identity(self.control[4], has_instance);
         self.control[1] = primary.space.designation;
+        self.forget_accesses();
         self.control[4] = identity & !0xFFFF_0000 | index;
         self.control[5] = self.control[5] & !0xFFFF_FFFF | u64::from(primary.linkage);
     }
@@ -149,6 +150,7 @@ impl<A: Arch> Cpu<A> {
     pub fn set_secondary_space(&mut self, space: &AddressSpace, has_instance: bool) {
         self.control[3] = space.identity(self.control[3], has_instance);
         self.control[7] = space.designation;
+        self.forget_accesses();
     }
 
     /// Returns the entry of the primary address space that control register 5 selects.

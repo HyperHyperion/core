@@ -76,10 +76,18 @@ impl fmt::Display for InvalidSize {
 impl Error for InvalidSize {}
 
 mod sealed {
+    use super::{Addressing, MainStorage};
+
     /// The atomic operations for one integer type. Other crates cannot add types.
     pub trait Access: Sized {
         /// The number of bytes in the integer.
         const SIZE: usize;
+
+        /// Returns the host address of an integer, if storage contains it.
+        ///
+        /// - `storage`: main storage.
+        /// - `address`: the absolute address of the first byte.
+        fn host(storage: &MainStorage, address: u64) -> Result<*mut u8, Addressing>;
 
         /// Loads a big-endian integer.
         ///
@@ -132,6 +140,11 @@ macro_rules! storage_int {
 
         impl Access for $int {
             const SIZE: usize = size_of::<$int>();
+
+            #[inline(always)]
+            fn host(storage: &MainStorage, address: u64) -> Result<*mut u8, Addressing> {
+                storage.host_of::<{ size_of::<$int>() }>(address)
+            }
 
             #[inline(always)]
             unsafe fn load(source: *mut u8) -> Self {
@@ -272,14 +285,50 @@ impl MainStorage {
         }
     }
 
+    /// Does the function of [`MainStorage::host`] for an operand with a fixed size. It is
+    /// faster, because storage contains one page or more.
+    ///
+    /// - `SIZE`: the number of bytes, not more than a page.
+    /// - `address`: the absolute address of the first byte.
+    #[inline(always)]
+    fn host_of<const SIZE: usize>(&self, address: u64) -> Result<*mut u8, Addressing> {
+        const { assert!(SIZE <= PAGE_SIZE as usize) };
+        if address <= self.size - SIZE as u64 {
+            // SAFETY: The range is in the allocation, so the offset is too.
+            Ok(unsafe { self.base.as_ptr().add(address as usize) })
+        } else {
+            self.private_host(address, SIZE)
+        }
+    }
+
     /// Loads an integer. Guest storage is big-endian.
     ///
     /// - `address`: the absolute address of the first byte.
     #[inline(always)]
     pub fn load<T: StorageInt>(&self, address: u64) -> Result<T, Addressing> {
-        let source = self.host(address, T::SIZE)?;
+        let source = T::host(self, address)?;
         // SAFETY: `host` checked the range. All accesses to storage are atomic.
         Ok(unsafe { T::load(source) })
+    }
+
+    /// Loads the three halfwords at an even address into the high bytes of a number. The other
+    /// two bytes of the number have no meaning.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    #[inline(always)]
+    pub fn load_halfwords(&self, address: u64) -> Result<u64, Addressing> {
+        let source = self.host_of::<6>(address)?;
+        let offset = source.addr() % 8;
+        assert!(offset % 2 == 0, "the address must be even");
+        // One or two doublewords contain the bytes. Two loads are faster than a branch.
+        // SAFETY: `host_of` checked the range, and the offset is even. The size of storage is a
+        // multiple of 8, so that storage contains both doublewords. All accesses are atomic.
+        let [first, last] = unsafe {
+            [source.sub(offset), source.add(4).sub((offset + 4) % 8)]
+                .map(|source| AtomicU64::from_ptr(source.cast()).load(Ordering::Acquire))
+        };
+        let both = u128::from(u64::from_be(first)) << 64 | u128::from(u64::from_be(last));
+        Ok((both << (8 * offset) >> 64) as u64)
     }
 
     /// Stores an integer. Guest storage is big-endian.
@@ -288,7 +337,7 @@ impl MainStorage {
     /// - `value`: the integer to store.
     #[inline(always)]
     pub fn store<T: StorageInt>(&self, address: u64, value: T) -> Result<(), Addressing> {
-        let target = self.host(address, T::SIZE)?;
+        let target = T::host(self, address)?;
         // SAFETY: `host` checked the range. All accesses to storage are atomic.
         unsafe { value.store(target) };
         Ok(())
@@ -423,6 +472,18 @@ mod tests {
             assert_eq!(storage.load::<u16>(address + 3), Ok(0x0405));
             assert_eq!(storage.load::<u8>(address + 7), Ok(8));
         }
+    }
+
+    #[test]
+    fn three_halfwords_can_be_in_two_doublewords() {
+        let storage = storage();
+        storage.write(0, &std::array::from_fn::<u8, 16, _>(|index| index as u8)).unwrap();
+        for address in [0, 2, 4, 6, 8] {
+            let bytes = storage.load_halfwords(address).unwrap().to_be_bytes();
+            assert!((address as u8..).zip(&bytes[..6]).all(|(a, b)| a == *b), "{bytes:?}");
+        }
+        assert!(storage.load_halfwords(storage.size() - 6).is_ok());
+        assert!(storage.load_halfwords(storage.size() - 4).is_err());
     }
 
     #[test]

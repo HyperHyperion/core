@@ -48,6 +48,7 @@ impl<A: Arch> Cpu<A> {
         self.vector = state.vector.map(Vector::from_bits);
         self.float_control.0 = state.float_control;
         self.prefix = state.prefix;
+        self.forget_accesses();
         self.programmable_field = state.programmable_field;
         self.set_clock_comparator(state.clock_comparator);
         self.set_cpu_timer(state.cpu_timer);

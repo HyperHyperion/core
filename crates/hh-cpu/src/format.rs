@@ -24,13 +24,24 @@ pub use vector::*;
 pub struct Instruction(pub u64);
 
 impl Instruction {
+    /// Makes an instruction from its bytes.
+    ///
+    /// - `bytes`: the bytes, with the first one in the high bits. The function sets the bytes
+    ///   after the end of the instruction to zero.
+    /// - `length`: the length of the instruction in bytes.
+    #[inline(always)]
+    pub(crate) const fn from_bytes(bytes: u64, length: u8) -> Self {
+        Self(bytes & u64::MAX << (64 - 8 * length as u32))
+    }
+
     /// Returns the instruction length in bytes: 2, 4 or 6.
     ///
     /// - `first`: the first byte of the instruction.
     #[inline(always)]
     pub const fn length_of(first: u8) -> u8 {
-        // Bits 0-1 of the operation code are 00 for 2, 01 or 10 for 4, 11 for 6.
-        (first >> 6).div_ceil(2) * 2 + 2
+        // Bits 0-1 of the operation code are 00 for 2, 01 or 10 for 4, 11 for 6. Each digit of
+        // the constant is one of the lengths.
+        (0x6442_u16 >> (first >> 6 << 2)) as u8 & 15
     }
 
     /// Returns the length of this instruction in bytes.

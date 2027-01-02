@@ -46,6 +46,12 @@ impl Space {
         }
     }
 
+    /// Returns true if the operand uses the address space that the PSW selects.
+    #[inline(always)]
+    pub(crate) fn is_selected_by_psw(self) -> bool {
+        self.0 < 16
+    }
+
     /// Makes a location in this address space.
     ///
     /// - `address`: the address. It must not have more bits than the address mode.

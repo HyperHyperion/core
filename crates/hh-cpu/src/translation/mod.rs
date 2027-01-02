@@ -21,6 +21,7 @@
 //!
 //! The result is a [`Mapping`], or a [`Fault`] that tells why there is none.
 
+mod access_buffer;
 mod access_list;
 mod address_space;
 mod dispatchable_unit;
@@ -30,6 +31,7 @@ mod page_entry;
 mod s370;
 mod z;
 
+pub(crate) use access_buffer::AccessBuffer;
 pub(crate) use access_list::{AccessListBuffer, PRIMARY_LIST};
 pub(crate) use esa390::{
     invalid_page_bit as invalid_page_bit_esa390, page_entry as page_entry_esa390,
@@ -358,6 +360,13 @@ impl<A: Arch> Cpu<A> {
     /// Deletes all saved results of address translation in this CPU.
     pub fn purge_lookaside(&mut self) {
         self.lookaside.purge();
+        self.forget_accesses();
+    }
+
+    /// Deletes the saved results of the storage checks in this CPU. Do this after each change
+    /// of the prefix, and of a control register for address translation or protection.
+    pub(crate) fn forget_accesses(&mut self) {
+        self.accesses.purge();
     }
 
     /// Deletes all saved access-list entries in this CPU.

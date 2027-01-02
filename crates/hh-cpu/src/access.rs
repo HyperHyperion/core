@@ -23,6 +23,7 @@ use crate::cpu::Cpu;
 use crate::format::Instruction;
 use crate::operand::{Operand, Word};
 use crate::program::{ProgramCode, Trap};
+use crate::psw::Psw;
 use crate::space::{Location, Space};
 use crate::translation::Mapping;
 
@@ -324,11 +325,67 @@ impl<A: Arch> Cpu<A> {
     /// - `access`: the type of access.
     #[inline(always)]
     fn reach(&mut self, at: Location, length: u64, access: Access) -> Result<u64, Trap> {
-        let absolute = self.translate(at, access)?;
+        let absolute = self.find_or_examine(at, access)?;
         if self.checks_accesses {
             return self.reach_with_checks(at, absolute, length, access);
         }
         Ok(absolute)
+    }
+
+    /// Does the function of [`Cpu::translate`], but uses the saved result if there is one.
+    ///
+    /// - `at`, `access`: see [`Cpu::translate`].
+    #[inline(always)]
+    fn find_or_examine(&mut self, at: Location, access: Access) -> Result<u64, Trap> {
+        if !at.space.is_selected_by_psw() {
+            return self.translate(at, access);
+        }
+        let (rules, keys) = (self.psw.access_rules(), self.storage.keys().version());
+        match self.accesses.find(at.address, rules, keys, access) {
+            Some(absolute) => Ok(absolute),
+            None => self.examine_and_save(at, rules, keys, access),
+        }
+    }
+
+    /// Does the function of [`Cpu::translate`], and saves the result for the next access.
+    ///
+    /// - `at`, `access`: see [`Cpu::translate`].
+    /// - `rules`: see [`Psw::access_rules`].
+    /// - `keys`: the version of the storage keys.
+    #[inline(never)]
+    fn examine_and_save(
+        &mut self,
+        at: Location,
+        rules: u32,
+        keys: u32,
+        access: Access,
+    ) -> Result<u64, Trap> {
+        let absolute = self.translate(at, access)?;
+        // In the access-register mode, the PSW does not select the address space.
+        let uses_access_register =
+            self.psw.space == Psw::ACCESS_REGISTER_MODE && A::translates(&self.psw);
+        if !uses_access_register && self.is_same_for_block(at.address, absolute, access) {
+            self.accesses.insert(at.address, rules, keys, access, absolute);
+        }
+        Ok(absolute)
+    }
+
+    /// Returns true if a permitted access shows that the CPU is permitted to access the full
+    /// block.
+    ///
+    /// - `address`: the logical address.
+    /// - `absolute`: the absolute address.
+    /// - `access`: the type of access.
+    #[inline(always)]
+    fn is_same_for_block(&self, address: u64, absolute: u64, access: Access) -> bool {
+        // These rules apply to only a part of the first two blocks.
+        let has_exception = address < 0x2000
+            && match access {
+                Access::Store => self.protection_control(Cr0::LOW_ADDRESS),
+                Access::Fetch => self.protection_control(Cr0::FETCH_OVERRIDE) && self.psw.key != 0,
+            };
+        // The host of a virtual machine must know about each access after the limit.
+        absolute < self.limit && !has_exception
     }
 
     /// Does the function of [`Cpu::reach`] in a transaction, or if the control program wants
@@ -566,9 +623,18 @@ impl<A: Arch> Cpu<A> {
             let absolute = self.reach(at, M::SIZE, Access::Fetch)?;
             return Ok(M::load(&self.storage, absolute)?);
         }
+        Ok(M::from_bits(self.fetch_from_blocks(at, M::SIZE)?))
+    }
+
+    /// Reads an operand that is in two blocks, as an unsigned number.
+    ///
+    /// - `at`: the place of the operand.
+    /// - `size`: the number of bytes, 1 to 8.
+    #[cold]
+    fn fetch_from_blocks(&mut self, at: Location, size: u64) -> Result<u64, Trap> {
         let mut bytes = [0; 8];
-        self.fetch_bytes(at, &mut bytes[8 - M::SIZE as usize..])?;
-        Ok(M::from_bits(u64::from_be_bytes(bytes)))
+        self.fetch_bytes(at, &mut bytes[8 - size as usize..])?;
+        Ok(u64::from_be_bytes(bytes))
     }
 
     /// Writes a storage operand.
@@ -581,7 +647,17 @@ impl<A: Arch> Cpu<A> {
             let absolute = self.reach(at, M::SIZE, Access::Store)?;
             return Ok(value.store(&self.storage, absolute)?);
         }
-        self.store_bytes(at, &value.to_bits().to_be_bytes()[8 - M::SIZE as usize..])
+        self.store_to_blocks(at, M::SIZE, value.to_bits())
+    }
+
+    /// Writes an operand that is in two blocks.
+    ///
+    /// - `at`: the place of the operand.
+    /// - `size`: the number of bytes, 1 to 8.
+    /// - `value`: the operand, as an unsigned number.
+    #[cold]
+    fn store_to_blocks(&mut self, at: Location, size: u64, value: u64) -> Result<(), Trap> {
+        self.store_bytes(at, &value.to_be_bytes()[8 - size as usize..])
     }
 
     /// Reads bytes from storage.
@@ -758,17 +834,47 @@ impl<A: Arch> Cpu<A> {
     /// Fetches an instruction.
     ///
     /// - `address`: the logical address of the instruction.
-    #[inline(always)]
     pub(crate) fn fetch_instruction(&mut self, address: u64) -> Result<Instruction, Trap> {
+        let bytes = self.fetch_halfwords(address)?;
+        Ok(Instruction::from_bytes(bytes, Instruction::length_of((bytes >> 56) as u8)))
+    }
+
+    /// Fetches the bytes of an instruction. They are in the high bits of the result. The bits
+    /// after the end of the instruction have no meaning.
+    ///
+    /// - `address`: the logical address of the instruction.
+    #[inline(always)]
+    pub(crate) fn fetch_halfwords(&mut self, address: u64) -> Result<u64, Trap> {
+        let absolute = match self.accesses.find_code(address, self.psw.access_rules()) {
+            Some(absolute) => absolute,
+            None if Self::is_in_one_block(address, 6) => self.find_code_block(address)?,
+            None => return Ok(self.fetch_from_two_blocks(address)?.0),
+        };
+        Ok(self.storage.load_halfwords(absolute)?)
+    }
+
+    /// Returns the absolute address of an instruction, and saves the place of its block for
+    /// the next instructions.
+    ///
+    /// - `address`: the logical address of the instruction.
+    #[inline(never)]
+    fn find_code_block(&mut self, address: u64) -> Result<u64, Trap> {
+        self.require_alignment(address, 2)?;
+        let absolute = self.translate(Space::INSTRUCTION.at(address), Access::Fetch)?;
+        if self.is_same_for_block(address, absolute, Access::Fetch) {
+            self.accesses.insert_code(address, self.psw.access_rules(), absolute);
+        }
+        Ok(absolute)
+    }
+
+    /// Fetches an instruction that can continue in the next block.
+    ///
+    /// - `address`: the logical address of the instruction.
+    #[inline(never)]
+    fn fetch_from_two_blocks(&mut self, address: u64) -> Result<Instruction, Trap> {
         self.require_alignment(address, 2)?;
         let at = Space::INSTRUCTION.at(address);
-        if Self::is_in_one_block(address, 6) {
-            let absolute = self.translate(at, Access::Fetch)?;
-            let storage = &*self.storage;
-            return Self::assemble(|offset| Ok(storage.load(absolute + offset)?));
-        }
-        // The instruction can continue in the next block. Thus examine each
-        // halfword, but only if the instruction contains it.
+        // Examine each halfword, but only if the instruction contains it.
         Self::assemble(|offset| self.fetch(self.after(at, offset)))
     }
 
