@@ -217,3 +217,30 @@ fn a_tape_is_made_copied_and_read() {
         assert!(error.starts_with(message), "{error}");
     }
 }
+
+#[test]
+fn files_of_the_host_go_to_tapes() {
+    let directory = Directory::new(
+        "host-files",
+        &[
+            ("a.txt", b"one\ntwo\n"),
+            ("b.bin", &[7; 100]),
+            ("list", b"a.txt\nBIN b.bin\n"),
+            ("in.ctl", b"a text a1 v t a.txt\nb data a1 f 100 b b.bin\n"),
+            ("out.ctl", b"a text a1 v t new.txt\nc data a1 f 100 b new.bin\n"),
+        ],
+    );
+    let run = |line: &str| directory.output(&line.split(' ').collect::<Vec<_>>(), "");
+    let built = run("tape build a.aws @list --volume vol001 --dataset my.data --separate");
+    assert_eq!(built, "The data set 1 has 2 blocks\nThe data set 2 has 2 blocks\na.aws is ready\n");
+    assert!(run("tape list a.aws").contains("MY.DATA.F0002"));
+    assert_eq!(run("tape read a.aws --text"), "one\ntwo\n");
+
+    assert_eq!(run("tape cms dump in.ctl b.het --tape-command"), "b.het is ready\n");
+    let list = run("tape cms list b.het");
+    assert!(list.contains("B        DATA     A1   F        100        1"), "{list}");
+    let result = directory.run(&["tape", "cms", "load", "out.ctl", "b.het"], "");
+    let error = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(error, "the tape does not have these files: C DATA\n");
+    assert_eq!(fs::read(directory.0.join("new.txt")).unwrap(), b"one\ntwo\n");
+}

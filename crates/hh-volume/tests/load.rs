@@ -2,9 +2,10 @@
 
 //! Tests that make a disk from files, and read its data sets again.
 
+mod common;
+
 use std::fs;
 use std::io;
-use std::path::PathBuf;
 
 use hh_devices::disk::Compression;
 use hh_devices::disk::create::Format;
@@ -13,29 +14,9 @@ use hh_volume::{
     Dataset, Date, NewVolume, Organization, Position, Volume, correct_transfers, load,
 };
 
-/// A directory for the files of a test. The test removes it at its end.
-struct Directory(PathBuf);
+use common::Directory;
 
 impl Directory {
-    /// Makes the directory.
-    ///
-    /// - `name`: the name of the test.
-    fn new(name: &str) -> Self {
-        let path = std::env::temp_dir().join(format!("hh-load-{}-{name}", std::process::id()));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
-    }
-
-    /// Writes a file, and returns its name.
-    ///
-    /// - `name`: the name in the directory.
-    /// - `contents`: the contents.
-    fn file(&self, name: &str, contents: &[u8]) -> String {
-        let path = self.0.join(name);
-        fs::write(&path, contents).unwrap();
-        path.to_str().unwrap().to_owned()
-    }
-
     /// Makes a disk from its description, and opens it.
     ///
     /// - `description`: the description.
@@ -48,12 +29,6 @@ impl Directory {
         let files = load(&description.parse()?, &path, options)?;
         assert_eq!(files, [path.as_path()]);
         Volume::open(&path, None, page())
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

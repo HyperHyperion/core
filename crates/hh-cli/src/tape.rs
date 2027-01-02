@@ -2,15 +2,20 @@
 
 //! The functions for tape files.
 
+use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use hh_text::CodePage;
-use hh_volume::tape::{Tape, TapeDataset, TapeFormat, TapeOptions, create_tape};
+use hh_volume::tape::{
+    NewLabels, NewTape, Source, Tape, TapeDataset, TapeFormat, TapeOptions, build_tape, create_tape,
+};
 
 use crate::arguments::{TapeCommand, TapeFormatOptions};
+use crate::cms;
 use crate::converter::{Converter, write_output};
 use crate::disk::{Result, describe, report};
+use crate::time::today;
 
 /// Does a function.
 ///
@@ -65,7 +70,70 @@ pub fn run(code_page: &str, command: &TapeCommand) -> Result<()> {
             Ok(())
         }
         TapeCommand::Split { file, parts, format } => split(&mut open(file)?, parts, format),
+        TapeCommand::Build {
+            file,
+            sources,
+            volume,
+            dataset,
+            record_length,
+            blocking,
+            binary,
+            separate,
+            ascii_labels,
+            format,
+        } => {
+            let labels = volume.clone().zip(dataset.clone()).map(|(volume, dataset)| NewLabels {
+                volume,
+                dataset,
+                created: today(),
+                is_ascii: *ascii_labels,
+            });
+            let tape = NewTape {
+                labels,
+                record_length: *record_length as usize,
+                blocking: *blocking as usize,
+                is_separate: *separate,
+            };
+            let sources = find_sources(sources, *binary)?;
+            let blocks = build_tape(file, format.into(), page, &tape, &sources)
+                .map_err(|error| describe(file, error))?;
+            for (number, blocks) in (1..).zip(blocks) {
+                println!("The data set {number} has {blocks} blocks");
+            }
+            report(std::slice::from_ref(file));
+            Ok(())
+        }
+        TapeCommand::Cms(command) => cms::run(page, command),
     }
+}
+
+/// Finds the files for a new tape.
+///
+/// - `names`: the names of the files. A name that starts with `@` is for a list of files.
+/// - `is_binary`: the files are not text. A list can also select this for one file.
+fn find_sources(names: &[String], is_binary: bool) -> Result<Vec<Source>> {
+    /// The word in a list before the name of a binary file.
+    const BINARY: &str = "BIN ";
+    let mut sources = Vec::new();
+    for name in names {
+        let Some(list) = name.strip_prefix('@') else {
+            sources.push(Source { path: name.into(), is_binary });
+            continue;
+        };
+        let text = fs::read_to_string(list).map_err(|error| describe(Path::new(list), error))?;
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let (word, rest) = line.split_at_checked(BINARY.len()).unwrap_or(("", ""));
+            sources.push(if word.eq_ignore_ascii_case(BINARY) {
+                Source { path: PathBuf::from(rest), is_binary: true }
+            } else {
+                Source { path: PathBuf::from(line), is_binary }
+            });
+        }
+    }
+    if sources.is_empty() {
+        return Err("the list has no files".into());
+    }
+    Ok(sources)
 }
 
 /// Lists the data sets of a tape with labels.

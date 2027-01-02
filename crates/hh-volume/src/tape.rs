@@ -16,6 +16,8 @@
 //! A tape mark ends each file. A tape with labels has three files for each data set: the labels
 //! before it, its data, and the labels after it. The first label of the tape has its name.
 
+mod build;
+
 use std::io;
 use std::path::Path;
 
@@ -23,6 +25,8 @@ use hh_devices::tape::{self, Compression, ImageOptions, Item, TapeError, TapeIma
 use hh_text::CodePage;
 
 use crate::{Date, RecordFormat, invalid};
+
+pub use build::{NewLabels, NewTape, Source, build_tape};
 
 /// The number of bytes in a label.
 const LABEL_LENGTH: usize = 80;
@@ -249,7 +253,7 @@ impl Tape {
     /// Reads the next item. The result is `None` at the end of the tape.
     ///
     /// - `block`: gets the data.
-    fn next(&mut self, block: &mut Vec<u8>) -> io::Result<Option<Item>> {
+    pub(crate) fn next(&mut self, block: &mut Vec<u8>) -> io::Result<Option<Item>> {
         match self.image.read(block) {
             Ok(item) => Ok(Some(item)),
             Err(TapeError::Empty) => Ok(None),
@@ -449,7 +453,7 @@ fn new_labels(name: &str, owner: &str) -> io::Result<[String; 2]> {
 ///
 /// - `path`, `format`, `page`: see [`create_tape`].
 /// - `write`: writes the contents.
-fn write_new<T>(
+pub(crate) fn write_new<T>(
     path: &Path,
     format: TapeOptions,
     page: &'static CodePage,

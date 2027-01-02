@@ -204,6 +204,10 @@ These functions make, read and copy tape files, and do not start a machine. They
 | `hyperhyperion tape read FILE [NUMBER]` | Writes a data set to the output. `NUMBER` is its position on the tape, from 1. |
 | `hyperhyperion tape copy FILE NEW` | Makes a copy, which can have a different format. |
 | `hyperhyperion tape split FILE NEW COUNT [NEW COUNT] ... [NEW]` | Copies the files of a tape to more than one new tape. |
+| `hyperhyperion tape build FILE SOURCE ...` | Makes a tape with data sets from files of the host. |
+| `hyperhyperion tape cms list FILE` | Lists the files of CMS on a tape. |
+| `hyperhyperion tape cms load CONTROL FILE` | Writes files of CMS to new files of the host. |
+| `hyperhyperion tape cms dump CONTROL FILE` | Makes a tape for CMS from files of the host. |
 
 For example, these commands make a compressed tape from an AWS tape, and then show the second data set as text:
 
@@ -232,7 +236,63 @@ The extension of a new file selects its format: `aws`, `het` (compressed) or `fk
 - `split` counts the files between tape marks. A data set with labels has three of them.
 - `map` does not show the empty files at the end of a tape.
 
-These functions replace the Hyperion programs `hetinit`, `hetget`, `hetmap`, `hetupd`, `tapecopy`, `tapemap` and `tapesplt`. They read records that continue in the next block, which `hetget` does not. They cannot use a real SCSI tape drive, which `tapecopy` can.
+### Data sets from files
+
+The command `tape build` makes a tape from text files or binary files. This example makes a tape with two data sets, `MY.JOBS.F0001` and `MY.JOBS.F0002`:
+
+```sh
+hyperhyperion tape build jobs.het one.jcl two.jcl --volume TAPE01 --dataset MY.JOBS --separate
+```
+
+| Option | Function |
+| --- | --- |
+| `-v`, `--volume NAME` | The name of the tape. Without it, the tape has no labels. |
+| `-d`, `--dataset NAME` | The name of the data set, with 17 characters or less. |
+| `-s`, `--separate` | Each file becomes a data set, and its number is a part of the name. Without this option, one data set contains all files. |
+| `-r`, `--record-length BYTES` | The length of a record. The default is 80. |
+| `-b`, `--blocking NUMBER` | The number of records in a block. The default is 1. |
+| `--binary` | The files are not text, and their data do not change. |
+| `--ascii-labels` | The labels have the character set ASCII. |
+
+- Each line becomes a record. Blanks fill a short line, and a long line loses its end.
+- A source with the name `@list` is a file with one name in each line. The word `BIN` before a name is for a binary file.
+- The last block of a binary file can be short.
+
+### Files of CMS
+
+The program `VMFPLC2` and the command `TAPE` of CMS exchange files on a tape. `tape cms list` and `tape cms load` read the two formats. `tape cms dump` writes the format of `VMFPLC2`. With the option `-t`, it writes the format of `TAPE`, which early versions of CMS such as VM/370 can read.
+
+A control file connects the files of CMS to files of the host. Each line describes one file:
+
+```text
+* Name   Type     Mode Format Length Contents  File of the host
+  MYTEST ASSEMBLE A1   F      80     TEXT      mytest.asm
+  MYTEST DATA     A1   V             BINARY    mytest.dat
+  @TM
+```
+
+| Part | Function |
+| --- | --- |
+| Name, type | 1 to 8 letters, digits, or the characters `$ # @ + - : _`. |
+| Mode | The letter of the disk, and a digit from 0 to 6. The digit is optional. |
+| Format | `F` for records of the same length, or `V` for records of different lengths. Only `F` has a length. |
+| Contents | `TEXT` is for lines of text, and `BINARY` for data without records. `STRUCTURED` is for records that each start with their length in two bytes. |
+| `@TM` | `dump` writes a tape mark. |
+
+- The line can start with a code page, such as `819/1047`.
+- A line that starts with `*`, `;` or `#` is a comment. A name with blanks must have quotation marks.
+- `load` compares the name, the type and the format. An entry without a file on the tape is an error, and the other files stay.
+- CMS has no empty files. Thus `dump` writes one blank for an empty file.
+
+### Differences from Hyperion
+
+These functions replace the Hyperion programs `hetinit`, `hetget`, `hetmap`, `hetupd`, `maketape`, `tapecopy`, `tapemap`, `tapesplt` and `vmfplc2`.
+
+- `tape read` reads records that continue in the next block, which `hetget` does not.
+- `tape build` writes the correct day and century in the labels. `maketape` writes the day before, and the years from 1900. If one block has data of a text file and of a binary file, `maketape` does not convert the text correctly.
+- `tape cms load` removes all blanks at the end of each line of text. `vmfplc2` keeps some of them if the record continues in the next block.
+- `tape cms dump` refuses a file with more than 65535 records for the format of `TAPE`. `vmfplc2` writes an incorrect number of records.
+- The tape commands cannot use a real SCSI tape drive, which `tapecopy` can.
 
 ## For developers
 

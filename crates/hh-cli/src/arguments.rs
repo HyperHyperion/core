@@ -206,6 +206,72 @@ pub enum TapeCommand {
         #[command(flatten)]
         format: TapeFormatOptions,
     },
+    /// Makes a tape with data sets from files. Each line becomes a record of fixed length
+    Build {
+        /// The new file. A file that exists does not change
+        file: PathBuf,
+        /// The files with the data. A name that starts with @ is for a list of files. In the list,
+        /// the word BIN before a name is for a binary file
+        #[arg(required = true, value_name = "SOURCE")]
+        sources: Vec<String>,
+        /// The name of the tape. Without it, the tape has no labels
+        #[arg(short, long, value_name = "NAME", requires = "dataset")]
+        volume: Option<String>,
+        /// The name of the data set, with 17 characters or less
+        #[arg(short, long, value_name = "NAME", requires = "volume")]
+        dataset: Option<String>,
+        /// The number of bytes in a record
+        #[arg(short, long, value_name = "BYTES", default_value_t = 80)]
+        record_length: u32,
+        /// The number of records in a block
+        #[arg(short, long, value_name = "NUMBER", default_value_t = 1,
+              value_parser = clap::value_parser!(u32).range(1..))]
+        blocking: u32,
+        /// The files are not text, and their data do not change
+        #[arg(long)]
+        binary: bool,
+        /// Each file becomes a data set
+        #[arg(short, long)]
+        separate: bool,
+        /// Writes the labels in ASCII
+        #[arg(long, requires = "volume")]
+        ascii_labels: bool,
+        #[command(flatten)]
+        format: TapeFormatOptions,
+    },
+    /// Lists, loads and dumps the files of CMS on a tape
+    #[command(subcommand)]
+    Cms(CmsCommand),
+}
+
+/// A function for the files of CMS on a tape.
+#[derive(Subcommand)]
+pub enum CmsCommand {
+    /// Lists the files
+    List {
+        /// The file of the tape
+        file: PathBuf,
+    },
+    /// Writes files of the tape to new files of the host
+    Load {
+        /// The control file, which selects the files and gives their contents
+        control: PathBuf,
+        /// The file of the tape
+        file: PathBuf,
+    },
+    /// Makes a tape from files of the host
+    Dump {
+        /// The control file, which describes the files
+        control: PathBuf,
+        /// The new file of the tape. A file that exists does not change
+        file: PathBuf,
+        /// Uses the format of the command TAPE, which early versions of CMS can read. Without this
+        /// option, the tape is for the program VMFPLC2
+        #[arg(short, long)]
+        tape_command: bool,
+        #[command(flatten)]
+        format: TapeFormatOptions,
+    },
 }
 
 /// The format of a new tape file.
