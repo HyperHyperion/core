@@ -15,7 +15,7 @@ use crate::EventLog;
 use crate::client::Client;
 
 /// The largest number of clients at the same time.
-const MAX_CLIENTS: usize = 32;
+pub(crate) const MAX_CLIENTS: usize = 32;
 /// The smallest number of characters in a token.
 const SHORTEST_TOKEN: usize = 16;
 /// The longest time for the last messages to the clients at the end.
@@ -197,4 +197,14 @@ fn start(
         on_end();
     })?;
     Ok(())
+}
+
+/// Compares two tokens. The time does not show how many characters are the same.
+///
+/// - `correct`: the correct token.
+/// - `token`: the token of the client.
+pub(crate) fn is_same(correct: &str, token: &str) -> bool {
+    let differences =
+        correct.bytes().zip(token.bytes()).fold(0, |sum, (one, other)| sum | (one ^ other));
+    correct.len() == token.len() && differences == 0
 }

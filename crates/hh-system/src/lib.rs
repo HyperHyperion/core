@@ -24,7 +24,7 @@ pub use devices::{DeviceAddress, DeviceError, DeviceInfo};
 pub use emulator::{Emulator, HasEnded, OrderError, StartError};
 pub use event::{Event, Listener};
 pub use information::{CommandInfo, CpuInfo, Registers};
-pub use operator::{CommandError, Reply};
+pub use operator::{CommandError, Extension, Reply};
 pub use program::ProgramFiles;
 pub use symbols::Symbols;
 pub use words::words;

@@ -73,6 +73,8 @@ pub(crate) struct Shared {
     reports: Reports,
     /// See [`ChannelSubsystem::is_busy`].
     running: AtomicUsize,
+    /// See [`ChannelSubsystem::started`].
+    pub(crate) started: AtomicU64,
     /// See [`ChannelSubsystem::on_interruption`].
     listener: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
@@ -201,6 +203,7 @@ impl ChannelSubsystem {
             measurement: Measurement::default(),
             reports: Reports::default(),
             running: AtomicUsize::new(0),
+            started: AtomicU64::new(0),
             listener: OnceLock::new(),
         };
         Self {
@@ -208,6 +211,11 @@ impl ChannelSubsystem {
             directory: RwLock::default(),
             sets: ChannelSets::default(),
         }
+    }
+
+    /// Returns the number of channel programs since the start of the system.
+    pub fn started(&self) -> u64 {
+        self.shared.started.load(Ordering::Relaxed)
     }
 
     /// Changes the type of the channels. A channel program that runs continues with its

@@ -41,6 +41,7 @@ For users:
 - [Operator commands](docs/OPERATOR.md): how to control a running machine
 - [Devices](docs/DEVICES.md): the devices and their options
 - [Control interface](docs/CONTROL.md): how a different program can control the emulator
+- [Web server](docs/WEB.md): how to use the emulator with a browser
 - [Network](docs/NETWORK.md): how to connect a guest to the network
 
 For developers:

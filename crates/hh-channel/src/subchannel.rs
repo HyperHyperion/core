@@ -268,6 +268,7 @@ impl Subchannel {
         (state.path.failed_paths, state.path.last_path) = (0, PATH);
         state.request = *request;
         self.count_program(&mut state);
+        self.shared.started.fetch_add(1, Ordering::Relaxed);
         self.submit(&mut state, false);
         Outcome::Accepted
     }

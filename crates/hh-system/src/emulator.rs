@@ -26,8 +26,8 @@ use crate::devices::{DeviceDefaults, Devices};
 use crate::engine::Engine;
 use crate::operator::{self, Context, Origin, Reply};
 use crate::{
-    CommandInfo, CpuInfo, DeviceAddress, DeviceError, DeviceInfo, Event, Listener, Registers,
-    Symbols, settings,
+    CommandInfo, CpuInfo, DeviceAddress, DeviceError, DeviceInfo, Event, Extension, Listener,
+    Registers, Symbols, settings,
 };
 
 /// The reason why the system cannot start.
@@ -111,6 +111,8 @@ pub(crate) struct Shared {
     begin: Instant,
     /// The system ends only one time.
     end: Once,
+    /// See [`Emulator::extend`].
+    pub(crate) extensions: Mutex<Vec<Weak<dyn Extension>>>,
 }
 
 /// A running system. All copies of this object control the same system.
@@ -164,6 +166,7 @@ impl Emulator {
             target: Mutex::new(0),
             begin: Instant::now(),
             end: Once::new(),
+            extensions: Mutex::default(),
         });
         watcher.lock().unwrap_or_else(PoisonError::into_inner).system = Arc::downgrade(&shared);
         serve_operator(Arc::downgrade(&shared), commands).map_err(StartError::Host)?;
@@ -207,6 +210,25 @@ impl Emulator {
     /// - `event`: the event.
     pub(crate) fn tell(&self, event: Event) {
         self.shared.operator.event(event);
+    }
+
+    /// Adds commands of a different part of the program. They exist until the extension drops.
+    ///
+    /// - `extension`: does the commands.
+    pub fn extend(&self, extension: &Arc<dyn Extension>) {
+        let mut extensions = self.shared.extensions.lock().unwrap_or_else(PoisonError::into_inner);
+        extensions.push(Arc::downgrade(extension));
+    }
+
+    /// Returns the extensions.
+    pub(crate) fn extensions(&self) -> Vec<Arc<dyn Extension>> {
+        let extensions = self.shared.extensions.lock().unwrap_or_else(PoisonError::into_inner);
+        extensions.iter().filter_map(Weak::upgrade).collect()
+    }
+
+    /// Returns the number of channel programs since the start of the system.
+    pub fn channel_programs(&self) -> u64 {
+        self.shared.guest.channels.started()
     }
 
     /// Returns the symbols.
@@ -312,8 +334,10 @@ impl Emulator {
     }
 
     /// Returns a description of all operator commands.
-    pub fn commands() -> Vec<CommandInfo> {
-        operator::describe()
+    pub fn commands(&self) -> Vec<CommandInfo> {
+        let extensions = self.extensions();
+        let added = extensions.iter().flat_map(|extension| extension.commands()).copied();
+        operator::describe().into_iter().chain(added).collect()
     }
 
     /// Gives an order to a CPU. The CPU does it a short time after the function returns.

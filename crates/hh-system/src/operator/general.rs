@@ -5,7 +5,7 @@
 use std::time::Duration;
 use std::{fs, thread};
 
-use super::{COMMANDS as ALL, CommandEntry, Context, Function, Origin, Reply, find, usage};
+use super::{CommandEntry, Context, Function, Origin, Reply, find, usage};
 use crate::Event;
 
 /// The largest number of scripts that can contain each other.
@@ -121,19 +121,24 @@ pub(super) const COMMANDS: &[CommandEntry] = &[
 
 /// Shows all commands, or the description of one of them.
 ///
+/// - `context`: the state of the command.
 /// - `arguments`: nothing, or the name of a command.
-fn help(_: &Context, arguments: &[&str]) -> Reply {
+fn help(context: &Context, arguments: &[&str]) -> Reply {
     let Some(name) = arguments.first() else {
-        let mut lines: Vec<String> = ALL
-            .into_iter()
-            .flatten()
-            .map(|entry| format!("{:<10} {}", entry.names[0], entry.summary))
+        let mut lines: Vec<String> = context
+            .emulator
+            .commands()
+            .iter()
+            .map(|info| format!("{:<10} {}", info.names[0], info.summary))
             .collect();
         lines.sort();
         lines.push("Type \"help\" and the name of a command to see its arguments.".to_owned());
         return Ok(lines);
     };
-    let entry = find(name).ok_or_else(|| format!("the command {name:?} does not exist"))?;
+    let entry = find(name)
+        .map(CommandEntry::info)
+        .or_else(|| Some(context.extension(name)?.1))
+        .ok_or_else(|| format!("the command {name:?} does not exist"))?;
     let mut lines = vec![format!("{} {}", entry.names[0], entry.usage), entry.summary.to_owned()];
     if entry.names.len() > 1 {
         lines.push(format!("Other names: {}", entry.names[1..].join(", ")));
