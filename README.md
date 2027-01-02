@@ -9,7 +9,7 @@ HyperHyperion is a mainframe emulator for System/370, ESA/390 and z/Architecture
 
 ## Status
 
-The project is in early development. HyperHyperion can run MVS 3.8j, and it can start Linux on Z. You can get the [latest build](https://github.com/HyperHyperion/core/releases/tag/latest) for Linux, but it is not a stable release. **Make a copy of your disk images before you use them.**
+The project is in early development. HyperHyperion can run MVS 3.8j, and it can start Linux on Z from a disk. You can get the [latest build](https://github.com/HyperHyperion/core/releases/tag/latest) for Linux, but it is not a stable release. **Make a copy of your disk images before you use them.**
 
 | Part | Status |
 | --- | --- |
@@ -21,10 +21,10 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | Operator commands | Most commands work |
 | The emulator program | Works with a command line |
 | Control by other programs | Works. A program with windows that uses it is planned |
-| Operating systems | MVS 3.8j (TK4-) runs batch jobs and terminal users (TSO). Linux on Z starts from a kernel file, with two processors |
+| Operating systems | MVS 3.8j (TK4-) runs batch jobs and terminal users (TSO). Linux on Z starts from a disk or from a kernel file, with two processors |
 | Tapes and network devices | Planned |
 
-The next goals are Linux on Z from a disk, tapes and network devices.
+The next goals are tapes and network devices.
 
 ## Documentation
 

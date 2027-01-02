@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_cpu::{Arch, Esa390, FeatureSet, S370, ZArch};
+use hh_processor::system::LoadDevice;
 use hh_processor::{Clock, Event, Exit, Observer, Processor, code_page};
 use hh_storage::{KeyBlock, StorageKey};
 use support::{DONE, Machine, hex, running_psw, system, wait_psw};
@@ -368,6 +369,50 @@ impl Observer for Operator {
 
     fn command(&mut self, command: &str) -> Option<String> {
         command.strip_prefix("ECHO ").map(str::to_owned)
+    }
+}
+
+#[test]
+fn a_program_reads_and_changes_the_device_of_the_program_load() {
+    /// Runs `DIAG 2,4,308`. Returns the result in register 3.
+    fn run(machine: &mut Machine<ZArch>, function: u32, area: u32) -> u32 {
+        for (register, value) in [(2, area), (3, 0), (4, function)] {
+            machine.cpu.set_general_register(register, value.into());
+        }
+        machine.run("8324 0308");
+        machine.gr(3)
+    }
+    let mut machine = Machine::<ZArch>::new();
+    let system = system();
+    machine.cpu.connect(&system, 0);
+    machine.write(0x1000, &[0xFF; 201]);
+    assert_eq!(run(&mut machine, 6, 0x1000), 0x102);
+    assert_eq!(machine.read(0x1000, 4), [0xFF; 4]);
+
+    system.set_load_device(Some(LoadDevice { set: 1, number: 0x0A80 }));
+    system.service.set_load_parameter("2");
+    assert_eq!(run(&mut machine, 6, 0x1000), 1);
+    assert_eq!(machine.read(0x1000, 24), hex("000000C800000000000000C002000000F240404040404040"));
+    assert_eq!(machine.read(0x106C, 4), hex("00010A80"));
+    assert_eq!(machine.read(0x10C7, 2), hex("00FF"));
+    assert_eq!(machine.take_codes(), [END, END]);
+
+    // The program selects a different device and parameter.
+    machine.write_hex(0x1010, "F3C1");
+    machine.write_hex(0x106D, "00 0190");
+    assert_eq!(run(&mut machine, 5, 0x1000), 1);
+    let device = LoadDevice { set: 0, number: 0x0190 };
+    assert_eq!(system.load_device(), Some(device));
+    assert_eq!(system.service.load_parameter().to_vec(), hex("F3C1404040404040"));
+    // A different type of device.
+    machine.write_hex(0x100C, "04");
+    assert_eq!(run(&mut machine, 5, 0x1000), 0x102);
+    assert_eq!(machine.take_codes(), [END, END]);
+
+    // A function that does not exist, and an area that is not on a page boundary.
+    for (function, area) in [(8, 0x1000), (6, 0x1008)] {
+        run(&mut machine, function, area);
+        assert_eq!(machine.take_codes(), [6], "{function}");
     }
 }
 

@@ -468,7 +468,7 @@ impl Runner {
                 Exit::ProgramLoop => self.judge.program_loop(),
                 Exit::Budget | Exit::Wait { interruptible: true } => self.judge.timeout(),
                 // The machine does this change, and does not return the exit.
-                Exit::ChangeMode(_) => {}
+                Exit::ChangeMode(_) | Exit::Restart(_) => {}
                 Exit::Unsupported(function) => return Err(Unsupported(function.to_owned())),
             }
         }

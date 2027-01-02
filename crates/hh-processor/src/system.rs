@@ -14,7 +14,7 @@
 //! machine to the guest, the topology, and the signals.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread;
 
 use hh_channel::{ChannelMode, ChannelSubsystem};
@@ -184,6 +184,15 @@ impl Topology {
     }
 }
 
+/// The device of an initial program load.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoadDevice {
+    /// The subchannel set.
+    pub set: u8,
+    /// The device number.
+    pub number: u16,
+}
+
 /// The data that all CPUs of a machine share.
 #[derive(Debug)]
 pub struct System {
@@ -197,6 +206,7 @@ pub struct System {
     pub service: ServiceProcessor,
     /// The operator pressed the interrupt key, and no CPU accepted the interruption.
     interrupt_key: AtomicBool,
+    load_device: Mutex<Option<LoadDevice>>,
     identity: RwLock<Arc<Identity>>,
     wrapping_keys: RwLock<Arc<WrappingKeys>>,
     expanded_storage: RwLock<Option<Arc<ExpandedStorage>>>,
@@ -221,6 +231,7 @@ impl System {
             service,
             topology: Topology::default(),
             interrupt_key: AtomicBool::new(false),
+            load_device: Mutex::default(),
             wrapping_keys: RwLock::new(Arc::new(identity.make_wrapping_keys())),
             identity: RwLock::new(Arc::new(identity)),
             expanded_storage: RwLock::default(),
@@ -244,6 +255,19 @@ impl System {
     /// none, for example because a different CPU accepted it.
     pub fn take_interrupt_key(&self) -> bool {
         self.interrupt_key.swap(false, Ordering::AcqRel)
+    }
+
+    /// Returns the device of the last initial program load, or the one that the guest selected
+    /// for the next. It is `None` if the program came from files of the host.
+    pub fn load_device(&self) -> Option<LoadDevice> {
+        *self.load_device.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Changes the device of [`System::load_device`].
+    ///
+    /// - `device`: the device.
+    pub fn set_load_device(&self, device: Option<LoadDevice>) {
+        *self.load_device.lock().unwrap_or_else(PoisonError::into_inner) = device;
     }
 
     /// Returns the data that identifies the machine.

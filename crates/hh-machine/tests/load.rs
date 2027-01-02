@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use hh_channel::{ChannelStatus, Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus};
 use hh_machine::{Architecture, Image, LoadError, LoadOptions, Machine};
 use hh_processor::signals::{Order, Response};
+use hh_processor::system::LoadDevice;
 use hh_processor::{Event, Exit, IgnoreEvents, Observer};
 use hh_storage::KeyBlock;
 
@@ -144,15 +145,19 @@ fn a_load_examines_the_psw() {
     assert_eq!(machine.run(Duration::from_secs(60)), [Exit::Stopped]);
 }
 
-/// Records each halt.
+/// Records each halt and each message.
 #[derive(Default)]
-struct Halts(Vec<(u16, Exit, Vec<u8>)>);
+struct Halts(Vec<(u16, Exit, Vec<u8>)>, Vec<String>);
 
 impl Observer for Halts {
     fn event(&mut self, _event: Event) {}
 
     fn halted(&mut self, cpu: u16, reason: Exit, psw: &[u8]) {
         self.0.push((cpu, reason, psw.to_vec()));
+    }
+
+    fn message(&mut self, text: &str) {
+        self.1.push(text.to_owned());
     }
 }
 
@@ -231,4 +236,47 @@ fn the_service_processor_loads_a_program_without_a_device() {
     assert!(matches!(machine.load_images(&[], options), Err(LoadError::Psw(_))));
     let options = LoadOptions { cpu: 2, ..options };
     assert_eq!(machine.load_images(&images, options), Err(LoadError::NoCpu(2)));
+}
+
+#[test]
+fn a_program_starts_the_system_again_from_its_device() {
+    // DIAG 2,3,308
+    let (first, again) = (first_record(0x0008_0000_0000_0200), [0x83, 0x23, 0x03, 0x08]);
+    let halts = Arc::new(Mutex::new(Halts::default()));
+    let records: [&[u8]; 4] = [&first, &again, &first, &PROGRAM];
+    let mut machine = machine(Architecture::ZArch, 2, halts.clone(), &records);
+    machine.storage().store(0x1000, 5_u8).unwrap();
+    // Function 3 clears main storage.
+    let options = LoadOptions { cpu: 1, clear: false, registers: Some([3; 16]) };
+    machine.load(0, 0x00C, options).unwrap();
+    let wait = Exit::Wait { interruptible: false };
+    assert_eq!(machine.run(Duration::from_secs(60)), [Exit::Stopped, wait]);
+    assert_eq!(machine.storage().load(0x1000), Ok(0_u8));
+    assert_eq!(machine.cpus()[1].general_register(1), 0xABC);
+    let message = "the program starts the system again from device 0:000C";
+    assert_eq!(halts.lock().unwrap().1, [message]);
+
+    // The device has no more records.
+    machine.storage().write(0x200, &again).unwrap();
+    machine.load_images(&[], LoadOptions { registers: Some([7; 16]), ..options }).unwrap();
+    machine.system().set_load_device(Some(LoadDevice { set: 0, number: 0x00C }));
+    assert_eq!(machine.run(Duration::from_secs(60)), [Exit::Stopped; 2]);
+    let messages = &halts.lock().unwrap().1;
+    assert!(messages[2].starts_with("the program cannot start the system again"), "{messages:?}");
+}
+
+#[test]
+fn a_program_resets_the_machine_and_continues_in_storage() {
+    let halts = Arc::new(Mutex::new(Halts::default()));
+    let mut machine = machine(Architecture::ZArch, 1, halts, &[]);
+    // LA 4,200; ST 4,4; DIAG 1,1,308
+    let program = vec![0x41, 0x40, 0x02, 0x00, 0x50, 0x40, 0x00, 0x04, 0x83, 0x11, 0x03, 0x08];
+    let images =
+        [(0, first_record(0x0008_0000_0000_0300)), (0x200, PROGRAM.to_vec()), (0x300, program)]
+            .map(|(address, bytes)| Image { address, bytes });
+    let options = LoadOptions { registers: Some([1; 16]), ..LoadOptions::default() };
+    machine.load_images(&images, options).unwrap();
+    let wait = Exit::Wait { interruptible: false };
+    assert_eq!(machine.run(Duration::from_secs(60)), [wait]);
+    assert_eq!(machine.cpu().general_register(1), 0xABC);
 }

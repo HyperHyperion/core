@@ -586,4 +586,8 @@ impl Observer for Watcher {
     fn halted(&mut self, cpu: u16, reason: Exit, psw: &[u8]) {
         self.listener.event(Event::Halted { cpu, reason, psw: psw.to_vec() });
     }
+
+    fn message(&mut self, text: &str) {
+        self.listener.event(Event::Message(text.to_owned()));
+    }
 }

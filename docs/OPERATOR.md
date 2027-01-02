@@ -42,6 +42,12 @@ ipl vmlinuz initrd initrd.gz parm root=/dev/dasda1
 
 `PARM` uses all of the text that follows it. Thus it must be the last option.
 
+### Linux from a disk
+
+To start Linux from a disk, use the number of the disk, such as `ipl 200`. The boot loader `zipl` must be on the disk. The Linux commands `dasdfmt`, `fdasd` and `zipl` prepare an emulated disk as they prepare a real one. `LOADPARM` selects an entry in the menu of the boot loader.
+
+If you use the command `reboot` in Linux, the machine starts from the same disk again. If Linux came from a kernel file, it cannot do this. Then use `ipl` again.
+
 ## Devices
 
 | Command | Function |

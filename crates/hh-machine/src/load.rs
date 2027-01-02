@@ -23,6 +23,8 @@ use hh_channel::{
     ChannelStatus, Outcome, PathControl, PathFlags, Request, RequestFlags, StatusFlags, StatusWord,
     Subchannel, UnitStatus,
 };
+use hh_processor::Restart;
+use hh_processor::system::LoadDevice;
 use hh_storage::KeyBlock;
 
 use crate::architecture::Architecture;
@@ -161,10 +163,41 @@ impl Machine {
     /// - `options`: see [`LoadOptions`].
     pub fn load_images(&mut self, images: &[Image], options: LoadOptions) -> Result<(), LoadError> {
         self.begin_load(options)?;
+        self.system().set_load_device(None);
         images.iter().try_for_each(|image| self.store_image(image))?;
+        self.finish_load(options, self.initial_psw())
+    }
+
+    /// Returns the PSW at the address zero.
+    fn initial_psw(&self) -> [u8; 8] {
         let mut psw = [0; 8];
+        // The architecture permits storage of any size that contains the prefix area.
         let _ = self.storage().read(0, &mut psw);
-        self.finish_load(options, psw)
+        psw
+    }
+
+    /// Resets the machine, and starts a program again. The guest requested this. If it is not
+    /// successful, the operator receives a message, and all CPUs are stopped.
+    ///
+    /// - `restart`: the place of the program.
+    /// - `cpu`: the address of the CPU that starts.
+    pub(crate) fn restart(&mut self, restart: Restart, cpu: u16) {
+        let mut options = LoadOptions { cpu, ..LoadOptions::default() };
+        let result = match restart {
+            Restart::Storage => self
+                .begin_load(options)
+                .and_then(|()| self.finish_load(options, self.initial_psw())),
+            Restart::Device { source: LoadDevice { set, number }, clear } => {
+                self.tell(&format!(
+                    "the program starts the system again from device {set}:{number:04X}"
+                ));
+                options.clear = clear;
+                self.load(set, number, options)
+            }
+        };
+        if let Err(error) = result {
+            self.tell(&format!("the program cannot start the system again: {error}"));
+        }
     }
 
     /// Does an initial program load and starts one CPU. A z/Architecture machine changes to
@@ -178,11 +211,12 @@ impl Machine {
         let subchannel =
             self.system().channels.find_device(set, device).ok_or(LoadError::NoDevice(device))?;
 
+        self.system().set_load_device(Some(LoadDevice { set, number: device }));
+
         // The architecture permits storage of any size that contains the prefix area.
         let _ = self.storage().store(0, FIRST_COMMAND);
         self.run_initial_program(options.cpu.into(), device, &subchannel)?;
-        let mut psw = [0; 8];
-        let _ = self.storage().read(0, &mut psw);
+        let psw = self.initial_psw();
 
         if self.architecture() != Architecture::S370 {
             let _ = self.storage().store(DEVICE, u64::from(subchannel.id().word()) << 32);
