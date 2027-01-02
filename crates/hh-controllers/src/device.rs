@@ -3,7 +3,7 @@
 //! The parts that all devices have.
 
 use std::fmt;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hh_channel::Outcome;
 use hh_channel::{ControlUnit, DeviceLine, UnitStatus};
@@ -12,6 +12,9 @@ use hh_devices::typewriter::Station;
 use hh_text::CodePage;
 
 use crate::ConfigurationError;
+
+/// Shows a message of a device to the operator.
+pub type Notice = Arc<dyn Fn(String) + Send + Sync>;
 
 /// The properties of the machine that the devices use.
 pub struct Environment<'a> {
@@ -24,6 +27,8 @@ pub struct Environment<'a> {
     pub station: &'a dyn Fn() -> Box<dyn Station>,
     /// The server to which the clients of the terminals connect.
     pub terminals: &'a TerminalServer,
+    /// Shows a message of the device to the operator.
+    pub tell: Notice,
 }
 
 /// The class of a device, for the operator.
@@ -41,6 +46,8 @@ pub enum DeviceClass {
     Display,
     /// Disks.
     Disk,
+    /// Tape drives.
+    Tape,
 }
 
 impl fmt::Display for DeviceClass {
@@ -53,6 +60,7 @@ impl fmt::Display for DeviceClass {
             Self::Console => "CON",
             Self::Display => "DSP",
             Self::Disk => "DASD",
+            Self::Tape => "TAPE",
         })
     }
 }
@@ -159,6 +167,13 @@ pub(crate) fn identifier(control_unit: (u16, u8), device: (u16, u8)) -> [u8; 7] 
 pub(crate) fn type_number(name: &str) -> u16 {
     let digits = name.split('-').next().unwrap_or(name);
     u16::from_str_radix(digits, 16).expect("the name of a device type starts with its number")
+}
+
+/// Returns the number of a device. It is zero if the device is not part of the machine.
+///
+/// - `line`: the line of the device.
+pub(crate) fn device_number(line: &DeviceLine) -> u16 {
+    line.subchannel().map_or(0, |subchannel| subchannel.device())
 }
 
 /// Makes a function that tells the program that a device became ready. The function returns

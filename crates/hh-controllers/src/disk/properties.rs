@@ -14,7 +14,7 @@ use hh_devices::disk::SerialNumber;
 use hh_devices::disk::model::{Capacity, DiskType};
 use hh_text::CodePage;
 
-use crate::device::identifier;
+use crate::device::{device_number, identifier};
 
 /// The number of bytes in the device characteristics.
 pub(super) const CHARACTERISTICS_LENGTH: usize = 64;
@@ -158,7 +158,7 @@ pub(super) struct Properties {
 impl Properties {
     /// Returns the device number. It is zero if the disk is not part of a machine.
     pub(super) fn device_number(&self) -> u16 {
-        self.line.subchannel().map_or(0, |subchannel| subchannel.device())
+        device_number(&self.line)
     }
 
     /// Returns the identifier of the subsystem.

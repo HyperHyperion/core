@@ -17,14 +17,15 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | Channels | Work |
 | Card devices, printers, consoles and 3270 terminals | Work |
 | Disks | Work with normal and compressed disk images, and with shadow files |
+| Tapes | Work with AWS, HET and FakeTape files |
 | Configuration files | Hyperion, TOML, YAML and JSON files can be read |
 | Operator commands | Most commands work |
 | The emulator program | Works with a command line |
 | Control by other programs | Works. A program with windows that uses it is planned |
 | Operating systems | MVS 3.8j (TK4-) runs batch jobs and terminal users (TSO). Linux on Z starts from a disk or from a kernel file, with two processors |
-| Tapes and network devices | Planned |
+| Network devices | Planned |
 
-The next goals are tapes and network devices.
+The next goal is network devices.
 
 ## Documentation
 

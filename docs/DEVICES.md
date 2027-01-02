@@ -78,6 +78,49 @@ A shadow file contains only the changes of a compressed image. If the emulator c
 
 The character before the last dot in the name of the shadow file is the position of the file, from `1` to `8`. The emulator opens all shadow files that exist, and changes only the last one.
 
+## Tapes: 3410, 3411, 3420, 3422, 3430, 3480, 3490, 3590, 8809, 9347 and 9348
+
+The first argument is the file with the tape, or `*` for an empty drive. If the file does not exist, HyperHyperion makes an empty tape. The command `devinit` puts a different tape into the drive.
+
+HyperHyperion uses the same files as Hyperion. The start of the file shows its format. For a new file, the extension of the name selects the format.
+
+| Extension | Format |
+| --- | --- |
+| `.aws` or a different one | AWS, without compression |
+| `.het` | HET, which is AWS with compressed blocks |
+| `.fkt` | FakeTape, which Flex-ES uses |
+| `.tdf` | A list of files in the format of Optical Media Attach. The program can only read it. |
+
+| Argument | Function |
+| --- | --- |
+| `readonly=1`, `ro` or `noring` | The program cannot write. |
+| `readonly=0`, `rw` or `ring` | The program can write. This is the default. |
+| `compress=0` or `idrc=0` | Do not compress new blocks. |
+| `method=1` or `method=2` | Compress new blocks with `zlib` or `bzip2`. The default is `zlib` for a HET file. |
+| `level=4` | The level of the compression, from 1 to 9. |
+| `chunksize=65535` | The largest part of a block that has its own header, from 4096 to 65535. |
+| `awstape` | Write a file that programs for the original AWS format can read: no compression, and parts of 4096 bytes. |
+| `maxsize=200M` | The length of the tape. The unit can be `K`, `M`, `G` or `T`. The default is a tape without an end. |
+| `maxsizeK=200000` or `maxsizeM=200` | The same, with the unit in the name. |
+| `eotmargin=128K` | The distance from the end at which the drive tells the program that the end is near. |
+| `strictsize=1` | The file never becomes longer than `maxsize`. Without this argument, a drive can complete the last block. |
+
+The arguments `deonirq` and `noautomount` have no effect.
+
+### The automatic loader
+
+If the first argument is `@` and the name of a file, the drive has an automatic loader. Each line of the file has the name of a tape and its arguments. If a line starts with `*`, its arguments are for all tapes. When the program unloads a tape, the drive gets the next one.
+
+```
+* readonly=1
+tapes/one.het
+tapes/two.aws
+```
+
+### The display
+
+The drives 3480, 3490 and 3590 have a display with eight characters. If the program changes its text, the operator gets a message. The command `devlist` also shows the text, the position of the tape and the last error of the host.
+
 ## Console typewriters: 1052-C and 3215-C
 
 The operator uses this console in the same window as the commands of the emulator. The first argument is the text that the operator types before a line for this console. The argument `noprompt` removes the message that tells the operator to type a line.
@@ -144,7 +187,17 @@ The module `disk` of `hh-devices` has these parts:
 - `create` makes a new disk image.
 - `compressed` contains the format of compressed images. `layer` reads and writes one file, `space` finds free space in the file, and `method` has the compression methods. `queue` keeps the changed tracks until a thread compresses and writes them.
 
+The module `tape` of `hh-devices` has these parts:
+
+- `TapeImage` reads and writes blocks and tape marks. Each format of a tape file implements it.
+- `Tape` adds the functions that do not depend on the format, such as the block numbers and the end of the tape.
+- `format` contains the headers of the AWS and FakeTape formats, and `blocks` uses them. `optical` reads the format of Optical Media Attach.
+
+The module `compression` contains the compression methods for disks and tapes.
+
 The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
+
+The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
 
 Thus a test can use a device without a channel program, and two control units can use the same device.
 
@@ -196,3 +249,20 @@ The same programs were used with compressed images. Hyperion's tools `cckdcdsk` 
 - A new version of a track does not replace the old one immediately. Hyperion moves tracks to make a file smaller while the system operates. HyperHyperion does not move tracks. It puts new data in the smallest sufficient free space. A file can thus be larger than with Hyperion.
 - Two programs cannot use the same file at the same time if one of them can write to it.
 - A damaged image is an error. Hyperion can replace a damaged track with an empty one.
+
+### Tapes
+
+These tests were done:
+
+- MVS 3.8j wrote three files with labels to a 3420 in two formats of records, unloaded the tape, and read the data again. Hyperion's tool `hetinit` made the tape, and its tool `hetmap` read the result.
+- Linux on Z wrote and read 47 MB on a 3480, a 3490 and a 3590. The data were the same.
+
+These conditions are different:
+
+- A SCSI tape drive of the host cannot be used.
+- The program cannot select a file of the host as the next tape. Thus the statement `AUTOMOUNT` has no effect, and the control unit rejects the command for this function.
+- `DATA SECURITY ERASE` removes the data from the file.
+- `SYNCHRONIZE` is also correct for a tape that the program can only read.
+- The display shows only the messages of the program, and not the short messages of the drive, such as `REWINDNG`.
+
+On a 3590, the command `mt eod` of Linux reports an error at the end of the data. The cause is the driver `tape_3590` of Linux, which does not see a tape mark when it moves the tape.

@@ -174,6 +174,10 @@ impl Bench {
             identifies_old_devices: false,
             station: &|| Box::new(window.clone()),
             terminals: &terminals,
+            tell: Arc::new({
+                let window = window.clone();
+                move |text| window.show(&text)
+            }),
         };
         let arguments = arguments.iter().map(|&text| text.to_owned()).collect::<Vec<_>>();
         let line = DeviceLine::default();

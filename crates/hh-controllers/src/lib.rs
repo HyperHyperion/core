@@ -21,13 +21,15 @@ mod disk;
 mod display;
 #[cfg(feature = "printer")]
 mod printer;
+#[cfg(feature = "tape")]
+mod tape;
 #[cfg(any(feature = "display", feature = "typewriter"))]
 mod terminal;
 #[cfg(feature = "typewriter")]
 mod typewriter;
 
 pub use arguments::ConfigurationError;
-pub use device::{Device, DeviceClass, DeviceType, Environment, Panel, PanelError};
+pub use device::{Device, DeviceClass, DeviceType, Environment, Notice, Panel, PanelError};
 pub use hh_devices::terminal::{Logo, TerminalServer};
 pub use hh_devices::typewriter::Station;
 
@@ -45,6 +47,8 @@ const DEVICE_TYPES: &[&dyn DeviceType] = &[
     &display::DisplayType,
     #[cfg(feature = "printer")]
     &printer::PrinterType,
+    #[cfg(feature = "tape")]
+    &tape::TapeType,
     #[cfg(feature = "typewriter")]
     &typewriter::TerminalTypewriterType,
     #[cfg(feature = "typewriter")]

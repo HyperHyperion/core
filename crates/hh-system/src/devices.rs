@@ -240,6 +240,10 @@ impl Devices {
             identifies_old_devices: defaults.identifies_old_devices,
             station: &station,
             terminals: &self.terminals,
+            tell: Arc::new({
+                let listener = Arc::clone(&self.listener);
+                move |text| listener.event(Event::Message(format!("device {address}: {text}")))
+            }),
         };
         let device = create(device_type, arguments, line, &environment)?;
         let uses_window = uses_window.get();
@@ -373,7 +377,10 @@ impl Devices {
             old.arguments = arguments;
             if matches!(
                 old.panel.class(),
-                DeviceClass::CardReader | DeviceClass::CardPunch | DeviceClass::Printer
+                DeviceClass::CardReader
+                    | DeviceClass::CardPunch
+                    | DeviceClass::Printer
+                    | DeviceClass::Tape
             ) {
                 // The program can wait for a device that needs the operator.
                 old.line.present(UnitStatus::DEVICE_END);
