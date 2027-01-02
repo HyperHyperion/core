@@ -13,6 +13,8 @@ The crate `hh-channel` contains the channel subsystem. It uses `hh-storage`. It 
 | `ControlUnit` | The trait that each device implements. |
 | `Transfer` | Moves the data of one command between a device and main storage. |
 | `DeviceLine` | Lets a device ask for attention. |
+| `QueueControl` | Connects the CPUs to a device that has data queues. |
+| `ActiveQueues` | Gives a device access to its data queues. |
 
 `ChannelMode` selects the channels of S/370, ESA/390 or z/Architecture. It sets the size of the blocks that a storage key controls, the largest data address, and the classes of the interruptions.
 
@@ -51,6 +53,24 @@ A control unit does not know how the program divides its storage. It calls `put`
 
 The data go directly between the buffer of the device and main storage, with host vector instructions. There is no buffer between them.
 
+## Data queues
+
+Some devices, such as OSA network cards, exchange data with the program without a channel program for each packet. IBM calls this queued direct input/output (QDIO). The module `queue` does it for all such devices:
+
+1. The program sends the queue descriptor record with a channel command. The control unit gives it to `Transfer::establish_queues`, which examines all addresses and storage keys.
+2. The program starts a second command. The control unit calls `Transfer::activate_queues`, and uses the result until the program halts the device. Thus the device operates on the host thread of its channel program, and needs no thread of its own.
+3. `ActiveQueues::wait` waits for a call. A CPU calls the device with the instruction `SIGA`, and the network calls it when a packet arrives. Some programs do not use `SIGA`, so the wait has a time limit.
+4. `next_output` and `next_input` return the next buffer that the device can use. The device gives the buffer back with `finish_output` or `finish_input`.
+
+One byte in main storage tells who owns a buffer. The store of this byte is always after the store of the data. Thus no locks are necessary between a CPU and the device.
+
+The device causes one interruption for all buffers that it completed between two waits. The program can select one of two types of interruption:
+
+- A program-controlled interruption. The program must test the subchannel.
+- An interruption with indicators. The device sets bits in two bytes that the program supplied, and the interruption identification tells that it is for an adapter. The program does not test the subchannel. The request 0021 of `CHSC` selects this type.
+
+If a buffer has an incorrect address, length or storage key, the program gets the buffer back with an error state.
+
 ## How to add a device
 
 1. Make a type that implements `ControlUnit`.
@@ -59,6 +79,8 @@ The data go directly between the buffer of the device and main storage, with hos
 4. In `identifier`, return the answer to the command `SENSE ID`.
 5. If a command waits, use `Transfer::wait`. It returns true if the program halts the operation. The command must then end.
 6. Make a `DeviceLine`. Give it and the device to `ChannelSubsystem::attach`. The device uses a copy of the line to ask for attention. If the device must always know that the program halted or cleared the subchannel, give a function to `DeviceLine::on_reset`.
+
+If the device has data queues, return its `QueueControl` in `queues`, and connect `DeviceLine::on_reset` to `QueueControl::call`. Return the type of the channel path in `channel_path`.
 
 The trait contains the commands `NO OPERATION`, `SENSE` and `SENSE ID`. A device can replace them. [Devices](DEVICES.md) tells you how to make a device that the configuration can use.
 
@@ -80,6 +102,10 @@ S/370 has no channel reports.
 - A command with a data chain and a count of zero is a program check in both command formats.
 - `SIO` with an incorrect first command gives condition code 1 and no interruption. Hyperion gives condition code 0, and then an interruption.
 - `HIO` for a device that operates always gives condition code 1 and status bytes of zero. In Hyperion, most devices give condition code 2.
+- The program does not lose packets when it has no empty buffer. They stay in the device until a buffer is empty. Hyperion removes them.
+- `SIGA` does not change the set of queues that the device examines. In Hyperion, the device then ignores the queues that are not in the mask.
+- The interruption class of a request 0021 applies. Hyperion always uses the class of the subchannel.
+- A request of `CHSC` with an incorrect subchannel or operation code gets a response with an error code. For the request 0021, Hyperion always reports success.
 - A device cannot ask for attention while its channel program is suspended. It must try again later.
 
 ## Speed
@@ -104,5 +130,4 @@ Most of the time for a short channel program is the time in which the host start
 ## Not complete
 
 - The times in the channel measurement block. The channel subsystem only counts the channel programs.
-- The instruction `CHSC`
 - Interpretive execution with I/O

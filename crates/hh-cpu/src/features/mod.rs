@@ -12,7 +12,8 @@ pub mod address_space_control;
 pub mod address_translation;
 pub mod bimodal_addressing;
 pub mod binary_float;
-pub mod channels;
+pub mod channel_subsystem_call;
+mod channels;
 pub mod checksum;
 pub mod clock;
 pub mod clock_steering;
@@ -51,6 +52,7 @@ pub mod page_lock;
 pub mod parsing_enhancement;
 pub mod perform_locked_operation;
 pub mod program_status;
+mod queued_io;
 pub mod relative_immediate;
 pub mod service_call;
 pub mod signal_processor;
@@ -77,6 +79,7 @@ pub use address_translation::{
 };
 pub use bimodal_addressing::BimodalAddressing;
 pub use binary_float::{BinaryFloat, BinaryFloatIntegers, FloatExtension};
+pub use channel_subsystem_call::ChannelSubsystemCall;
 pub use channels::{ChannelSetSwitching, Channels};
 pub use checksum::Checksum;
 pub use clock::{ExtendedClock, ExtractCpuTime, StoreClockFast, Timing};
@@ -129,6 +132,7 @@ pub use page_lock::PageLock;
 pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
 pub use program_status::{BreakingEventAddress, ProgramParameter};
+pub use queued_io::{QueueBufferState, QueuedDirectIo, ThinInterruption, VectorSummary};
 pub use relative_immediate::RelativeImmediate;
 pub use service_call::ServiceCall;
 pub use signal_processor::{SenseRunningStatus, SignalProcessor, Z_ARCHITECTURE_MODE};
@@ -215,6 +219,8 @@ fn modern<A: StackFormat + PageEntry + AssistState>(wide: bool) -> Vec<DefaultFe
         (&SignalProcessor, true),
         (&SubchannelControl, true),
         (&CancelSubchannel, true),
+        (&ChannelSubsystemCall, true),
+        (&QueuedDirectIo, true),
         (&ServiceCall, true),
         (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),
@@ -331,6 +337,9 @@ pub(crate) fn z_architecture() -> Vec<DefaultFeature<ZArch>> {
         (&MessageSecurity::<3> as _, true),
         (&MessageSecurity::<4> as _, true),
         (&MessageSecurity::<5> as _, true),
+        (&QueueBufferState as _, true),
+        (&ThinInterruption as _, true),
+        (&VectorSummary as _, true),
     ]);
     features
 }

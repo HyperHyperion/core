@@ -98,6 +98,8 @@ pub struct InstructionSet<A: Arch> {
     sixth: Box<[[Execute<A>; 0x100]; SIXTH_BYTE_GROUPS.len()]>,
     entries: BTreeMap<Opcode, Entry>,
     facilities: [u64; 4],
+    /// The names of the features that are on.
+    features: Vec<&'static str>,
     /// The function codes of each instruction that has them. There are only a few such
     /// instructions.
     functions: Vec<(Opcode, u128)>,
@@ -123,6 +125,13 @@ impl<A: Arch> InstructionSet<A> {
     /// - `bit`: the number of the facility.
     pub fn has_facility(&self, bit: u16) -> bool {
         self.facilities[usize::from(bit / 64)] << (bit % 64) >> 63 != 0
+    }
+
+    /// Returns true if a feature is on.
+    ///
+    /// - `name`: the name of the feature.
+    pub fn has_feature(&self, name: &str) -> bool {
+        self.features.contains(&name)
     }
 
     /// Returns the function codes of an instruction that the features supply. Function code
@@ -195,6 +204,7 @@ impl<A: Arch> Installer<A> {
                 sixth: Box::new([[not_installed; 0x100]; SIXTH_BYTE_GROUPS.len()]),
                 entries: BTreeMap::new(),
                 facilities: [0; 4],
+                features: Vec::new(),
                 functions: Vec::new(),
             },
             feature: "",
@@ -208,6 +218,7 @@ impl<A: Arch> Installer<A> {
     /// - `facilities`: the facility bits that the feature reports.
     pub(crate) fn begin(&mut self, feature: &'static str, facilities: &[u16]) {
         self.feature = feature;
+        self.set.features.push(feature);
         for &bit in facilities {
             self.set.facilities[usize::from(bit / 64)] |= 1 << (63 - bit % 64);
         }

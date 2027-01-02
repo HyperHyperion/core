@@ -106,11 +106,14 @@ impl<A: Arch> Cpu<A> {
     ///
     /// - `interruption`: the interruption.
     pub(crate) fn store_interruption(&self, interruption: &Interruption) {
-        let Interruption { subchannel, parameter, class } = interruption;
+        /// The program does not test the subchannel.
+        const IS_FOR_QUEUES: u32 = 0x8000_0000;
+        let Interruption { subchannel, parameter, class, is_for_queues } = interruption;
         self.store_in_prefix(SUBSYSTEM_IDENTIFICATION, subchannel.id().word());
         self.store_in_prefix(PARAMETER, *parameter);
         if A::CHANNELS == ChannelMode::ZArchitecture {
-            self.store_in_prefix(IDENTIFICATION, u32::from(*class) << 27);
+            let kind = if *is_for_queues { IS_FOR_QUEUES } else { 0 };
+            self.store_in_prefix(IDENTIFICATION, kind | u32::from(*class) << 27);
         }
     }
 }

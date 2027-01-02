@@ -8,6 +8,7 @@
 
 //! The path management control word: the part of a subchannel that the program can change.
 
+use crate::control_unit::ChannelPath;
 use crate::flags::flags;
 
 flags! {
@@ -95,15 +96,17 @@ impl PathControl {
     /// The guest interruption subclass in `guest_flags`.
     const GUEST_SUBCLASS: u8 = 0x07;
 
-    /// Makes the word for a device with one channel path. The identifier of the path is the
-    /// first byte of the device number.
+    /// Makes the word for a device with one channel path.
     ///
     /// - `device`: the device number.
-    pub(crate) fn new(device: u16) -> Self {
+    /// - `path`: the channel path.
+    /// - `has_queues`: the device has data queues.
+    pub(crate) fn new(device: u16, path: ChannelPath, has_queues: bool) -> Self {
         let mut path_identifiers = [0; 8];
-        path_identifiers[0] = device.to_be_bytes()[0];
+        path_identifiers[0] = path.identifier.unwrap_or(device.to_be_bytes()[0]);
+        let queues = if has_queues { PathFlags::QUEUES } else { PathFlags::default() };
         Self {
-            flags: PathFlags::VALID,
+            flags: PathFlags::VALID | queues,
             device,
             logical_paths: 0x80,
             installed_paths: 0x80,

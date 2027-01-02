@@ -18,6 +18,7 @@ use std::time::Duration;
 
 use crate::area::Area;
 use crate::command::{CommandFlags, CommandWord, Direction, Program};
+use crate::queue::{ActiveQueues, QueueControl, QueueError, QueueStorage};
 use crate::request::RequestFlags;
 use crate::status::ChannelStatus;
 use crate::view::Buffer;
@@ -38,6 +39,17 @@ pub(crate) trait Monitor {
     ///
     /// - `address`: the address after the command that asked for it.
     fn interrupt(&self, address: u32);
+
+    /// Causes an interruption for the data queues of the device.
+    ///
+    /// - `class`: the interruption subclass, if the program does not have to test the
+    ///   subchannel after the interruption.
+    fn interrupt_for_queues(&self, class: Option<u8>);
+
+    /// Changes the status bit that tells the program if the data queues are active.
+    ///
+    /// - `is_active`: the value.
+    fn set_queues_active(&self, is_active: bool);
 
     /// Returns true if the channel program must stop.
     fn is_stopped(&self) -> bool;
@@ -266,6 +278,30 @@ impl<'a> Transfer<'a> {
     /// - `limit`: the time to wait.
     pub fn wait(&self, limit: Duration) -> bool {
         self.monitor.wait_for_stop(limit)
+    }
+
+    /// Returns main storage for the data queues. The address limit applies, but the access key of
+    /// the channel program does not, because the queues have keys of their own.
+    fn queue_storage(&self) -> QueueStorage<'a> {
+        let view = &self.program.view;
+        QueueStorage { storage: view.storage, addresses: view.addresses.clone() }
+    }
+
+    /// Gets the queue descriptor record of the program, which describes the data queues.
+    ///
+    /// - `control`: receives the queues.
+    pub fn establish_queues(&mut self, control: &QueueControl) -> Result<(), QueueError> {
+        /// The size of the record with the largest number of descriptors.
+        const LONGEST_RECORD: usize = 0x1000;
+        let record = self.take_all(LONGEST_RECORD);
+        control.establish(&self.queue_storage(), &record)
+    }
+
+    /// Activates the data queues. The result is `None` if the program did not supply queues.
+    ///
+    /// - `control`: the connection between the CPUs and the device.
+    pub fn activate_queues<'t>(&'t self, control: &'t QueueControl) -> Option<ActiveQueues<'t>> {
+        ActiveQueues::new(control, self.monitor, self.queue_storage())
     }
 
     /// Returns true if the channel moved one or more bytes.

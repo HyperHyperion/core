@@ -204,8 +204,9 @@ impl StatusWord {
         } else {
             flags.remove(StatusFlags::SUSPENDED | StatusFlags::PENDING_FUNCTIONS);
             flags.remove(StatusFlags::FUNCTIONS | StatusFlags::PATH_NOT_OPERATIONAL);
+            flags.remove(StatusFlags::QUEUES_ACTIVE);
         }
-        flags.remove(StatusFlags::QUEUES_ACTIVE | StatusFlags::CONTROL);
+        flags.remove(StatusFlags::CONTROL);
         true
     }
 }

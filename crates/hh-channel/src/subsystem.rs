@@ -26,7 +26,7 @@ use crate::measurement::Measurement;
 use crate::path_control::{PathControl, PathFlags};
 use crate::report::Reports;
 use crate::request::{Request, RequestFlags};
-use crate::subchannel::{DeviceLine, Subchannel};
+use crate::subchannel::{Accepted, DeviceLine, Subchannel};
 use crate::view::View;
 use crate::workers::Workers;
 
@@ -158,6 +158,8 @@ pub struct Interruption {
     pub parameter: u32,
     /// The interruption subclass, or the channel number in S/370.
     pub class: u8,
+    /// The interruption tells about data queues. The program does not test the subchannel.
+    pub is_for_queues: bool,
 }
 
 /// The subchannels, in the sequence of their numbers, and the devices.
@@ -411,8 +413,8 @@ impl ChannelSubsystem {
             let subchannel = self.subchannel(id)?;
             // If a different CPU removed the status a moment ago, this function continues with
             // the next interruption.
-            if let Some((parameter, class)) = subchannel.accept() {
-                return Some(Interruption { subchannel, parameter, class });
+            if let Some(Accepted { parameter, class, is_for_queues }) = subchannel.accept() {
+                return Some(Interruption { subchannel, parameter, class, is_for_queues });
             }
         }
     }
