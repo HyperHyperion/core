@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use hh_channel::{ChannelStatus, UnitStatus};
 use hh_controllers::ConfigurationError;
 use hh_devices::disk::Compression;
-use hh_devices::disk::create::NewDisk;
+use hh_devices::disk::create::{Format, NewDisk};
 use hh_devices::disk::model::DiskType;
 
 use crate::support::{Bench, End, GOOD, Step, control, ends, guest, jump, read, write};
@@ -336,8 +336,8 @@ fn the_changes_of_a_compressed_disk_can_go_to_a_shadow_file() {
     std::fs::create_dir(&directory).unwrap();
     let path = directory.join("disk.cckd");
     let disk_type = DiskType::with_cylinders(0x3390, 2).unwrap();
-    let compression = Some(Compression::Zlib);
-    let disk = NewDisk { cylinders: 2, compression, ..NewDisk::new(disk_type, "TEST01") };
+    let format = Format { compression: Some(Compression::Zlib), ..Format::default() };
+    let disk = NewDisk { cylinders: 2, format, ..NewDisk::new(disk_type, "TEST01") };
     disk.create(&path).unwrap();
     let image = std::fs::read(&path).unwrap();
 

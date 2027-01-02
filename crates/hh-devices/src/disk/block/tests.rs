@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use super::super::create::{NewBlockDisk, NewDisk};
+use super::super::create::{Format, NewBlockDisk, NewDisk};
 use super::super::model::DiskType;
 use super::super::tests::TestDirectory;
 use super::super::{Compression, open};
@@ -26,7 +26,8 @@ fn new_disk(
 ) -> PathBuf {
     let path = directory.0.join("disk.fba");
     let model = BlockModel::named("3370-a1").unwrap();
-    NewBlockDisk { blocks: BLOCKS, compression, is_large, ..NewBlockDisk::new(model, "test01") }
+    let format = Format { is_large, compression };
+    NewBlockDisk { blocks: BLOCKS, format, ..NewBlockDisk::new(model, "test01") }
         .create(&path)
         .unwrap();
     path

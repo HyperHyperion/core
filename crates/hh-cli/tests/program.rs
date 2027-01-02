@@ -127,3 +127,42 @@ fn a_configuration_gets_a_different_format() {
     let again = directory.run(&["config", "convert", "old.cnf", "new.toml"], "");
     assert!(!again.status.success(), "the program must not replace a file");
 }
+
+#[test]
+fn a_disk_image_gets_a_different_format() {
+    let directory = Directory::new("disk", &[("text", b"no disk")]);
+    let run = |line: &str| directory.run(&line.split(' ').collect::<Vec<_>>(), "");
+    let output = |line: &str| {
+        let result = run(line);
+        assert!(result.status.success(), "{line}: {}", String::from_utf8_lossy(&result.stderr));
+        String::from_utf8(result.stdout).unwrap()
+    };
+    assert_eq!(output("disk create a.ckd 2311 vol001 -s 3"), "a.ckd is ready\n");
+    assert_eq!(output("disk copy a.ckd b.cckd -c zlib"), "b.cckd is ready\n");
+    assert_eq!(output("disk check b.cckd"), "b.cckd is correct\n");
+    let info = output("disk info b.cckd");
+    for text in ["2311-1", "3 cylinders with 10 tracks", "VOL001", "compressed with zlib"] {
+        assert!(info.contains(text), "{info}");
+    }
+    output("disk copy b.cckd c.ckd");
+    let read = |name: &str| fs::read(directory.0.join(name)).unwrap();
+    assert!(read("a.ckd") == read("c.ckd"));
+    output("disk create d 3340-35 --alternate --compress bzip2 --large");
+    let info = output("disk info d");
+    assert!(info.contains("349 cylinders") && info.contains("no label"), "{info}");
+    output("disk create e 3370");
+    assert!(output("disk info e").contains("558000 blocks"));
+
+    for (line, message) in [
+        ("disk create a.ckd 2311 vol001", "a.ckd: "),
+        ("disk create f 1234 vol001", "the disk type 1234 does not exist"),
+        ("disk create f 2311 toolong", "f: the name of the volume"),
+        ("disk info text", "text: the file is not a disk image"),
+        ("disk copy a.ckd b.cckd", "b.cckd: "),
+    ] {
+        let result = run(line);
+        assert_eq!(result.status.code(), Some(1));
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert!(error.starts_with(message), "{error}");
+    }
+}

@@ -380,6 +380,10 @@ impl TrackStore for CompressedImage {
         self.shared.layers().len()
     }
 
+    fn compression(&self) -> Option<Compression> {
+        Some(self.shared.method)
+    }
+
     fn read(&mut self, track: u32, image: &mut [u8]) -> io::Result<()> {
         let mut copy = |bytes: &[u8]| {
             let (start, rest) = image

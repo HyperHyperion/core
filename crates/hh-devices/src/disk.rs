@@ -19,6 +19,7 @@ mod cache;
 mod compressed;
 pub mod create;
 mod header;
+pub mod image;
 pub mod model;
 mod plain;
 pub mod track;
@@ -67,6 +68,12 @@ pub trait TrackStore: Send {
 
     /// Returns the number of files that contain the disk.
     fn file_count(&self) -> usize;
+
+    /// Returns the compression method. It is `None` if the image does not have the compressed
+    /// format.
+    fn compression(&self) -> Option<Compression> {
+        None
+    }
 
     /// Reads a track.
     ///

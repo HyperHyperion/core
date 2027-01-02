@@ -28,7 +28,7 @@ use super::compressed::CompressedImage;
 pub use super::header::BLOCK_LENGTH;
 use super::header::{GROUP_BLOCKS, Kind, Medium, VolumeHeader, has_header, random_serial};
 use super::track::{HOME_LENGTH, home_address};
-use super::{Access, Disk, DiskError, Geometry, SerialNumber, TrackStore, invalid};
+use super::{Access, Compression, Disk, DiskError, Geometry, SerialNumber, TrackStore, invalid};
 pub use model::BlockModel;
 
 /// The number of groups for which the first two bytes of the group number are the same. They
@@ -186,6 +186,11 @@ impl BlockDisk {
     /// Returns the number of files that contain the disk.
     pub fn file_count(&self) -> usize {
         self.disk.store().file_count()
+    }
+
+    /// Returns the compression method. It is `None` if the image contains only the blocks.
+    pub fn compression(&self) -> Option<Compression> {
+        self.disk.store().compression()
     }
 
     /// Reads blocks. The result has one block or more, but it can be shorter than the request.

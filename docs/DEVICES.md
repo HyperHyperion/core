@@ -440,6 +440,7 @@ The module `disk` of `hh-devices` has these parts:
 - `track` finds the records in a track.
 - `Disk` keeps the tracks that the program used last, and controls if the program can write.
 - `create` makes a new disk image.
+- `image` describes, examines and copies a complete disk image.
 - `block` contains the disks with blocks. A group of blocks has the form of a track. Thus these disks use the same functions.
 - `compressed` contains the format of compressed images. `layer` reads and writes one file, `space` finds free space in the file, and `method` has the compression methods. `queue` keeps the changed tracks until a thread compresses and writes them.
 
