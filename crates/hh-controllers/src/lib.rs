@@ -13,12 +13,16 @@ mod arguments;
 mod card_punch;
 #[cfg(feature = "card-reader")]
 mod card_reader;
+#[cfg(feature = "channel-adapter")]
+mod channel_adapter;
 #[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
 mod device;
 #[cfg(feature = "disk")]
 mod disk;
 #[cfg(feature = "display")]
 mod display;
+#[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
+mod group;
 #[cfg(feature = "printer")]
 mod printer;
 #[cfg(feature = "tape")]
@@ -30,6 +34,7 @@ mod typewriter;
 
 pub use arguments::ConfigurationError;
 pub use device::{Device, DeviceClass, DeviceType, Environment, Notice, Panel, PanelError};
+pub use group::Groups;
 pub use hh_devices::terminal::{Logo, TerminalServer};
 pub use hh_devices::typewriter::Station;
 
@@ -41,6 +46,8 @@ const DEVICE_TYPES: &[&dyn DeviceType] = &[
     &card_punch::CardPunchType,
     #[cfg(feature = "card-reader")]
     &card_reader::CardReaderType,
+    #[cfg(feature = "channel-adapter")]
+    &channel_adapter::ChannelAdapterType,
     #[cfg(feature = "disk")]
     &disk::TrackDiskType,
     #[cfg(feature = "display")]

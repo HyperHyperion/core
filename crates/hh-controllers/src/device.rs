@@ -11,7 +11,7 @@ use hh_devices::terminal::TerminalServer;
 use hh_devices::typewriter::Station;
 use hh_text::CodePage;
 
-use crate::ConfigurationError;
+use crate::{ConfigurationError, Groups};
 
 /// Shows a message of a device to the operator.
 pub type Notice = Arc<dyn Fn(String) + Send + Sync>;
@@ -27,6 +27,8 @@ pub struct Environment<'a> {
     pub station: &'a dyn Fn() -> Box<dyn Station>,
     /// The server to which the clients of the terminals connect.
     pub terminals: &'a TerminalServer,
+    /// The groups of devices of the machine.
+    pub groups: &'a Groups,
     /// Shows a message of the device to the operator.
     pub tell: Notice,
 }
@@ -48,6 +50,8 @@ pub enum DeviceClass {
     Disk,
     /// Tape drives.
     Tape,
+    /// Channel-to-channel adapters, and network adapters that operate in the same way.
+    ChannelAdapter,
 }
 
 impl fmt::Display for DeviceClass {
@@ -61,6 +65,7 @@ impl fmt::Display for DeviceClass {
             Self::Display => "DSP",
             Self::Disk => "DASD",
             Self::Tape => "TAPE",
+            Self::ChannelAdapter => "CTCA",
         })
     }
 }

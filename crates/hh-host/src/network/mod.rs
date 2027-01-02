@@ -7,7 +7,7 @@
 mod platform;
 
 use std::io;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tun_rs::{DeviceBuilder, InterruptEvent, SyncDevice};
@@ -45,6 +45,12 @@ pub struct AdapterConfig {
     pub mtu: u16,
     /// The addresses of the host on this network, with their prefix lengths.
     pub addresses: Vec<(IpAddr, u8)>,
+    /// The address of the guest, if the network has only the host and the guest. The first
+    /// address of the host must then be an IPv4 address.
+    pub peer: Option<Ipv4Addr>,
+    /// The user prepared the adapter. Thus [`Adapter::open`] does not change its MTU, its
+    /// addresses and its state.
+    pub is_prepared: bool,
 }
 
 impl AdapterConfig {
@@ -55,7 +61,14 @@ impl AdapterConfig {
     ///
     /// - `layer`: the type of data that the adapter moves.
     pub const fn new(layer: Layer) -> Self {
-        Self { layer, name: None, mtu: Self::DEFAULT_MTU, addresses: Vec::new() }
+        Self {
+            layer,
+            name: None,
+            mtu: Self::DEFAULT_MTU,
+            addresses: Vec::new(),
+            peer: None,
+            is_prepared: false,
+        }
     }
 
     /// Returns whether the host has an IPv6 address on this network.
@@ -71,7 +84,7 @@ impl AdapterConfig {
             Some(name) => builder.name(name),
             None => builder,
         };
-        builder.enable(true)
+        if self.is_prepared { builder.inherit_enable_state() } else { builder.enable(true) }
     }
 }
 
@@ -95,7 +108,7 @@ impl Adapter {
     /// - `config`: the properties of the adapter.
     pub fn open(config: &AdapterConfig) -> io::Result<Self> {
         let device = platform::open(config)
-            .and_then(|device| add_addresses(device, &config.addresses))
+            .and_then(|device| add_addresses(device, config))
             .map_err(|error| {
                 let name = config.name.as_deref().unwrap_or("(no name)");
                 let hint = platform::hint(config.layer);
@@ -160,8 +173,18 @@ impl Adapter {
 /// Gives the host its addresses on the network of a device.
 ///
 /// - `device`: the device.
-/// - `addresses`: the addresses, with their prefix lengths.
-fn add_addresses(device: SyncDevice, addresses: &[(IpAddr, u8)]) -> io::Result<SyncDevice> {
+/// - `config`: the properties of the adapter.
+fn add_addresses(device: SyncDevice, config: &AdapterConfig) -> io::Result<SyncDevice> {
+    if config.is_prepared {
+        return Ok(device);
+    }
+    let mut addresses = config.addresses.as_slice();
+    if let (Some(peer), Some((&(IpAddr::V4(address), prefix), others))) =
+        (config.peer, addresses.split_first())
+    {
+        platform::connect_peer(&device, address, prefix, peer)?;
+        addresses = others;
+    }
     for &(address, prefix) in addresses {
         match address {
             IpAddr::V4(address) => device.add_address_v4(address, prefix)?,

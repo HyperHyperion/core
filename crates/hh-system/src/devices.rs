@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use hh_channel::{DeviceLine, Outcome, UnitStatus};
 use hh_controllers::{
-    ConfigurationError, Device, DeviceClass, Environment, Panel, PanelError, Station,
+    ConfigurationError, Device, DeviceClass, Environment, Groups, Panel, PanelError, Station,
     TerminalServer, create,
 };
 use hh_processor::system::System;
@@ -166,6 +166,7 @@ pub(crate) struct Devices {
     /// The server starts when the machine gets its first terminal.
     terminals: TerminalServer,
     has_server: OnceLock<()>,
+    groups: Groups,
     defaults: Mutex<DeviceDefaults>,
     table: Mutex<BTreeMap<DeviceAddress, Attached>>,
 }
@@ -184,7 +185,8 @@ impl Devices {
         defaults: DeviceDefaults,
     ) -> Self {
         let (defaults, table) = (Mutex::new(defaults), Mutex::default());
-        Self { guest, listener, terminals, has_server: OnceLock::new(), defaults, table }
+        let (has_server, groups) = (OnceLock::new(), Groups::default());
+        Self { guest, listener, terminals, has_server, groups, defaults, table }
     }
 
     /// Returns the server for the terminals.
@@ -240,6 +242,7 @@ impl Devices {
             identifies_old_devices: defaults.identifies_old_devices,
             station: &station,
             terminals: &self.terminals,
+            groups: &self.groups,
             tell: Arc::new({
                 let listener = Arc::clone(&self.listener);
                 move |text| listener.event(Event::Message(format!("device {address}: {text}")))

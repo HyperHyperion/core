@@ -11,6 +11,7 @@ pub mod card_reader;
 pub mod carriage;
 mod compression;
 pub mod disk;
+pub mod network;
 pub mod output;
 pub mod printer;
 pub mod tape;

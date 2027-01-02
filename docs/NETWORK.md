@@ -2,7 +2,7 @@
 
 This document tells you how HyperHyperion connects a guest to the network of the host, and which drivers Windows needs.
 
-The guest network devices (CTC, LCS and OSA) are not available yet. They will use the adapters that this document describes.
+The guest device CTCI uses these adapters. [Devices](DEVICES.md) tells you how to configure it. The devices LCS and OSA are not available yet.
 
 ## Types of adapters
 

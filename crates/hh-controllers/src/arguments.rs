@@ -24,6 +24,8 @@ pub enum ConfigurationError {
     },
     /// Two arguments cannot be used together.
     Conflict(&'static str, &'static str),
+    /// The machine has an incomplete group of devices of this type, which has other arguments.
+    OtherGroup,
     /// The host cannot open a file, a socket or a program.
     Host {
         /// The name of the file, the socket or the program.
@@ -44,6 +46,10 @@ impl fmt::Display for ConfigurationError {
             Self::Conflict(first, second) => {
                 write!(f, "the arguments {first:?} and {second:?} cannot be used together")
             }
+            Self::OtherGroup => f.write_str(
+                "a group of devices of this type is not complete, and it has other arguments. \
+                 Detach its devices first",
+            ),
             Self::Host { name, error } => write!(f, "the host cannot open {name:?}: {error}"),
         }
     }
@@ -124,5 +130,95 @@ impl<'a> Argument<'a> {
     /// Makes the error for an argument that the device does not have.
     pub(crate) fn unknown(self) -> ConfigurationError {
         self.error("the device does not have this argument")
+    }
+}
+
+/// An option that starts with a dash, such as `-t 1500`, `-t1500` or `--mtu=1500`.
+pub(crate) struct Switch {
+    /// The letter, which identifies the option.
+    pub(crate) letter: char,
+    /// The names after two dashes.
+    pub(crate) names: &'static [&'static str],
+    /// The option has a value.
+    pub(crate) has_value: bool,
+}
+
+/// The arguments of a device, divided into options and other arguments.
+pub(crate) struct Options<'a> {
+    /// The letter and the value of each option. The value is empty if the option has none.
+    pub(crate) switches: Vec<(char, Argument<'a>)>,
+    /// The other arguments.
+    pub(crate) others: Vec<Argument<'a>>,
+}
+
+impl<'a> Options<'a> {
+    /// Reads the arguments of a device. The options can be at all positions.
+    ///
+    /// - `arguments`: the arguments.
+    /// - `switches`: the options that the device has.
+    pub(crate) fn read(
+        mut arguments: impl Iterator<Item = Argument<'a>>,
+        switches: &[Switch],
+    ) -> Result<Self, ConfigurationError> {
+        let mut options = Self { switches: Vec::new(), others: Vec::new() };
+        while let Some(argument) = arguments.next() {
+            let (switch, value) = if let Some(name) = argument.text.strip_prefix("--") {
+                let (name, value) = match name.split_once('=') {
+                    Some((name, value)) => (name, Some(value)),
+                    None => (name, None),
+                };
+                (switches.iter().find(|switch| switch.names.contains(&name)), value)
+            } else if let Some(name) = argument.text.strip_prefix('-') {
+                let mut letters = name.chars();
+                let letter = letters.next();
+                let value = Some(letters.as_str()).filter(|value| !value.is_empty());
+                (switches.iter().find(|switch| Some(switch.letter) == letter), value)
+            } else {
+                options.others.push(argument);
+                continue;
+            };
+            let switch = switch.ok_or_else(|| argument.unknown())?;
+            let value = match (switch.has_value, value) {
+                (true, Some(text)) => Argument { text, ..argument },
+                (true, None) => {
+                    arguments.next().ok_or_else(|| argument.error("its value is missing"))?
+                }
+                (false, None) => Argument { text: "", ..argument },
+                (false, Some(_)) => return Err(argument.error("the option has no value")),
+            };
+            options.switches.push((switch.letter, value));
+        }
+        Ok(options)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_have_many_forms() {
+        let switches = [
+            Switch { letter: 't', names: &["mtu"], has_value: true },
+            Switch { letter: 'd', names: &["debug"], has_value: false },
+        ];
+        let read = |line: &str| {
+            let arguments: Vec<_> = line.split(' ').map(str::to_owned).collect();
+            let options = Options::read(Argument::all(&arguments, 0), &switches);
+            options.map(|options| {
+                let switches = options.switches.iter();
+                let others = options.others.iter().map(|other| other.text.to_owned());
+                let switches: Vec<_> =
+                    switches.map(|(letter, value)| format!("{letter}{}", value.text)).collect();
+                (switches, others.collect::<Vec<_>>())
+            })
+        };
+        let expected = (vec!["t15".to_owned(), "d".into()], vec!["one".to_owned(), "two".into()]);
+        for line in ["-t 15 -d one two", "one --mtu=15 two --debug", "-t15 one -d two"] {
+            assert_eq!(read(line).unwrap(), expected, "{line}");
+        }
+        for line in ["-x", "--mt=1", "-t", "-d5", "--debug=1"] {
+            assert!(read(line).is_err(), "{line}");
+        }
     }
 }

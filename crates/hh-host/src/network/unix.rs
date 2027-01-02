@@ -3,6 +3,7 @@
 //! Adapters on Linux, which has a TUN/TAP driver in the kernel.
 
 use std::io;
+use std::net::Ipv4Addr;
 
 use tun_rs::SyncDevice;
 
@@ -12,9 +13,26 @@ use super::{AdapterConfig, Layer};
 ///
 /// - `config`: the properties of the adapter.
 pub(super) fn open(config: &AdapterConfig) -> io::Result<SyncDevice> {
-    let device = config.builder().mtu(config.mtu).build_sync()?;
+    let builder = config.builder();
+    let builder = if config.is_prepared { builder } else { builder.mtu(config.mtu) };
+    let device = builder.build_sync()?;
     device.set_nonblocking(true)?;
     Ok(device)
+}
+
+/// Gives the host its address on a network that has only the host and the guest.
+///
+/// - `device`: the device.
+/// - `address`: the address of the host.
+/// - `prefix`: the prefix length of the network.
+/// - `peer`: the address of the guest.
+pub(super) fn connect_peer(
+    device: &SyncDevice,
+    address: Ipv4Addr,
+    prefix: u8,
+    peer: Ipv4Addr,
+) -> io::Result<()> {
+    device.set_network_address(address, prefix, Some(peer))
 }
 
 /// Returns what the user can do if the adapter does not open.
