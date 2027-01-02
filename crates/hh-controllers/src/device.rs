@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hh_channel::Outcome;
 use hh_channel::{ControlUnit, DeviceLine, UnitStatus};
+use hh_devices::disk::shared::DiskServer;
 use hh_devices::network::LinkServer;
 use hh_devices::terminal::TerminalServer;
 use hh_devices::typewriter::Station;
@@ -44,6 +45,8 @@ pub struct Environment<'a> {
     pub groups: &'a Groups,
     /// The links with other emulators.
     pub links: &'a LinkServer,
+    /// The server that gives the disks to other emulators.
+    pub disks: &'a DiskServer,
     /// The place of the device.
     pub location: Location,
     /// Shows a message of the device to the operator.

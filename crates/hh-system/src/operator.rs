@@ -156,7 +156,6 @@ const WITHOUT_EFFECT: &[&str] = &[
     "rmmod",
     "sclproot",
     "shcmdopt",
-    "shrdport",
     "srvprio",
     "stsi",
     "timerint",

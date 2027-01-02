@@ -123,6 +123,19 @@ pub struct ConsoleProperties {
     pub logo: Option<PathBuf>,
 }
 
+/// The properties of the server that gives the disks of this machine to other emulators.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields, default)]
+pub struct SharingProperties {
+    /// The address of the host at which the server accepts clients. If it is not given, the
+    /// server accepts clients at all addresses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
+    /// The TCP port. If it is zero or not given, there is no server.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+}
+
 /// One or more devices that have the same properties.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceConfig {
@@ -178,6 +191,8 @@ pub struct MachineConfig {
     pub clock: ClockProperties,
     /// The properties of the server for the consoles and the terminals.
     pub console: ConsoleProperties,
+    /// The properties of the server that gives the disks to other emulators.
+    pub sharing: SharingProperties,
     /// The devices and the commands, in the sequence in which the system does them. This is
     /// after all properties have their values.
     pub steps: Vec<Step>,

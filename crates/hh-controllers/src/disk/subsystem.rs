@@ -382,6 +382,7 @@ impl Operation<'_> {
     fn reserve(&mut self) -> Done {
         self.outside_domain()?;
         self.must_be_first()?;
+        self.disk.reserve().map_err(|error| self.state.report(error))?;
         self.state.is_reserved = true;
         Ok(UnitStatus::COMPLETE)
     }
@@ -393,6 +394,7 @@ impl Operation<'_> {
         if chain.has_extent || chain.has_mask {
             return Err(Fault::SEQUENCE);
         }
+        self.disk.release().map_err(|error| self.state.report(error))?;
         self.state.is_reserved = false;
         Ok(UnitStatus::COMPLETE)
     }

@@ -26,3 +26,6 @@ serde = { version = "1", features = ["derive"] }
 serde-saphyr = { version = "3.2", default-features = false, features = ["deserialize", "serialize"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 toml = "1"
+
+[dev-dependencies]
+hh-devices = { path = "../hh-devices" }

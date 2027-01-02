@@ -36,6 +36,13 @@ pub enum ConfigurationError {
         /// The reason.
         reason: String,
     },
+    /// A different emulator has the device, and it does not answer. It can be available later.
+    Unreachable {
+        /// The address of the device.
+        name: String,
+        /// The error of the host, or the answer.
+        error: io::Error,
+    },
     /// The host cannot open a file, a socket or a program.
     Host {
         /// The name of the file, the socket or the program.
@@ -66,6 +73,9 @@ impl fmt::Display for ConfigurationError {
                  type that is not complete"
             ),
             Self::File { name, reason } => write!(f, "the file {name:?} is not correct: {reason}"),
+            Self::Unreachable { name, error } => {
+                write!(f, "the disk {name:?} is not available: {error}")
+            }
             Self::Host { name, error } => write!(f, "the host cannot open {name:?}: {error}"),
         }
     }
@@ -74,7 +84,7 @@ impl fmt::Display for ConfigurationError {
 impl Error for ConfigurationError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::Host { error, .. } => Some(error),
+            Self::Host { error, .. } | Self::Unreachable { error, .. } => Some(error),
             _ => None,
         }
     }

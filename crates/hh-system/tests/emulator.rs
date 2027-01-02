@@ -3,11 +3,14 @@
 //! Tests of the running system and of the commands of the operator.
 
 use std::fs;
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use hh_devices::disk::create::NewDisk;
+use hh_devices::disk::model::DiskType;
 use hh_system::config::MachineConfig;
 use hh_system::{Emulator, Event, Listener, Symbols};
 
@@ -390,4 +393,35 @@ fn the_automatic_operator_answers_messages() {
     bench.log.wait_for("two  spaces LL");
     bench.log.wait_for("PSW 000A0000 00000AAA");
     assert_eq!(bench.fail("hao del 9"), "rule 9 does not exist");
+}
+
+#[test]
+fn two_systems_share_a_disk() {
+    // The port is free after this statement.
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let config = format!("0190 3390 127.0.0.1:{port}:0123\n0191 3390 127.0.0.1:{port}:0124\n");
+    let other = Bench::new("share-client", &[("test.cnf", config.as_bytes())], 0);
+    other.log.wait_for("device 0:0190 waits: the disk");
+    assert_eq!(
+        other.fail("attach 190 1403"),
+        "device 0:0190 is not available: device 0:0190 exists already"
+    );
+
+    let owner = bench("share-owner");
+    let path = owner.directory.join("disk");
+    let disk_type = DiskType::with_cylinders(0x3390, 2).unwrap();
+    NewDisk { cylinders: 2, ..NewDisk::new(disk_type, "TEST01") }.create(&path).unwrap();
+    owner.run(&format!("attach 123 3390 {}", path.display()));
+    owner.run(&format!("shrdport 127.0.0.1:{port}"));
+    assert_eq!(owner.run("shrdport"), format!("SHRDPORT 127.0.0.1:{port}"));
+    other.log.wait_for("device 0:0190 is available now");
+    assert!(other.run("devlist dasd").contains("[2 cyls]"));
+    // The second device waits until the operator removes it.
+    other.run("detach 191");
+    assert_eq!(other.fail("detach 191"), "device 0:0191 does not exist");
+
+    // A new server has a different address.
+    owner.run("shrdport 127.0.0.1:0");
+    assert!(other.emulator.reinitialize("190".parse().unwrap(), None).is_err());
+    other.run("quit");
 }

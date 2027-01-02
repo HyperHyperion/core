@@ -187,6 +187,15 @@ The letter after the size of a storage can be `B`, `K`, `M`, `G`, `T`, `P` or `E
 | `address` | `CNSLPORT` with `address:` | text | The address of the host. Without it, the server accepts clients at all addresses |
 | `logo` | `HERCLOGO` | text | The file with the first screen of a terminal |
 
+### `sharing`
+
+| Property | Hyperion statement | Type | Function |
+| --- | --- | --- | --- |
+| `port` | `SHRDPORT` | number | The TCP port at which other emulators can use the disks of this machine. Without it, or with `0`, they cannot |
+| `address` | `SHRDPORT` with `address:` | text | The address of the host. Without it, the server accepts clients at all addresses |
+
+The clients do not need a password. Read [Devices](DEVICES.md#disks-that-more-than-one-emulator-uses) before you use this.
+
 ### `device`
 
 | Property | Type | Function |

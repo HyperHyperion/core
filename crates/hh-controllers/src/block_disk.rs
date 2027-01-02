@@ -11,13 +11,14 @@
 use std::path::Path;
 
 use hh_channel::{Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus, code};
-use hh_devices::disk::block::{BLOCK_LENGTH, BlockDisk, BlockModel, Part};
+use hh_devices::disk::block::{BLOCK_LENGTH, BlockDisk, BlockImage, BlockModel, Part};
+use hh_devices::disk::shared::{DiskDescription, RemoteDisk};
 use hh_devices::disk::{Access, DiskError};
 
 use crate::arguments::{Argument, host_error};
 use crate::device::{description, identifier, type_number};
 use crate::disk_image::{DiskPanel, HostError, ImageOptions};
-use crate::{ConfigurationError, Device, DeviceType, Environment};
+use crate::{ConfigurationError, Device, DeviceType, Environment, Location};
 
 /// The types of disks.
 pub(crate) struct BlockDiskType;
@@ -32,28 +33,40 @@ impl DeviceType for BlockDiskType {
         name: &'static str,
         arguments: &[String],
         _line: &DeviceLine,
-        _environment: &Environment<'_>,
+        environment: &Environment<'_>,
     ) -> Result<Device, ConfigurationError> {
         let file = arguments.first().ok_or(ConfigurationError::Missing("the disk image"))?;
-        let Options { image, part } = Options::read(arguments)?;
-        let disk = BlockDisk::open(Path::new(file), image.shadows.as_deref(), image.access, part)
-            .map_err(host_error(file))?;
-        let model = BlockModel::with_blocks(type_number(name), disk.blocks())
-            .expect("each name has a model");
+        let options = Options::read(arguments, ImageOptions::new(file, environment))?;
+        let mut image = options.open(file)?;
+        let (number, blocks) = (type_number(name), image.blocks);
+        let model = BlockModel::with_blocks(number, blocks).expect("each name has a model");
+        let identifier = identifier((model.control_unit, 1), (model.device_type, model.model));
+        let characteristics = characteristics(model, blocks);
+        let properties = DiskDescription {
+            identifier: identifier.to_vec(),
+            characteristics: characteristics.to_vec(),
+            serial: image.store.serial(),
+            control_unit: (model.control_unit, 1),
+            access: image.access,
+            blocks: Some((blocks, image.group_blocks)),
+        };
+        let Location { set, number, .. } = environment.location;
+        image.store = environment.disks.share(set, number, image.store, properties);
+        let disk = BlockDisk::new(image);
         let text = description(
             file,
             &[
                 ("ro", disk.access() != Access::ReadWrite),
                 ("fw", disk.access() == Access::PretendsToWrite),
-                (&format!("[start {}]", part.start), part.start != 0),
+                (&format!("[start {}]", options.part.start), options.part.start != 0),
                 (&format!("[{} blocks]", disk.blocks()), true),
                 (&format!("[{} files]", disk.file_count()), disk.file_count() > 1),
             ],
         );
         let error = HostError::default();
         let unit = BlockDiskUnit {
-            identifier: identifier((model.control_unit, 1), (model.device_type, model.model)),
-            characteristics: characteristics(model, disk.blocks()),
+            identifier,
+            characteristics,
             disk,
             sense: Sense::new(SENSE_LENGTH),
             chain: Chain::default(),
@@ -76,8 +89,9 @@ impl Options {
     /// the number of blocks.
     ///
     /// - `arguments`: the arguments. The first one is not an option.
-    fn read(arguments: &[String]) -> Result<Self, ConfigurationError> {
-        let mut options = Self::default();
+    /// - `image`: the usual options of the disk image.
+    fn read(arguments: &[String], image: ImageOptions) -> Result<Self, ConfigurationError> {
+        let mut options = Self { image, part: Part::default() };
         let mut numbers = 0;
         for argument in Argument::all(arguments, 1) {
             // The type of the control unit has no effect, as in Hyperion.
@@ -95,6 +109,33 @@ impl Options {
             }
         }
         Ok(options)
+    }
+
+    /// Opens the disk.
+    ///
+    /// - `file`: the name of the file. It has no effect for a disk of a different emulator.
+    fn open(&self, file: &str) -> Result<BlockImage, ConfigurationError> {
+        let Self { image, part } = self;
+        let Some(address) = &image.remote else {
+            return BlockImage::open(
+                Path::new(file),
+                image.shadows.as_deref(),
+                image.access,
+                *part,
+            )
+            .map_err(host_error(file));
+        };
+        if *part != Part::default() {
+            return Err(ConfigurationError::Conflict(
+                "a disk of a different emulator",
+                "a part of the file",
+            ));
+        }
+        let store = image.connect(address, true)?;
+        let RemoteDisk::Blocks(blocks) = store.properties() else {
+            unreachable!("the connection examines the kind of the disk")
+        };
+        Ok(BlockImage::remote(store, blocks, image.access))
     }
 }
 
@@ -227,8 +268,8 @@ struct BlockDiskUnit {
     sense: Sense,
     chain: Chain,
     error: HostError,
-    /// The host could not write the last changes of a channel program. The program gets this error
-    /// with its next command.
+    /// The host could not write the last changes of a channel program, or could not get the disk from
+    /// a different emulator. The program gets this error with its next command.
     has_lost_data: bool,
 }
 
@@ -255,16 +296,35 @@ impl BlockDiskUnit {
             command::DEFINE_EXTENT => self.define_extent(data)?,
             command::READ_CHARACTERISTICS => _ = data.put(&self.characteristics),
             command::READ_LOG => _ = data.put(&[0; LOG_LENGTH]),
-            // No other system can use the disk. Thus a reservation has no effect.
-            command::RESERVE | command::RELEASE if self.chain.extent.is_none() => {
-                return Ok(self.read_sense(data));
-            }
+            command::RESERVE if self.chain.extent.is_none() => return self.reserve(data),
             command::UNCONDITIONAL_RESERVE if command.previous.is_none() => {
+                return self.reserve(data);
+            }
+            command::RELEASE if self.chain.extent.is_none() => {
+                self.disk.disk().release().map_err(|error| report(&self.error, error))?;
                 return Ok(self.read_sense(data));
             }
             _ => return Err(Fault::REJECTED),
         }
         Ok(UnitStatus::COMPLETE)
+    }
+
+    /// Reserves the disk for this system, and sends the sense data.
+    ///
+    /// - `data`: receives the sense data.
+    fn reserve(&mut self, data: &mut Transfer<'_>) -> Result<UnitStatus, Fault> {
+        self.disk.disk().reserve().map_err(|error| report(&self.error, error))?;
+        Ok(self.read_sense(data))
+    }
+
+    /// Keeps an error that did not occur during a command. The next command reports it.
+    ///
+    /// - `result`: the result of the function.
+    fn keep(&mut self, result: Result<(), DiskError>) {
+        if let Err(error) = result {
+            report(&self.error, error);
+            self.has_lost_data = true;
+        }
     }
 
     /// Reads the first block of the disk. After this, the program can use the full disk.
@@ -407,11 +467,20 @@ impl ControlUnit for BlockDiskUnit {
         &self.identifier
     }
 
+    fn begin(&mut self) {
+        let result = self.disk.disk().begin().map(drop);
+        self.keep(result);
+    }
+
     fn end(&mut self) {
-        if let Err(error) = self.disk.flush() {
-            report(&self.error, error);
-            self.has_lost_data = true;
-        }
+        let result = self.disk.disk().end();
+        self.keep(result);
+    }
+
+    fn reset(&mut self) {
+        self.sense.clear();
+        let result = self.disk.disk().release();
+        self.keep(result);
     }
 
     fn execute(&mut self, command: &Command, data: &mut Transfer<'_>) -> UnitStatus {

@@ -10,6 +10,7 @@ mod disks;
 mod lines;
 mod network_cards;
 mod paper;
+mod remote_disks;
 mod support;
 mod tapes;
 mod terminals;

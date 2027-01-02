@@ -91,6 +91,11 @@ impl ControlUnitModel {
         CONTROL_UNITS.iter().find(|unit| unit.name == name)
     }
 
+    /// Returns all types.
+    pub(super) fn all() -> impl Iterator<Item = &'static Self> {
+        CONTROL_UNITS.iter()
+    }
+
     /// Returns true for the 3990 model 3, which has a cache.
     fn is_3990_model_3(&self) -> bool {
         self.unit_type == 0x3990 && self.model == 0xEC

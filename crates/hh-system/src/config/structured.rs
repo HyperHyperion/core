@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Action, ClockProperties, ConfigErrors, ConsoleProperties, DeviceConfig, DeviceNumbers, Format,
-    MachineConfig, MachineProperties, Place, Step, failure, read_text, schema::Text, text,
+    MachineConfig, MachineProperties, Place, SharingProperties, Step, failure, read_text,
+    schema::Text, text,
 };
 use crate::Symbols;
 
@@ -32,6 +33,8 @@ pub(super) struct Contents {
     clock: ClockProperties,
     #[serde(skip_serializing_if = "is_default")]
     console: ConsoleProperties,
+    #[serde(skip_serializing_if = "is_default")]
+    sharing: SharingProperties,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     /// The devices.
     device: Vec<DeviceEntry>,
@@ -115,6 +118,7 @@ fn read(
         machine: contents.machine,
         clock: contents.clock,
         console: contents.console,
+        sharing: contents.sharing,
         steps: actions.into_iter().map(step).collect(),
     })
 }
@@ -128,6 +132,7 @@ pub(super) fn write(config: &MachineConfig, format: Format) -> (String, Vec<Stri
         machine: config.machine.clone(),
         clock: config.clock.clone(),
         console: config.console.clone(),
+        sharing: config.sharing.clone(),
         ..Contents::default()
     };
     let mut notes = Vec::new();

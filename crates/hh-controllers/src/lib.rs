@@ -47,6 +47,7 @@ pub use device::{
     Device, DeviceClass, DeviceType, Environment, Location, Notice, Panel, PanelError,
 };
 pub use group::Groups;
+pub use hh_devices::disk::shared::{DEFAULT_PORT as SHARED_DISK_PORT, DiskServer};
 pub use hh_devices::network::LinkServer;
 pub use hh_devices::terminal::{Logo, TerminalServer};
 pub use hh_devices::typewriter::Station;

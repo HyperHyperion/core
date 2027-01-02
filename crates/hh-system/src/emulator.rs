@@ -98,7 +98,7 @@ impl Error for HasEnded {}
 pub(crate) struct Shared {
     engine: Engine,
     pub(crate) guest: Arc<System>,
-    pub(crate) devices: Devices,
+    pub(crate) devices: Arc<Devices>,
     pub(crate) symbols: Arc<Symbols>,
     /// All events go to this listener.
     pub(crate) operator: Arc<AutomaticOperator>,
@@ -152,6 +152,8 @@ impl Emulator {
         let values = Arc::clone(&symbols);
         let terminals = TerminalServer::new(defaults.page, move |name| values.get(name));
         let devices = Devices::new(Arc::clone(&guest), listener, terminals, defaults);
+        let devices = Arc::new(devices);
+        devices.share_disks(settings::sharing_address(config).as_deref());
         let engine = Engine::start(machine).map_err(StartError::Host)?;
         let mut properties = config.clone();
         properties.steps.clear();
@@ -427,6 +429,10 @@ impl Emulator {
         if address != settings::terminal_address(old) && devices.has_server() {
             devices.open_terminals(&address);
         }
+        let address = settings::sharing_address(new);
+        if address != settings::sharing_address(old) {
+            devices.share_disks(address.as_deref());
+        }
         Ok(())
     }
 
@@ -462,7 +468,8 @@ impl Emulator {
 
 /// The functions for the devices.
 impl Emulator {
-    /// Adds a device.
+    /// Adds a device. If a different emulator has the disk and does not answer, the system
+    /// tries again later.
     ///
     /// - `address`: the device.
     /// - `device_type`: the name of the type, such as `3390`.

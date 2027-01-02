@@ -100,6 +100,41 @@ A shadow file contains only the changes of a compressed image. If the emulator c
 
 The character before the last dot in the name of the shadow file is the position of the file, from `1` to `8`. The emulator opens all shadow files that exist, and changes only the last one.
 
+### Disks that more than one emulator uses
+
+One emulator has the files of a disk. It can give the disk to other emulators, on the same computer or on a different one. Each of them can be HyperHyperion or Hyperion.
+
+**CAUTION: each client that can connect to the port can read and change all disks of the machine. There is no password, and the data are not encrypted.** Use the address `127.0.0.1` for emulators on the same computer. For a connection between two computers, use a tunnel, such as SSH.
+
+The emulator with the files has the statement `SHRDPORT`. All its disks are then available:
+
+```text
+SHRDPORT 127.0.0.1:3990
+0190 3390 dasd/shared.cckd
+```
+
+The other emulators have the address in place of the file:
+
+```text
+0290 3390 127.0.0.1:3990:0190
+```
+
+The address has the computer, the port and the device number of the disk on the other emulator. The usual port is 3990, and the usual device number is that of the new device. Without a colon, the address must be `localhost` or an address of the Internet Protocol, such as `10.0.0.1`. A file with the same name has the priority.
+
+| Argument | Function |
+| --- | --- |
+| `comp=3` | Compress the data for the network. The levels are `1` to `9`, and a high level needs more time. |
+| `readonly`, `fakewrite`, `ser=` | These are the same as for a disk with a file. |
+| `cu=` | It must be the control unit of the disk on the other emulator. |
+
+If the other emulator does not answer when a device attaches, the operator receives a message. The system tries again each 5 seconds, until it is successful or the operator detaches the device.
+
+Only one system at a time has the disk. It has the disk during a channel program, or until it releases a reserved disk. The channel programs of the other systems wait.
+
+If the connection ends, a channel program tries to connect again for approximately 10 seconds. After that, the program gets an equipment check. It also gets an equipment check if the disk was reserved, because a different system could then change the disk.
+
+Each disk can have 8 clients. The programs must use `RESERVE` and `RELEASE` correctly to keep their data correct, as with real disks.
+
 ## Tapes: 3410, 3411, 3420, 3422, 3430, 3480, 3490, 3590, 8809, 9347 and 9348
 
 The first argument is the file with the tape, or `*` for an empty drive. If the file does not exist, HyperHyperion makes an empty tape. The command `devinit` puts a different tape into the drive.
@@ -444,6 +479,7 @@ The module `disk` of `hh-devices` has these parts:
 - `image` describes, examines and copies a complete disk image.
 - `block` contains the disks with blocks. A group of blocks has the form of a track. Thus these disks use the same functions.
 - `compressed` contains the format of compressed images. `layer` reads and writes one file, `space` finds free space in the file, and `method` has the compression methods. `queue` keeps the changed tracks until a thread compresses and writes them.
+- `shared` controls which system has a disk. `DiskServer` gives a disk to other emulators, and `RemoteStore` takes the place of a disk image that a different emulator has.
 
 The module `tape` of `hh-devices` has these parts:
 
@@ -537,6 +573,20 @@ Random channel programs were also compared for the disks with blocks: approximat
 - After `READ IPL`, a `READ` command without `LOCATE` reads nothing. In Hyperion, it continues with the blocks of an earlier channel program.
 - The last block of an extent can have the highest number, hexadecimal `FFFFFFFF`. Hyperion rejects this.
 - Hyperion accepts a disk image with tracks as a disk with blocks. HyperHyperion does not.
+
+These tests were done with shared disks:
+
+- MVS 3.8j used all its 28 disks from a server. It started, and it ran COBOL, FORTRAN, PL/I and sort jobs. The server was Hyperion, and then HyperHyperion with compression.
+- Hyperion started the same system with 18 disks from a server of HyperHyperion, and it ran the same jobs.
+- Three systems changed the same record 600 times at the same time, and no change was lost.
+
+These conditions are different from Hyperion:
+
+- A client can use disks with blocks. The client of Hyperion cannot open them.
+- A client of HyperHyperion can use a disk whose control unit does not accept the command `SENSE ID`, such as a 2314. The client of Hyperion rejects such a disk from each server.
+- For the address `localhost`, a client of Hyperion uses a special file of the host, and not the network. HyperHyperion does not have this file. Use `127.0.0.1` in the configuration of Hyperion.
+- An unconditional reserve waits for a disk that a different system reserved. It does not end the reservation.
+- The command `shrd` does not exist.
 
 ### Tapes
 
