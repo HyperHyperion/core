@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: QPL-1.0
 
-//! The data sets on a disk of MVS and its successors. A program can read them without a machine.
+//! The data sets on a disk or a tape of MVS and its successors. A program can read them without a
+//! machine.
 //!
 //! The table of contents of a volume (VTOC) has one or more labels for each data set. A label
 //! gives the format of the data set, and its extents, which are its parts on the disk.
@@ -10,6 +11,7 @@
 //! - [`Member`] is an entry in the directory of a partitioned data set.
 //! - [`RecordReader`] finds the records in the blocks.
 //! - [`load`] makes a new disk with data sets. [`layout`] contains the description.
+//! - [`tape`] reads and makes the files and the labels of a tape.
 //! - [`correct_transfers`] corrects the addresses in the supervisor library of OS/360.
 
 mod dataset;
@@ -17,6 +19,7 @@ mod directory;
 pub mod layout;
 mod load;
 mod record;
+pub mod tape;
 mod transfer;
 mod unload;
 mod volume;

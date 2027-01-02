@@ -192,8 +192,50 @@ In OS/360, the programs in `SYS1.SVCLIB` contain the addresses of other programs
 - If the data sets do not fit on the disk, the command stops with an error and removes the file. Hyperion adds cylinders.
 - On a 2311 disk, the program for the IPL is always on the second track.
 
+## Tape files
+
+These functions make, read and copy tape files, and do not start a machine. They never change an existing tape.
+
+| Command | Function |
+| --- | --- |
+| `hyperhyperion tape create FILE [NAME [OWNER]]` | Makes an empty tape. Without a name, the tape has no labels. |
+| `hyperhyperion tape list FILE` | Lists the data sets of a tape with labels. |
+| `hyperhyperion tape map FILE` | Shows each file between two tape marks, with its blocks and its labels. |
+| `hyperhyperion tape read FILE [NUMBER]` | Writes a data set to the output. `NUMBER` is its position on the tape, from 1. |
+| `hyperhyperion tape copy FILE NEW` | Makes a copy, which can have a different format. |
+| `hyperhyperion tape split FILE NEW COUNT [NEW COUNT] ... [NEW]` | Copies the files of a tape to more than one new tape. |
+
+For example, these commands make a compressed tape from an AWS tape, and then show the second data set as text:
+
+```sh
+hyperhyperion tape copy backup.aws backup.het
+hyperhyperion tape read backup.het 2 --text
+```
+
+The extension of a new file selects its format: `aws`, `het` (compressed) or `fkt`. The start of an existing file shows its format.
+
+| Option | Function |
+| --- | --- |
+| `-c`, `--compress METHOD` | A new tape uses this compression method: `none`, `zlib` or `bzip2`. |
+| `--level NUMBER` | The level of the compression, from 1 to 9. |
+| `--chunk-size BYTES` | The largest part of a block in a new tape, from 4096 to 65535. |
+| `-t`, `--text` | `read` converts the data to lines of text. |
+| `-c`, `--cards` | `read` does the same, without the sequence numbers in columns 73 to 80. |
+| `-b`, `--blocks` | `read` writes the blocks as they are on the tape. |
+| `-f`, `--format RECFM` | `read` uses this record format, and not that of the label. |
+| `-r`, `--record-length BYTES` | `read` uses this record length, and not that of the label. |
+| `-n`, `--no-labels` | `read` does not examine the labels. `NUMBER` is then the position of a file between two tape marks. |
+| `-o`, `--output FILE` | `read` writes to a new file. |
+| `--code-page NAME` | The code page for the labels and the text. |
+
+- No command replaces a file that exists. After an error, the new file does not stay.
+- `split` counts the files between tape marks. A data set with labels has three of them.
+- `map` does not show the empty files at the end of a tape.
+
+These functions replace the Hyperion programs `hetinit`, `hetget`, `hetmap`, `hetupd`, `tapecopy`, `tapemap` and `tapesplt`. They read records that continue in the next block, which `hetget` does not. They cannot use a real SCSI tape drive, which `tapecopy` can.
+
 ## For developers
 
-The crate `hh-cli` contains the program. It uses only the functions of `hh-system`, and it has no functions of the machine. The functions for disk images use `hh-devices`. The functions for data sets use `hh-volume`.
+The crate `hh-cli` contains the program. It uses only the functions of `hh-system`, and it has no functions of the machine. The functions for disk images use `hh-devices`. The functions for data sets and for tapes use `hh-volume`.
 
 All news goes through one queue to one thread: the keys, the responses to commands, and the events of the machine. Only this thread writes on the screen. A second thread does the commands. Thus the CPUs never wait for the terminal, and the messages continue during a long command.

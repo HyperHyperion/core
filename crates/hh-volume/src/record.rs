@@ -28,7 +28,15 @@ impl RecordReader {
     ///
     /// - `dataset`: the data set.
     pub fn new(dataset: &Dataset) -> Self {
-        Self { format: dataset.format, record_length: dataset.record_length.into(), parts: None }
+        Self::with_format(dataset.format, dataset.record_length.into())
+    }
+
+    /// Makes a reader for data without a label of a disk.
+    ///
+    /// - `format`: the format of the records.
+    /// - `record_length`: the number of bytes in a record of fixed length.
+    pub fn with_format(format: RecordFormat, record_length: usize) -> Self {
+        Self { format, record_length, parts: None }
     }
 
     /// Gives each record of a block to a function. The records do not contain their length fields.
@@ -66,7 +74,13 @@ impl RecordReader {
     ) -> io::Result<()> {
         let damaged = || invalid("the length of a variable record is not correct");
         let length = |bytes: &[u8]| (bytes.len() >= LENGTH_FIELD).then(|| half(bytes, 0).into());
-        let end: usize = length(block).ok_or_else(damaged)?;
+        let end = match *block {
+            // A long block of a tape has a length with four bytes.
+            [high, b, c, d, ..] if high & 0x80 != 0 => {
+                u32::from_be_bytes([high & 0x7F, b, c, d]) as usize
+            }
+            _ => length(block).ok_or_else(damaged)?,
+        };
         let mut rest = block.get(LENGTH_FIELD..end).ok_or_else(damaged)?;
         while !rest.is_empty() {
             let end: usize = length(rest).ok_or_else(damaged)?;

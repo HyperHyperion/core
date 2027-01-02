@@ -54,6 +54,14 @@ pub enum Command {
     /// Makes, examines and copies disk images
     #[command(subcommand)]
     Disk(DiskCommand),
+    /// Makes, lists, reads and copies tape files
+    Tape {
+        /// The code page that converts the names and the text, such as 819/1047
+        #[arg(long, global = true, value_name = "NAME", default_value = "default")]
+        code_page: String,
+        #[command(subcommand)]
+        command: TapeCommand,
+    },
     /// Lists, reads and loads the data sets on a disk of MVS
     Dataset {
         /// The code page that converts the names and the text, such as 819/1047
@@ -126,6 +134,92 @@ pub enum DiskCommand {
         #[command(flatten)]
         format: ImageFormat,
     },
+}
+
+/// A function for tape files. The extension of a new file selects its format: aws, het or fkt.
+#[derive(Subcommand)]
+pub enum TapeCommand {
+    /// Makes an empty tape. Without a name, the tape has no labels
+    Create {
+        /// The new file. A file that exists does not change
+        file: PathBuf,
+        /// The name of the tape
+        name: Option<String>,
+        /// The name of its owner
+        #[arg(default_value = "")]
+        owner: String,
+        #[command(flatten)]
+        format: TapeFormatOptions,
+    },
+    /// Lists the data sets of a tape with labels
+    List {
+        /// The file of the tape
+        file: PathBuf,
+    },
+    /// Shows each file between two tape marks, with its blocks and its labels
+    Map {
+        /// The file of the tape
+        file: PathBuf,
+    },
+    /// Reads a data set, and writes it to the output
+    Read {
+        /// The file of the tape
+        file: PathBuf,
+        /// The number of the data set on the tape, from 1
+        #[arg(default_value_t = 1)]
+        number: u32,
+        /// Does not examine the labels. The number is then that of the file between two tape marks
+        #[arg(short, long)]
+        no_labels: bool,
+        /// Writes the blocks as they are on the tape
+        #[arg(short, long, conflicts_with_all = ["Conversion", "format", "record_length"])]
+        blocks: bool,
+        /// The format of the records, such as FB. Without it, the label gives the format
+        #[arg(short, long, value_name = "RECFM")]
+        format: Option<hh_volume::RecordFormat>,
+        /// The number of bytes in a record. Without it, the label gives the length
+        #[arg(short, long, value_name = "BYTES")]
+        record_length: Option<u32>,
+        #[command(flatten)]
+        conversion: Conversion,
+        /// Writes to this new file, and not to the output. A file that exists does not change
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Copies a tape to a new file, which can have a different format
+    Copy {
+        /// The file of the tape
+        file: PathBuf,
+        /// The new file. A file that exists does not change
+        new: PathBuf,
+        #[command(flatten)]
+        format: TapeFormatOptions,
+    },
+    /// Copies the files of a tape to more than one new tape
+    Split {
+        /// The file of the tape
+        file: PathBuf,
+        /// A new file, and how many files between tape marks it gets. The last new file needs no
+        /// number, and then gets all remaining files
+        #[arg(required = true, value_name = "NEW [COUNT]")]
+        parts: Vec<String>,
+        #[command(flatten)]
+        format: TapeFormatOptions,
+    },
+}
+
+/// The format of a new tape file.
+#[derive(Args)]
+pub struct TapeFormatOptions {
+    /// The compression method. Usually, only a file with the extension het is compressed
+    #[arg(short, long, value_name = "METHOD")]
+    pub compress: Option<Method>,
+    /// The level of the compression. Level 9 makes the smallest file
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=9))]
+    pub level: Option<u32>,
+    /// The largest number of bytes in a part of a block, from 4096 to 65535
+    #[arg(long, value_name = "BYTES", value_parser = clap::value_parser!(u32).range(4096..=65535))]
+    pub chunk_size: Option<u32>,
 }
 
 /// A function for the data sets on a disk.

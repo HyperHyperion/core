@@ -4,17 +4,21 @@
 //!
 //! - `arguments` describes the arguments of the program.
 //! - `session` runs a machine and shows its messages.
+//! - `converter` converts the records of data sets.
 //! - `dataset` lists and reads the data sets on a disk.
 //! - `disk` does the functions for disk images.
+//! - `tape` does the functions for tape files.
 //! - `editor` changes the line that the operator types.
 //! - `screen` writes on the terminal of the host.
 
 mod arguments;
+mod converter;
 mod dataset;
 mod disk;
 mod editor;
 mod screen;
 mod session;
+mod tape;
 
 use std::error::Error;
 use std::fs::OpenOptions;
@@ -38,6 +42,7 @@ fn main() -> ExitCode {
             std::io::stdout().write_all(MachineConfig::schema().as_bytes()).map_err(Into::into)
         }
         Some(Command::Disk(command)) => disk::run(command),
+        Some(Command::Tape { code_page, command }) => tape::run(code_page, command),
         Some(Command::Dataset { code_page, command }) => dataset::run(code_page, command),
     };
     match result {

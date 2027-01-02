@@ -94,6 +94,18 @@ impl From<io::Error> for TapeError {
     }
 }
 
+impl From<TapeError> for io::Error {
+    fn from(error: TapeError) -> Self {
+        match error {
+            TapeError::Host(error) => error,
+            TapeError::Incomplete | TapeError::Damaged | TapeError::UnknownMethod => {
+                Self::new(io::ErrorKind::InvalidData, error)
+            }
+            _ => Self::other(error),
+        }
+    }
+}
+
 /// The place where the host keeps a tape. Each format of a tape file implements this trait.
 ///
 /// The position of a tape is always between two items. If a function returns an error, the
@@ -241,7 +253,7 @@ pub fn open(path: &Path, options: &ImageOptions) -> io::Result<Box<dyn TapeImage
     };
     if start.is_empty() && !is_read_only {
         for _ in 0..2 {
-            image.write(Item::Mark, &[]).map_err(|error| io::Error::other(error.to_string()))?;
+            image.write(Item::Mark, &[])?;
         }
         image.rewind();
     }

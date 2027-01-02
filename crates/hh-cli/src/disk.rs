@@ -161,12 +161,17 @@ pub fn describe(file: &Path, error: io::Error) -> Box<dyn Error> {
 
 impl From<&ImageFormat> for Format {
     fn from(format: &ImageFormat) -> Self {
-        let compression = format.compress.map(|method| match method {
-            Method::None => Compression::None,
-            Method::Zlib => Compression::Zlib,
-            Method::Bzip2 => Compression::Bzip2,
-        });
-        Self { is_large: format.large, compression }
+        Self { is_large: format.large, compression: format.compress.map(Into::into) }
+    }
+}
+
+impl From<Method> for Compression {
+    fn from(method: Method) -> Self {
+        match method {
+            Method::None => Self::None,
+            Method::Zlib => Self::Zlib,
+            Method::Bzip2 => Self::Bzip2,
+        }
     }
 }
 
