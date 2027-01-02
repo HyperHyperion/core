@@ -155,6 +155,9 @@ fn a_disk_image_gets_a_different_format() {
 
     for (line, message) in [
         ("disk create a.ckd 2311 vol001", "a.ckd: "),
+        ("dataset list a.ckd", "the disk does not have a table of contents"),
+        ("dataset list e", "e: the data sets of a disk with blocks"),
+        ("dataset list missing", "missing: "),
         ("disk create f 1234 vol001", "the disk type 1234 does not exist"),
         ("disk create f 2311 toolong", "f: the name of the volume"),
         ("disk info text", "text: the file is not a disk image"),

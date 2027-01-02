@@ -4,11 +4,13 @@
 //!
 //! - `arguments` describes the arguments of the program.
 //! - `session` runs a machine and shows its messages.
+//! - `dataset` lists and reads the data sets on a disk.
 //! - `disk` does the functions for disk images.
 //! - `editor` changes the line that the operator types.
 //! - `screen` writes on the terminal of the host.
 
 mod arguments;
+mod dataset;
 mod disk;
 mod editor;
 mod screen;
@@ -16,7 +18,7 @@ mod session;
 
 use std::error::Error;
 use std::fs::OpenOptions;
-use std::io::Write;
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -36,15 +38,25 @@ fn main() -> ExitCode {
             std::io::stdout().write_all(MachineConfig::schema().as_bytes()).map_err(Into::into)
         }
         Some(Command::Disk(command)) => disk::run(command),
+        Some(Command::Dataset { code_page, command }) => dataset::run(code_page, command),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        // The program that reads the output, such as `head`, does not want more.
+        Err(error) if is_end_of_output(&*error) => ExitCode::SUCCESS,
         Err(error) => {
             // The terminal can be absent. `eprintln!` then causes a panic.
             let _ = writeln!(std::io::stderr(), "{error}");
             ExitCode::FAILURE
         }
     }
+}
+
+/// Returns true if an error shows that no program reads the output.
+///
+/// - `error`: the error.
+fn is_end_of_output(error: &(dyn Error + 'static)) -> bool {
+    error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == ErrorKind::BrokenPipe)
 }
 
 /// Examines a configuration file.

@@ -109,8 +109,43 @@ hyperhyperion disk copy work01.cckd work01.ckd
 
 These functions replace the Hyperion programs `dasdinit`, `dasdcopy`, `cckdcomp`, `cckdcdsk` without a repair, and `convto64`.
 
+## Data sets on a disk
+
+These functions read the data sets of an MVS disk, and do not start a machine. They never change the disk.
+
+| Command | Function |
+| --- | --- |
+| `hyperhyperion dataset list FILE [PATTERN]` | Lists the data sets. In `PATTERN`, the character `*` is for any characters. |
+| `hyperhyperion dataset members FILE NAME` | Lists the members of a partitioned data set. |
+| `hyperhyperion dataset read FILE NAME` | Writes a data set to the output. `NAME` can include a member. |
+| `hyperhyperion dataset extract FILE NAME DIRECTORY` | Writes each member to a file. |
+
+For example, these commands show a member, and then write all members of a library to files:
+
+```sh
+hyperhyperion dataset read mvsres.cckd 'SYS1.MACLIB(ACB)' --cards
+hyperhyperion dataset extract mvsres.cckd SYS1.MACLIB maclib --cards --suffix .mac
+```
+
+| Option | Function |
+| --- | --- |
+| `-t`, `--text` | Converts the data to lines of text. |
+| `-c`, `--cards` | The same, without the sequence numbers in columns 73 to 80. |
+| `-o`, `--output FILE` | `read` writes to a new file. |
+| `--suffix TEXT` | `extract` adds this text to each file name. |
+| `--code-page NAME` | The code page for the names and the text. |
+| `--shadow FILE` | Also uses the changes in the shadow files. |
+
+- Without `--text` or `--cards`, the data stay as they are. A record of variable length then has its four bytes with the length before it.
+- No command replaces a file that exists.
+- Some programs give members names that are not text. Such a name shows `%` and two hexadecimal digits for each of these bytes. In a file name, `=` and two hexadecimal digits are for a character that is not safe there.
+- Stop the emulator before you read a disk that it uses.
+- The commands cannot read VSAM data sets, data sets with an index, or the data sets of disks with blocks.
+
+These functions replace the Hyperion programs `dasdls`, `dasdcat`, `dasdpdsu` and `dasdseq`.
+
 ## For developers
 
-The crate `hh-cli` contains the program. It uses only the functions of `hh-system`, and it has no functions of the machine. The functions for disk images use `hh-devices`.
+The crate `hh-cli` contains the program. It uses only the functions of `hh-system`, and it has no functions of the machine. The functions for disk images use `hh-devices`. The functions for data sets use `hh-volume`.
 
 All news goes through one queue to one thread: the keys, the responses to commands, and the events of the machine. Only this thread writes on the screen. A second thread does the commands. Thus the CPUs never wait for the terminal, and the messages continue during a long command.

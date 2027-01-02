@@ -230,7 +230,7 @@ impl Image {
     ///
     /// - `first`: the number of the track or of the first block.
     /// - `buffer`: the buffer. It has the length of a track or of one or more blocks.
-    fn read(&mut self, first: u32, buffer: &mut [u8]) -> io::Result<()> {
+    pub fn read(&mut self, first: u32, buffer: &mut [u8]) -> io::Result<()> {
         match &mut self.store {
             Store::Tracks { disk, .. } => {
                 let heads = disk.geometry().heads;
