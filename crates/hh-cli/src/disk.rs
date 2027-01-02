@@ -20,7 +20,7 @@ use hh_text::CodePage;
 use crate::arguments::{DiskCommand, ImageFormat, ImageSource, Method};
 
 /// The result of a function.
-type Result<T> = std::result::Result<T, Box<dyn Error>>;
+pub type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 /// Does a function.
 ///
@@ -155,7 +155,7 @@ fn report(files: &[PathBuf]) {
 ///
 /// - `file`: the name.
 /// - `error`: the error.
-fn describe(file: &Path, error: io::Error) -> Box<dyn Error> {
+pub fn describe(file: &Path, error: io::Error) -> Box<dyn Error> {
     format!("{}: {error}", file.display()).into()
 }
 

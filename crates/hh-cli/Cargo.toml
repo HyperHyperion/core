@@ -23,4 +23,5 @@ hh-devices = { path = "../hh-devices" }
 hh-host = { path = "../hh-host" }
 hh-system = { path = "../hh-system" }
 hh-text = { path = "../hh-text" }
+hh-volume = { path = "../hh-volume" }
 jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }

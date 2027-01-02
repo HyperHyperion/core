@@ -54,6 +54,14 @@ pub enum Command {
     /// Makes, examines and copies disk images
     #[command(subcommand)]
     Disk(DiskCommand),
+    /// Lists and reads the data sets on a disk of MVS
+    Dataset {
+        /// The code page that converts the names and the text, such as 819/1047
+        #[arg(long, global = true, value_name = "NAME", default_value = "default")]
+        code_page: String,
+        #[command(subcommand)]
+        command: DatasetCommand,
+    },
 }
 
 /// A function for configuration files.
@@ -118,6 +126,63 @@ pub enum DiskCommand {
         #[command(flatten)]
         format: ImageFormat,
     },
+}
+
+/// A function for the data sets on a disk.
+#[derive(Subcommand)]
+pub enum DatasetCommand {
+    /// Lists the data sets
+    List {
+        #[command(flatten)]
+        source: ImageSource,
+        /// Selects the data sets. The character * is for any characters, such as SYS1.*
+        #[arg(default_value = "*")]
+        pattern: String,
+    },
+    /// Lists the members of a partitioned data set
+    Members {
+        #[command(flatten)]
+        source: ImageSource,
+        /// The name of the data set
+        name: String,
+    },
+    /// Reads a data set or a member, and writes it to the output
+    Read {
+        #[command(flatten)]
+        source: ImageSource,
+        /// The name of the data set, and of the member, such as SYS1.MACLIB(ACB)
+        name: String,
+        #[command(flatten)]
+        conversion: Conversion,
+        /// Writes to this new file, and not to the output. A file that exists does not change
+        #[arg(short, long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
+    /// Writes each member of a partitioned data set to a file
+    Extract {
+        #[command(flatten)]
+        source: ImageSource,
+        /// The name of the data set
+        name: String,
+        /// The directory for the files. Files that exist do not change
+        directory: PathBuf,
+        #[command(flatten)]
+        conversion: Conversion,
+        /// The end of each file name, such as .asm
+        #[arg(long, value_name = "TEXT", default_value = "")]
+        suffix: String,
+    },
+}
+
+/// The conversion of the data of a data set. Without an option, the data stay as they are.
+#[derive(Clone, Copy, Args)]
+pub struct Conversion {
+    /// Makes lines of text. Without this option, the data stay as they are
+    #[arg(short, long)]
+    pub text: bool,
+    /// Makes lines of text without the sequence numbers in columns 73 to 80
+    #[arg(short, long)]
+    pub cards: bool,
 }
 
 /// The disk image that a function reads.

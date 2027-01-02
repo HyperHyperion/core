@@ -568,6 +568,7 @@ dependencies = [
  "hh-host",
  "hh-system",
  "hh-text",
+ "hh-volume",
  "jiff",
 ]
 
@@ -705,6 +706,14 @@ dependencies = [
 [[package]]
 name = "hh-text"
 version = "0.1.0"
+
+[[package]]
+name = "hh-volume"
+version = "0.1.0"
+dependencies = [
+ "hh-devices",
+ "hh-text",
+]
 
 [[package]]
 name = "hybrid-array"

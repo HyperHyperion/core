@@ -20,7 +20,7 @@ The project is in early development. HyperHyperion can run MVS 3.8j, and it can 
 | Tapes | Work with AWS, HET and FakeTape files |
 | Configuration files | Hyperion, TOML, YAML and JSON files can be read |
 | Operator commands | Most commands work |
-| Disk image tools | You can make, examine and copy disk images. Functions for the data sets on a disk are planned |
+| Disk image tools | You can make, examine and copy disk images, and read the data sets of MVS disks |
 | The emulator program | Works with a command line |
 | Control by other programs | Works. A program with windows that uses it is planned |
 | Operating systems | MVS 3.8j (TK4-) runs batch jobs and terminal users (TSO). Linux on Z starts from a disk or from a kernel file, with two processors |
