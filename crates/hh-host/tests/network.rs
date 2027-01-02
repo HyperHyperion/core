@@ -8,7 +8,7 @@
 use std::net::{IpAddr, Ipv4Addr, UdpSocket};
 use std::ops::Range;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hh_host::network::{Adapter, AdapterConfig, Layer};
 
@@ -135,6 +135,40 @@ fn echo_from(guest: Ipv4Addr) -> Option<Vec<u8>> {
         }
     }
     None
+}
+
+#[test]
+#[ignore = "opens a network adapter"]
+fn the_host_finds_the_guest_through_a_route() {
+    let mut config = AdapterConfig::new(Layer::Ethernet);
+    config.name = Some("hhtest-route".into());
+    config.mac = Some([0x02, 0x48, 0x48, 0, 0, 0x10]);
+    config.routes = vec![(Ipv4Addr::new(10, 214, 0, 0), 24)];
+    config.addresses.push((Ipv4Addr::new(10, 213, 9, 1).into(), 24));
+    let adapter = Adapter::open(&config).unwrap();
+    assert_eq!(adapter.mac().unwrap(), config.mac.unwrap());
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let guest = Ipv4Addr::new(10, 214, 0, 2);
+    let begin = Instant::now();
+    let mut buffer = [0; BUFFER];
+    thread::scope(|scope| {
+        let found = scope.spawn(|| {
+            while let Some(length) = adapter.receive(&mut buffer).unwrap() {
+                // The host asks for the Ethernet address of the guest.
+                let frame = &buffer[..length];
+                if frame[12..14] == [0x08, 0x06] && frame[38..42] == guest.octets() {
+                    return true;
+                }
+            }
+            false
+        });
+        while !found.is_finished() && begin.elapsed() < LIMIT {
+            let _ = socket.send_to(MESSAGE, (guest, PORT));
+            thread::sleep(Duration::from_millis(100));
+        }
+        adapter.stop().unwrap();
+        assert!(found.join().unwrap());
+    });
 }
 
 #[test]

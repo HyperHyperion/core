@@ -623,6 +623,7 @@ version = "0.1.0"
 dependencies = [
  "gethostname",
  "getifaddrs",
+ "route_manager",
  "socket2",
  "tun-rs",
 ]

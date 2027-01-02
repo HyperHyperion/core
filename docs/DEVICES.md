@@ -220,6 +220,48 @@ With the driver `ctcm` of Linux, connect the device that reads to the device tha
 
 The two emulators can start in any sequence. If a connection ends, the adapter connects again. The data are not encrypted. Thus use this type only in a network that you trust.
 
+## LAN adapters: LCS
+
+The type LCS (LAN Channel Station) connects the program to a network with Ethernet frames. Thus it is not only for the Internet Protocol. The program uses two devices for one connection:
+
+```
+0E20.2 LCS 192.168.200.2
+```
+
+HyperHyperion makes a network adapter on the host. The address is for the program. It is optional:
+
+- With an address, the program gets only the frames for this address, and the host gets a route to it.
+- Without an address, the program gets all frames. Use this if a bridge connects the adapter to a network.
+
+HyperHyperion does not give the host an address on this network. Give it an address with the tools of the host, or prepare an adapter. [Network adapters](NETWORK.md) tells you how to prepare the host.
+
+| Argument | Function |
+| --- | --- |
+| `-x tap5` or `--if=tap5` | The name of the adapter on the host. |
+| `-m 02:00:00:00:00:10` or `--mac=02:00:00:00:00:10` | The Ethernet address of the host. The last byte of the address of the program is one larger. The first byte of the address must be private, such as 02. |
+| `-o lcs.oat` or `--oat=lcs.oat` | A file with a table of connections. |
+
+If you prepared an adapter on the host, give only its name: `0E20.2 LCS tap5`. HyperHyperion then does not change its addresses and its state.
+
+HyperHyperion ignores the options `-n`, `-s`, `-t`, `-d`, `-k`, `-i` and `-w`, which are for the drivers and the messages of Hyperion. The mode SNA is not available yet.
+
+An adapter can have more than one connection, and four ports. Each port is one network adapter on the host. Write this in a file:
+
+```
+* Device  Mode  Port  Role  Address
+0E20      IP    0     PRI   172.21.3.32
+0E22      IP    0     NO    172.21.3.33
+0E24      IP    1     SEC
+HWADD     1     02:00:FE:DF:00:43
+ROUTE     0     172.21.4.0  255.255.255.0
+```
+
+Then give the file to all devices of the table: `0E20.6 LCS -o lcs.oat`.
+
+- The connection with the role `PRI` gets the frames that are for no other connection of its port. `SEC` replaces it if the program does not use it. `NO` is the default.
+- `HWADD` gives the Ethernet address of the host on a port.
+- `ROUTE` tells the host that it can find a network through a port.
+
 ## Groups of devices
 
 Some adapters are a group of devices, and the arguments of all devices in the group must be the same. To change the arguments, detach all devices of the group, and then attach them again.
@@ -268,6 +310,8 @@ The module `network` of `hh-devices` has these parts:
 - `Inbox` keeps the data until the program reads them. It is one buffer in the format for the program. Thus each packet needs only one copy.
 - `block` contains the format of the blocks of CTCI and CTCT.
 - `Pair` connects two emulators for CTCT.
+- `ethernet` finds the computer for which a frame is, and calculates checksums.
+- `Station` is the adapter LCS. `command` contains the commands of the program and the replies, and `table` reads the file with the connections.
 - `Link` connects two emulators for CTCE. `LinkServer` contains the ports of a machine, because many links can use the same port.
 
 The module `compression` contains the compression methods for disks and tapes.
@@ -276,7 +320,7 @@ The module `disk` of `hh-controllers` does the channel commands. Each group of c
 
 The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
 
-The module `channel_adapter` of `hh-controllers` has the commands of all channel-to-channel adapters for TCP/IP. CTCI and CTCT each implement `Link`, which sends and receives packets. `Groups` finds the group for a new device. The module `enhanced` has the commands of CTCE. Its module `state` contains the state of the two sides and the effect of each command, without a network. Thus a test can examine all sequences of messages.
+The module `channel_adapter` of `hh-controllers` has the commands of the network adapters. `Link` is the side that is different for each type. LCS implements it. CTCI and CTCT implement `PacketLink`, which sends and receives packets, and `Packets` makes a `Link` from it. `Groups` finds the group for a new device. The module `enhanced` has the commands of CTCE. Its module `state` contains the state of the two sides and the effect of each command, without a network. Thus a test can examine all sequences of messages.
 
 Thus a test can use a device without a channel program, and two control units can use the same device.
 
@@ -359,3 +403,18 @@ These conditions are different:
 - A CTCE command ends with the status "device end" after a command of the other side completed `PREPARE`. Hyperion gives only the status "channel end".
 - `READ BACKWARD` of a CTCE gives the data to the program. Hyperion gives no data.
 - If you detach one device of a group, the other ones stay. Hyperion removes all of them.
+
+### LAN adapters
+
+Linux on Z used LCS with its driver `lcs`: it sent and received 20 MB, and the data were the same.
+
+These conditions are different:
+
+- The adapter of the host operates from the start of HyperHyperion. In Hyperion, it operates only while the program uses the network. Frames from the host are lost until the program starts the network.
+- If the adapter of the host is not in operation, the frames of the program are lost. In Hyperion, the command ends with an error.
+- The primary connection also gets frames with other protocols, such as version 6 of the Internet Protocol. Hyperion discards them.
+- HyperHyperion always selects the frames for groups of computers itself.
+- A start of the adapter by the program removes old frames and replies.
+- If a program sends a part of a packet without checksums, the adapter calculates only the checksum of the header.
+- The table of connections cannot contain symbols, such as `$(CUU)`.
+- You can use the option `-x` together with `-m` or `-o`.
