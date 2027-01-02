@@ -321,6 +321,7 @@ impl Machine {
         self.system.topology.polarize(false);
         self.system.topology.take_change();
         self.system.take_interrupt_key();
+        self.system.service.reset();
         if self.architecture == Architecture::ZArch {
             return self.set_architecture(Architecture::Esa390);
         }

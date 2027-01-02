@@ -15,9 +15,11 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
+use std::thread;
 
 use hh_channel::{ChannelMode, ChannelSubsystem};
 use hh_crypto::{IDENTIFICATION, WrappingKeys};
+use hh_service::ServiceProcessor;
 use hh_storage::{ExpandedStorage, MainStorage};
 
 use crate::code_page;
@@ -25,6 +27,24 @@ use crate::signals::SignalGroup;
 
 /// The largest number of CPUs in a machine.
 pub const MAX_CPUS: u16 = 128;
+
+/// Returns the speed of each CPU, in percent of the speed of one CPU without others. The first
+/// element is for a machine with two CPUs.
+pub fn speed_factors() -> Vec<u16> {
+    /// Each CPU decreases the speed of all CPUs to this percentage.
+    const SHARED_PERCENT: u32 = 95;
+    // After this number of CPUs, a CPU does not decrease the speed.
+    let host_cpus = thread::available_parallelism().map_or(1, usize::from);
+    let mut factor = 100 << 8;
+    (0..usize::from(MAX_CPUS - 1))
+        .map(|index| {
+            if index < host_cpus {
+                factor = factor * SHARED_PERCENT / 100;
+            }
+            ((factor + 128) >> 8).max(1) as u16
+        })
+        .collect()
+}
 
 /// The logical partition in which the guest operates.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +193,8 @@ pub struct System {
     pub topology: Topology,
     /// Runs the channel programs. It wakes all CPUs when there is a new interruption.
     pub channels: ChannelSubsystem,
+    /// Connects the operating system to the operator.
+    pub service: ServiceProcessor,
     /// The operator pressed the interrupt key, and no CPU accepted the interruption.
     interrupt_key: AtomicBool,
     identity: RwLock<Arc<Identity>>,
@@ -191,9 +213,12 @@ impl System {
         let channels = ChannelSubsystem::new(storage, mode);
         let listener = Arc::clone(&signals);
         channels.on_interruption(move || listener.wake_all());
+        let listener = Arc::clone(&signals);
+        let service = ServiceProcessor::new(move || listener.wake_all());
         Self {
             signals,
             channels,
+            service,
             topology: Topology::default(),
             interrupt_key: AtomicBool::new(false),
             wrapping_keys: RwLock::new(Arc::new(identity.make_wrapping_keys())),

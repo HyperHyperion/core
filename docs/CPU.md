@@ -10,6 +10,7 @@ This document tells you how the CPU interpreter operates and how to add a CPU fe
 | `hh-cpu` | The interpreter core, the architectures and the CPU features. |
 | `hh-storage` | Main storage, storage keys and expanded storage. All CPUs and channels share them. |
 | `hh-crypto` | The ciphers, message digests and random numbers. It knows nothing about the CPU. |
+| `hh-service` | The service processor. It knows nothing about the CPU. |
 | `hh-machine` | The guest machine. It selects the architecture and makes the CPU. |
 
 ## Parts of the interpreter
@@ -705,6 +706,35 @@ The channel subsystem wakes the CPUs that wait when there is a new interruption.
 
 `PTF` records the polarization, and `STSI` reports it. It has no other effect, because all CPUs get the same host time.
 
+## Service processor
+
+`SERVC` requests a function of the service processor. The `service-call` feature examines the operands, and makes a `MachineFacts` value that describes the machine. `ServiceProcessor::call` does the function. It reads a copy of the control block, and writes the copy back when the function is complete.
+
+| Function | Code |
+| --- | --- |
+| Describe the machine | `00020001` |
+| Describe the channel paths | `00030001` |
+| Describe the channel subsystem | `001C0001` |
+| Describe the expanded storage | `00250001` |
+| Send an event to the operator | `00760005` |
+| Read an event from the operator | `00770005` |
+| Exchange the types of events that each side accepts | `00780005` |
+
+Each other function has the response "invalid command".
+
+If the program does not request an immediate function, an external interruption with the code `2401` tells it that the function is complete. The same interruption tells it that there is a new event. It has the lowest priority of the external interruptions.
+
+`ServiceProcessor` gives the messages of the operating system to an `Operator`. `hh-system` implements this trait and makes an event from each message.
+
+Linux does not tell the code page of its messages. They contain the character X'4A' (a left bracket) from the first line. This character shows that code page 500 applies.
+
+`Machine::load_images` does an initial program load from data in host storage. `ProgramFiles` in `hh-system` reads the files, and writes the command line and the place of the initial RAM disk into a Linux kernel.
+
+### Differences from Hyperion
+
+- The service processor cannot configure a CPU or a vector facility, and it has no 3270 console.
+- Hyperion loads only `.ins` files and core images. It cannot change the command line of a Linux kernel.
+
 ## Message-security assist
 
 The instructions `KM`, `KMC`, `KMF`, `KMO`, `KMCTR`, `KMAC`, `KIMD`, `KLMD`, `PCC`, `PCKMO` and `PRNO` do cryptographic operations. Register 0 contains a function code, which selects the algorithm.
@@ -774,7 +804,7 @@ For a page in expanded storage, this CPU also applies storage-protection overrid
 
 ## Current limits
 
-- The clock comparator, the CPU timer, the interval timer and the signals of CPUs cause external interruptions. The CPU does not contain the other external interruptions, or I/O and machine-check interruptions.
+- The CPU does not contain machine-check interruptions.
 - The `general`, `control`, `z-architecture`, `relative-immediate` and `long-displacement` features do not contain all of their instructions. Each instruction that is missing causes an operation exception.
 
 ## Speed

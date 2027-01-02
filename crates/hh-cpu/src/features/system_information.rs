@@ -14,10 +14,8 @@
 
 //! The instructions that describe the machine and the topology of its CPUs.
 
-use std::thread;
-
 use hh_processor::code_page;
-use hh_processor::system::{Identity, MAX_CPUS, Partition};
+use hh_processor::system::{Identity, MAX_CPUS, Partition, speed_factors};
 
 use crate::arch::{Arch, ZArch};
 use crate::cpu::Cpu;
@@ -42,8 +40,6 @@ const CAPABILITY: u32 = 764_748 / 250;
 const CAPACITY: u32 = 250 / 8;
 /// The full capability of a machine, in units of 0.001.
 const FULL_CAPABILITY: u32 = 1000;
-/// Each CPU decreases the capability of all CPUs to this percentage.
-const SHARED_PERCENT: u32 = 95;
 
 /// The store-system-information facility.
 #[derive(Clone, Copy, Debug)]
@@ -174,16 +170,10 @@ impl Block {
         // The nominal, the secondary and the usual capability.
         block.put(24, [CAPABILITY.to_be_bytes(); 3].as_flattened());
         block.put_cpu_counts(cpus);
-        // After this number of CPUs, a CPU does not decrease the capability.
-        let host_cpus = thread::available_parallelism().map_or(1, usize::from);
-        let mut factor = 100 << 8;
-        for index in 0..usize::from(MAX_CPUS - 1) {
-            if index < host_cpus {
-                factor = factor * SHARED_PERCENT / 100;
-            }
-            let rounded = ((factor + 128) >> 8).max(1) as u16;
-            block.put(44 + index * 2, rounded.to_be_bytes());
-        }
+        block.put(
+            44,
+            speed_factors().iter().copied().flat_map(u16::to_be_bytes).collect::<Vec<_>>(),
+        );
         block
     }
 

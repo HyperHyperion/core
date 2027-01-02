@@ -27,6 +27,10 @@ const EMERGENCY_SIGNAL: u16 = 0x1201;
 const INTERRUPT_KEY: u16 = 0x0040;
 /// The interruption code of an external call.
 const EXTERNAL_CALL: u16 = 0x1202;
+/// The interruption code of the service processor.
+const SERVICE_SIGNAL: u16 = 0x2401;
+/// The place of the parameter of an external interruption in the prefix area.
+const EXTERNAL_PARAMETER: u64 = 0x80;
 /// The interruption code of the interval timer.
 const INTERVAL_TIMER_CODE: u16 = 0x0080;
 
@@ -124,8 +128,10 @@ impl<A: Arch> Cpu<A> {
             mask: Cr0::INTERVAL_TIMER,
             delay: self.interval_delay(),
         });
+        let service =
+            signal(self.system.service.has_interruption(), SERVICE_SIGNAL, Cr0::SERVICE_SIGNAL);
         let permitted = self.control[0];
-        [key, emergency, call, Some(comparator), Some(timer), interval]
+        [key, emergency, call, Some(comparator), Some(timer), interval, service]
             .into_iter()
             .flatten()
             .filter(move |source| permitted & source.mask != 0)
@@ -156,6 +162,19 @@ impl<A: Arch> Cpu<A> {
             INTERVAL_TIMER_CODE => self.timers.interval_pending = false,
             // A different CPU can accept this interruption first.
             INTERRUPT_KEY if !self.system.take_interrupt_key() => return false,
+            SERVICE_SIGNAL => match self.system.service.take_interruption() {
+                Some(parameter) => {
+                    // The parameter contains the address of a control block, or only flags.
+                    // Prefixing also changes an absolute address into a real one.
+                    let real = if parameter < 8 {
+                        parameter
+                    } else {
+                        self.absolute(parameter.into()) as u32
+                    };
+                    self.store_in_prefix(EXTERNAL_PARAMETER, real);
+                }
+                None => return false,
+            },
             EMERGENCY_SIGNAL => sender = self.port.take_emergency(),
             EXTERNAL_CALL => sender = self.port.take_external_call(),
             _ => {}

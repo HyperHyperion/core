@@ -1,0 +1,15 @@
+[package]
+name = "hh-service"
+description = "The service processor, which connects the operating system to the operator"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+hh-storage = { path = "../hh-storage" }
+hh-text = { path = "../hh-text" }

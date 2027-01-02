@@ -8,8 +8,8 @@ Uppercase and lowercase letters are the same in the name of a command. `[ ]` sho
 
 | Command | Function |
 | --- | --- |
-| `ipl device [CLEAR] [LOADPARM text] [PARM text]` | Loads a program from a device and starts it. |
-| `iplc device [LOADPARM text] [PARM text]` | Clears the machine, loads a program from a device and starts it. |
+| `ipl device \| file [CLEAR] [LOADPARM text] [INITRD file] [PARM text]` | Loads a program from a device or a file and starts it. |
+| `iplc device \| file [LOADPARM text] [INITRD file] [PARM text]` | Clears the machine, loads a program from a device or a file and starts it. |
 | `start [device]` | Starts the selected CPU, or a printer or a punch that is stopped. |
 | `stop [device]` | Stops the selected CPU, or a printer or a punch. |
 | `startall` | Starts all CPUs. |
@@ -21,7 +21,26 @@ Uppercase and lowercase letters are the same in the name of a command. `[ ]` sho
 | `sysclear` | Resets all CPUs and devices, and clears the registers and main storage. |
 | `cpu [address [command]]` | Selects the CPU for the next commands, or for one command. |
 | `qproc` or `qcpu` | Shows the state of each CPU. |
+| `ssd [seconds]` | Requests that the operating system shuts down. |
 | `quit` or `exit` | Ends the system. The devices write their last data to the files. |
+
+### Start a program from a file
+
+If the first argument of `ipl` is not a device number, it is the name of a file:
+
+| File | Result |
+| --- | --- |
+| A Linux kernel | `INITRD` gives the file with the initial RAM disk. `PARM` gives the command line. |
+| A list with the extension `.ins` | Each line contains the name of a file and its address, such as `initrd.img 0x1000000`. The files are in the directory of the list. A line that starts with `*` or `#` is a comment. |
+| A different file | The file goes to the address zero. |
+
+For example, this command starts a Linux kernel:
+
+```
+ipl vmlinuz initrd initrd.gz parm root=/dev/dasda1
+```
+
+`PARM` uses all of the text that follows it. Thus it must be the last option.
 
 ## Devices
 
@@ -36,6 +55,19 @@ Uppercase and lowercase letters are the same in the name of a command. `[ ]` sho
 [Devices](DEVICES.md) tells you the types and their arguments. If a command cannot open a new file, the device keeps the old one.
 
 To type on a console in the window, start the line with the command prefix of the console. The first console has the prefix `/`, unless its configuration gives a different one. For example, `/r 0,clpa` sends `r 0,clpa`. Each console has a different prefix.
+
+### The console of the service processor
+
+An operating system can use the service processor as a console. For example, Linux writes its messages on it. This console needs no device.
+
+| Line | Function |
+| --- | --- |
+| `.text` | Sends a command to the operating system. |
+| `!text` | Sends an urgent command. |
+
+If a console device has the prefix `.` or `!`, the line goes to that device.
+
+`ssd` requests that the operating system shuts down. Linux accepts this request. If a system does not accept it, the command tells you this.
 
 ## Registers and storage
 

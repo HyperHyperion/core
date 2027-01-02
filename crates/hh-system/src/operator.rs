@@ -15,6 +15,7 @@ use std::error::Error;
 use std::{fmt, thread};
 
 use hh_machine::{LoadError, Machine, MachineError};
+use hh_service::SendError;
 
 use crate::automatic::RuleError;
 use crate::config::Format;
@@ -52,7 +53,8 @@ command_errors!(
     LoadError,
     MachineError,
     OrderError,
-    RuleError
+    RuleError,
+    SendError,
 );
 
 /// The response to a command: some lines of text.
@@ -177,8 +179,7 @@ impl Context {
             return Ok(Vec::new());
         }
         if !line.starts_with(|first: char| first.is_ascii_alphabetic()) {
-            self.emulator.enter(line)?;
-            return Ok(Vec::new());
+            return self.enter(line);
         }
         let words = words(line);
         let Some((name, arguments)) = words.split_first() else { return Ok(Vec::new()) };
@@ -198,6 +199,21 @@ impl Context {
             }
             None => self.run_property(name, arguments),
         }
+    }
+
+    /// Gives a line to a console in the window of the operator. If no console uses the prefix,
+    /// `.` starts a command for the operating system, and `!` starts an urgent command.
+    ///
+    /// - `line`: the line with its prefix.
+    fn enter(&self, line: &str) -> Reply {
+        let is_urgent = line.starts_with('!');
+        match (self.emulator.enter(line), line.strip_prefix(['.', '!'])) {
+            (Err(DeviceError::NoConsole), Some(text)) => {
+                self.emulator.send_command(text.trim(), is_urgent)?;
+            }
+            (result, _) => result?,
+        }
+        Ok(Vec::new())
     }
 
     /// Does a function with the full machine.

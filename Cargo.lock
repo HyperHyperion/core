@@ -579,6 +579,7 @@ dependencies = [
  "hh-channel",
  "hh-crypto",
  "hh-processor",
+ "hh-service",
  "hh-storage",
 ]
 
@@ -630,6 +631,7 @@ version = "0.1.0"
 dependencies = [
  "hh-channel",
  "hh-crypto",
+ "hh-service",
  "hh-storage",
 ]
 
@@ -639,6 +641,14 @@ version = "0.1.0"
 dependencies = [
  "hh-machine",
  "hh-processor",
+ "hh-storage",
+ "hh-text",
+]
+
+[[package]]
+name = "hh-service"
+version = "0.1.0"
+dependencies = [
  "hh-storage",
  "hh-text",
 ]
@@ -659,6 +669,7 @@ dependencies = [
  "hh-host",
  "hh-machine",
  "hh-processor",
+ "hh-service",
  "hh-storage",
  "hh-text",
  "jiff",

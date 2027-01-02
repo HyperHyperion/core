@@ -17,7 +17,7 @@ mod model;
 mod run;
 
 pub use architecture::{Architecture, UnknownArchitecture};
-pub use load::{LoadError, LoadOptions};
+pub use load::{Image, LoadError, LoadOptions};
 pub use machine::{Machine, MachineError};
 pub use model::Model;
 pub use run::Interrupter;

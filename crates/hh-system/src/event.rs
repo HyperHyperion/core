@@ -24,6 +24,8 @@ pub enum Event {
         /// The PSW in its storage format.
         psw: Vec<u8>,
     },
+    /// The operating system sent a message to the operator, through the service processor.
+    System(String),
     /// The program printed a line on a console in the window of the operator.
     Printed {
         /// The console.
@@ -48,9 +50,10 @@ pub enum Event {
 impl fmt::Display for Event {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Message(text) | Self::Error(text) | Self::Printed { text, .. } => {
-                f.write_str(text)
-            }
+            Self::Message(text)
+            | Self::Error(text)
+            | Self::System(text)
+            | Self::Printed { text, .. } => f.write_str(text),
             Self::Halted { cpu, reason, psw } => {
                 let reason = match reason {
                     Exit::Wait { .. } => "is in a wait state that no interruption can end",
