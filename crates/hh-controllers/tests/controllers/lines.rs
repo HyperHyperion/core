@@ -45,18 +45,12 @@ fn port(bench: &Bench) -> u16 {
 fn connect(bench: &Bench) -> TcpStream {
     bench.start(&[control(ENABLE)]);
     // The line rejects the call if the command did not start yet.
-    while !bench.panel.describe().contains("connected") {
-        let client = TcpStream::connect(("127.0.0.1", port(bench))).unwrap();
-        // The line closes the connection, or it sends a greeting, or the program got the call.
-        for _ in 0..1000 {
-            if bench.panel.describe().contains("connected") {
-                assert_eq!(bench.status(), GOOD);
-                return client;
-            }
-            std::thread::yield_now();
-        }
+    while !bench.panel.describe().ends_with("waits for a call") {
+        std::thread::yield_now();
     }
-    unreachable!("the line has a connection that the test did not make")
+    let client = TcpStream::connect(("127.0.0.1", port(bench))).unwrap();
+    assert_eq!(bench.status(), GOOD);
+    client
 }
 
 /// Reads an exact number of bytes.
@@ -163,8 +157,8 @@ fn a_line_can_call() {
     assert_eq!(bench.sense(2), [0x01, 0xE3]);
     drop(listener.accept().unwrap());
     assert_eq!(bench.run(&[control(DISABLE)]), GOOD);
-    drop(listener);
-    assert_eq!(bench.run(&[write(DIAL, &number)]).unit, UnitStatus::FAILED);
+    // No program uses port 1. The port of a closed listener can go to a different test.
+    assert_eq!(bench.run(&[write(DIAL, b"127=0=0=1=1<")]).unit, UnitStatus::FAILED);
     assert_eq!(bench.sense(2), [0x40, 0]);
     assert!(bench.window.take()[0].contains("was not successful"));
 }

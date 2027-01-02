@@ -13,6 +13,9 @@
 //! The file contains only the used part of each track, and no data for an empty track. A disk can
 //! also have shadow files. Each shadow file contains the tracks that changed after the file
 //! before it was complete. Only the last file changes.
+//!
+//! A disk that has blocks uses the same format. There, 120 blocks together take the place of a
+//! track.
 
 mod layer;
 mod layout;
@@ -28,8 +31,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
-use super::header::{Kind, SerialNumber, VolumeHeader};
-use super::track::{END_OF_TRACK, TrackBuilder, used_length};
+use super::header::{BLOCK_LENGTH, GROUP_BLOCKS, Kind, Medium, SerialNumber, VolumeHeader};
+use super::track::{END_OF_TRACK, HOME_LENGTH, TrackBuilder, home_address, used_length};
 use super::{Access, Geometry, TrackStore, invalid};
 use crate::compression::Compression;
 use layer::{Content, Layer};
@@ -60,6 +63,38 @@ fn empty_track(format: u8, (cylinder, head): (u32, u32)) -> Vec<u8> {
     track.end()
 }
 
+/// The functions that depend on the parts of a disk. The image of a group of blocks has the
+/// position of a home address: after a byte for the compression, there is the number of the group.
+/// Then the blocks follow.
+impl Medium {
+    /// Makes the image of an empty track or of blocks with zeros.
+    ///
+    /// - `format`: the format of an empty track.
+    /// - `address`: the cylinder and the head.
+    fn empty_image(self, format: u8, address: (u32, u32)) -> Vec<u8> {
+        match self {
+            Self::Tracks => empty_track(format, address),
+            Self::Blocks => {
+                let mut image = home_address(address.0, address.1).to_vec();
+                image.resize(HOME_LENGTH + GROUP_BLOCKS as usize * BLOCK_LENGTH, 0);
+                image
+            }
+        }
+    }
+
+    /// Returns the part of an image that the file contains.
+    ///
+    /// - `image`: the complete image.
+    fn used(self, image: &[u8]) -> io::Result<&[u8]> {
+        match self {
+            Self::Tracks => Some(&image[..used_length(image)])
+                .filter(|used| used.ends_with(&END_OF_TRACK))
+                .ok_or_else(|| invalid("the track does not have an end")),
+            Self::Blocks => Ok(image),
+        }
+    }
+}
+
 /// The data of a track from the files.
 enum Stored {
     /// The track is empty. The number is its format.
@@ -73,6 +108,7 @@ struct Shared {
     /// The files. The last one contains the newest data.
     layers: Mutex<Vec<Layer>>,
     queue: WriteQueue,
+    medium: Medium,
     heads: u32,
     method: Compression,
     level: i16,
@@ -128,7 +164,8 @@ impl Shared {
     fn store(&self, track: u32, image: &[u8]) -> io::Result<()> {
         let address = self.address(track);
         let empty = EMPTY_FORMATS.into_iter().find(|format| {
-            self.true_format((*format).into()) == *format && image == empty_track(*format, address)
+            self.true_format((*format).into()) == *format
+                && image == self.medium.empty_image(*format, address)
         });
         // The files are not locked during the compression. Thus the program can read tracks.
         let small = match empty {
@@ -147,6 +184,8 @@ pub(super) struct CompressedImage {
     /// The thread that compresses and writes. It starts with the first change.
     writer: Option<JoinHandle<()>>,
     geometry: Geometry,
+    /// The number of cylinders or of blocks.
+    size: u32,
     serial: SerialNumber,
 }
 
@@ -229,7 +268,9 @@ impl CompressedImage {
     ) -> io::Result<Layer> {
         let header = VolumeHeader::read(path)?;
         let layer = Layer::open(path, &header, is_writable)?;
-        let dimensions = |header: &VolumeHeader| (header.heads, header.track_size, header.is_large);
+        let dimensions = |header: &VolumeHeader| {
+            (header.medium, header.heads, header.track_size, header.is_large)
+        };
         if header.kind != Kind::Shadow
             || dimensions(&header) != dimensions(volume)
             || layer.header.cylinders != first.header.cylinders
@@ -253,25 +294,29 @@ impl CompressedImage {
     ///
     /// - `path`: the name of the file. A file that exists is an error.
     /// - `volume`: the header.
-    /// - `cylinders`: the number of cylinders.
+    /// - `size`: the number of cylinders or of blocks.
     /// - `method`: the compression method.
     pub(super) fn create(
         path: &Path,
         volume: &VolumeHeader,
-        cylinders: u32,
+        size: u32,
         method: Compression,
     ) -> io::Result<Self> {
         /// The compression method uses its usual level.
         const USUAL_LEVEL: i16 = -1;
         let is_big_endian = cfg!(target_endian = "big");
+        let images = volume.images(size).ok_or_else(|| invalid("the disk is too large"))?;
         let header = SecondHeader {
             options: if is_big_endian { option::BIG_ENDIAN } else { 0 },
-            tables: (cylinders * volume.heads).div_ceil(TABLE_ENTRIES as u32),
-            cylinders,
+            tables: images.div_ceil(TABLE_ENTRIES as u32),
+            cylinders: size,
             size: 0,
             used: 0,
             free: FreeTotals::default(),
-            empty_format: ONLY_RECORD_ZERO,
+            empty_format: match volume.medium {
+                Medium::Tracks => ONLY_RECORD_ZERO,
+                Medium::Blocks => 0,
+            },
             method: method.code(),
             level: USUAL_LEVEL,
         };
@@ -287,21 +332,23 @@ impl CompressedImage {
         let header = &layers.last().expect("a disk has a file").header;
         let method = Compression::from_code(header.method)
             .ok_or_else(|| invalid("the disk image uses an unknown compression method"))?;
-        let geometry = Geometry {
-            cylinders: header.cylinders,
-            heads: volume.heads,
-            track_size: volume.track_size as usize,
-        };
+        let (geometry, size) = (volume.geometry(header.cylinders), header.cylinders);
         let shared = Shared {
             queue: WriteQueue::default(),
-            heads: volume.heads,
+            medium: volume.medium,
+            heads: geometry.heads,
             method,
             level: header.level,
             empty_format: if header.empty_format > LINUX { 0 } else { header.empty_format },
             layers: Mutex::new(layers),
         };
         let serial = volume.serial_or_random();
-        Ok(Self { shared: Arc::new(shared), writer: None, geometry, serial })
+        Ok(Self { shared: Arc::new(shared), writer: None, geometry, size, serial })
+    }
+
+    /// Returns the number of cylinders, or the number of blocks if the disk has no tracks.
+    pub(super) fn size(&self) -> u32 {
+        self.size
     }
 
     /// Writes all tracks, and completes the last file.
@@ -346,16 +393,15 @@ impl TrackStore for CompressedImage {
             return copy(&waiting);
         }
         match self.shared.load(track)? {
-            Stored::Empty(format) => copy(&empty_track(format, self.shared.address(track))),
+            Stored::Empty(format) => {
+                copy(&self.shared.medium.empty_image(format, self.shared.address(track)))
+            }
             Stored::Bytes(bytes) => method::expand(&bytes, image),
         }
     }
 
     fn write(&mut self, track: u32, image: &[u8], _changed: Range<usize>) -> io::Result<()> {
-        let image = &image[..used_length(image)];
-        if !image.ends_with(&END_OF_TRACK) {
-            return Err(invalid("the track does not have an end"));
-        }
+        let image = self.shared.medium.used(image)?;
         if self.writer.is_none() {
             let shared = Arc::clone(&self.shared);
             let run = move || shared.queue.run(|track, image| shared.store(track, image));

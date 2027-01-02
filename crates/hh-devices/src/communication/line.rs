@@ -258,10 +258,15 @@ impl Shared {
                 return;
             }
             if let Err(error) = result.and_then(|stream| shared.attach(&mut state, stream)) {
-                state.calling = None;
-                shared.changed.notify_all();
+                // The operator gets the message before the program gets the status.
                 drop(state);
                 (shared.tell)(format!("the call to {remote} was not successful: {error}"));
+                let mut state = shared.lock();
+                // The program possibly made a different call during the message.
+                if state.calling == Some(number) {
+                    state.calling = None;
+                    shared.changed.notify_all();
+                }
             }
         });
         state.calling = thread.is_ok().then_some(number);
@@ -626,6 +631,7 @@ impl fmt::Display for Line {
         match state.connection.as_ref().map(|stream| stream.peer()) {
             Some(Some(peer)) => write!(f, " connected to {peer}"),
             Some(None) => f.write_str(" connected"),
+            None if state.wants_call => f.write_str(", waits for a call"),
             None => Ok(()),
         }
     }

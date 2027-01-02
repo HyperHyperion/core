@@ -9,10 +9,12 @@ use std::fs::OpenOptions;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+use hh_host::file::write_at;
 use hh_text::CodePage;
 
+use super::block::BlockModel;
 use super::compressed::CompressedImage;
-use super::header::{Kind, VolumeHeader, random_serial};
+use super::header::{Kind, Medium, VolumeHeader, random_serial};
 use super::model::DiskType;
 use super::plain::{MOST_FILES, segment_character};
 use super::track::{COUNT_LENGTH, HOME_LENGTH, TrackBuilder};
@@ -27,6 +29,10 @@ const BLOCK: usize = 512;
 const RECORD_ZERO: usize = 8;
 /// The largest number of cylinders.
 const MOST_CYLINDERS: u32 = 0x1_0000;
+/// The smallest number of blocks.
+const FEWEST_BLOCKS: u32 = 64;
+/// The largest number of blocks.
+const MOST_BLOCKS: u32 = i32::MAX as u32;
 
 /// The program that the processor loads from a disk without an operating system: a program
 /// status word that stops the processor, and a channel command that does nothing.
@@ -109,9 +115,7 @@ impl<'a> NewDisk<'a> {
         if !(1..=most).contains(&cylinders) {
             return Err(invalid(format!("the disk must have 1 to {most} cylinders")));
         }
-        if self.volume.is_some_and(|name| name.chars().count() > 6) {
-            return Err(invalid("the name of the volume has more than six characters"));
-        }
+        examine_volume(self.volume)?;
         let serial = random_serial();
         let mut names = Vec::new();
         for (sequence, start) in (1..).zip((0..cylinders).step_by(in_file as usize)) {
@@ -119,6 +123,7 @@ impl<'a> NewDisk<'a> {
             let is_last = end == cylinders;
             let is_only = is_last && sequence == 1;
             let header = VolumeHeader {
+                medium: Medium::Tracks,
                 kind: if self.compression.is_some() { Kind::Compressed } else { Kind::Plain },
                 is_large: self.is_large,
                 heads,
@@ -160,9 +165,9 @@ impl<'a> NewDisk<'a> {
         let mut track = TrackBuilder::new(cylinder, head);
         if let (0, 0, Some(volume)) = (cylinder, head, self.volume) {
             track
-                .record(&self.guest::<4>("IPL1"), &NO_SYSTEM)
-                .record(&self.guest::<4>("IPL2"), &[0; SECOND_RECORD])
-                .record(&self.guest::<4>("VOL1"), &self.label(volume));
+                .record(&guest::<4>(self.page, "IPL1"), &NO_SYSTEM)
+                .record(&guest::<4>(self.page, "IPL2"), &[0; SECOND_RECORD])
+                .record(&guest::<4>(self.page, "VOL1"), &self.label(volume));
         }
         track.finish(size)
     }
@@ -174,23 +179,129 @@ impl<'a> NewDisk<'a> {
         /// The security byte, and the address of the table of contents: cylinder 0, head 1,
         /// record 1.
         const SECURITY_AND_CONTENTS: [u8; 6] = [0xC0, 0, 0, 0, 1, 1];
-        let mut label = self.guest("");
-        label[..4].copy_from_slice(&self.guest::<4>("VOL1"));
-        label[4..10].copy_from_slice(&self.guest::<6>(&volume.to_uppercase()));
-        label[10..16].copy_from_slice(&SECURITY_AND_CONTENTS);
-        label[37..51].copy_from_slice(&self.guest::<14>(OWNER));
-        label
+        volume_label(self.page, volume, SECURITY_AND_CONTENTS)
+    }
+}
+
+/// A new disk that has blocks, and not tracks.
+#[derive(Clone, Debug)]
+pub struct NewBlockDisk<'a> {
+    /// The model.
+    pub model: &'static BlockModel,
+    /// The number of blocks.
+    pub blocks: u32,
+    /// The name of the volume, which has six characters or less. If it is `None`, the disk has
+    /// no label.
+    pub volume: Option<&'a str>,
+    /// Permits a compressed file that is larger than 4 GB.
+    pub is_large: bool,
+    /// The compression method. If it is `None`, the image contains only the blocks.
+    pub compression: Option<Compression>,
+    /// The character sets of the host and of the guest.
+    pub page: &'static CodePage,
+}
+
+impl<'a> NewBlockDisk<'a> {
+    /// Makes the description of a disk that has the usual size.
+    ///
+    /// - `model`: the model.
+    /// - `volume`: the name of the volume.
+    pub fn new(model: &'static BlockModel, volume: &'a str) -> Self {
+        Self {
+            model,
+            blocks: model.blocks,
+            volume: Some(volume),
+            is_large: false,
+            compression: None,
+            page: <&CodePage>::default(),
+        }
     }
 
-    /// Converts a text to the character set of the guest, and adds blanks at the end.
+    /// Makes the file of the disk. A file that exists is an error.
     ///
-    /// - `text`: the text.
-    fn guest<const N: usize>(&self, text: &str) -> [u8; N] {
-        let mut field = [b' '; N];
-        field.iter_mut().zip(text.bytes()).for_each(|(to, from)| *to = from);
-        self.page.encode(&mut field);
-        field
+    /// - `path`: the name of the file.
+    pub fn create(&self, path: &Path) -> io::Result<()> {
+        if !(FEWEST_BLOCKS..=MOST_BLOCKS).contains(&self.blocks) {
+            return Err(invalid(format!(
+                "the disk must have {FEWEST_BLOCKS} to {MOST_BLOCKS} blocks"
+            )));
+        }
+        examine_volume(self.volume)?;
+        let label = self.volume.map(|volume| self.label(volume));
+        let label = label.as_ref().map_or(&[][..], |label| label);
+        let Some(method) = self.compression else {
+            let file = OpenOptions::new().write(true).create_new(true).open(path)?;
+            // The host supplies zeros for the blocks that nobody wrote.
+            file.set_len(u64::from(self.blocks) * BLOCK as u64)?;
+            return write_at(&file, label, BLOCK as u64);
+        };
+        let header = VolumeHeader {
+            medium: Medium::Blocks,
+            kind: Kind::Compressed,
+            is_large: self.is_large,
+            heads: self.blocks,
+            track_size: BLOCK as u32,
+            device_type: self.model.device_type as u8,
+            sequence: 0,
+            last_cylinder: 0,
+            serial: random_serial(),
+        };
+        let mut image = CompressedImage::create(path, &header, self.blocks, method)?;
+        let mut group = vec![0; image.geometry().track_size];
+        group[HOME_LENGTH + BLOCK..][..label.len()].copy_from_slice(label);
+        let size = group.len();
+        image.write(0, &group, 0..size)?;
+        image.close()
     }
+
+    /// Makes the volume label, which is in the second block.
+    ///
+    /// - `volume`: the name of the volume.
+    fn label(&self, volume: &str) -> [u8; 80] {
+        /// The security byte, and the block of the table of contents.
+        const SECURITY_AND_CONTENTS: [u8; 6] = [0xC0, 0, 0, 0, 0, 2];
+        /// The table of contents: the number of bytes in a part, the number of blocks in a part,
+        /// and the number of entries in a part.
+        const PARTS: [u8; 12] = [0, 0, 4, 0, 0, 0, 0, 2, 0, 0, 0, 7];
+        let mut label = volume_label(self.page, volume, SECURITY_AND_CONTENTS);
+        label[21..33].copy_from_slice(&PARTS);
+        label
+    }
+}
+
+/// Examines the name of a volume.
+///
+/// - `volume`: the name.
+fn examine_volume(volume: Option<&str>) -> io::Result<()> {
+    if volume.is_some_and(|name| name.chars().count() > 6) {
+        return Err(invalid("the name of the volume has more than six characters"));
+    }
+    Ok(())
+}
+
+/// Makes a volume label.
+///
+/// - `page`: the character sets of the host and of the guest.
+/// - `volume`: the name of the volume.
+/// - `security_and_contents`: the security byte, and the address of the table of contents.
+fn volume_label(page: &CodePage, volume: &str, security_and_contents: [u8; 6]) -> [u8; 80] {
+    let mut label = guest(page, "");
+    label[..4].copy_from_slice(&guest::<4>(page, "VOL1"));
+    label[4..10].copy_from_slice(&guest::<6>(page, &volume.to_uppercase()));
+    label[10..16].copy_from_slice(&security_and_contents);
+    label[37..51].copy_from_slice(&guest::<14>(page, OWNER));
+    label
+}
+
+/// Converts a text to the character set of the guest, and adds blanks at the end.
+///
+/// - `page`: the character sets of the host and of the guest.
+/// - `text`: the text.
+fn guest<const N: usize>(page: &CodePage, text: &str) -> [u8; N] {
+    let mut field = [b' '; N];
+    field.iter_mut().zip(text.bytes()).for_each(|(to, from)| *to = from);
+    page.encode(&mut field);
+    field
 }
 
 /// Returns the name of one of the files of a disk. The function adds the position of the file

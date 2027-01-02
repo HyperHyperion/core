@@ -9,6 +9,8 @@
 // A program that does not have all device types does not use all helper functions.
 #[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
 mod arguments;
+#[cfg(feature = "block-disk")]
+mod block_disk;
 #[cfg(feature = "card-punch")]
 mod card_punch;
 #[cfg(feature = "card-reader")]
@@ -23,6 +25,8 @@ mod communication_controller;
 mod device;
 #[cfg(feature = "disk")]
 mod disk;
+#[cfg(any(feature = "block-disk", feature = "disk"))]
+mod disk_image;
 #[cfg(feature = "display")]
 mod display;
 #[cfg_attr(not(feature = "all-devices"), allow(dead_code))]
@@ -51,6 +55,8 @@ use hh_channel::DeviceLine;
 
 /// The device types that are part of the program.
 const DEVICE_TYPES: &[&dyn DeviceType] = &[
+    #[cfg(feature = "block-disk")]
+    &block_disk::BlockDiskType,
     #[cfg(feature = "card-punch")]
     &card_punch::CardPunchType,
     #[cfg(feature = "card-reader")]

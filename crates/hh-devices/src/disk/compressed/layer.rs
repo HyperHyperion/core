@@ -85,11 +85,11 @@ impl Layer {
         let mut bytes = [0; SECOND_HEADER_LENGTH];
         read_at(&file, &mut bytes, HEADER_LENGTH as u64)?;
         let (header, layout) = SecondHeader::from_bytes(volume.is_large, &bytes);
-        let tracks = u64::from(header.cylinders) * u64::from(volume.heads);
-        let tables = tracks.div_ceil(TABLE_ENTRIES as u64);
-        if !(1..=0x1_0000).contains(&header.cylinders) || u64::from(header.tables) < tables {
-            return Err(invalid("the second header of the disk image is not correct"));
-        }
+        let tables = volume
+            .images(header.cylinders)
+            .map(|images| images.div_ceil(TABLE_ENTRIES as u32))
+            .filter(|tables| *tables <= header.tables)
+            .ok_or_else(|| invalid("the second header of the disk image is not correct"))?;
         let mut bytes = vec![0; tables as usize * layout.position_length()];
         read_at(&file, &mut bytes, TABLES_START)?;
         let bytes = bytes.chunks_exact(layout.position_length());

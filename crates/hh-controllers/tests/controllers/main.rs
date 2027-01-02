@@ -3,6 +3,7 @@
 //! Tests of the control units. Each test runs channel programs on a real channel subsystem.
 
 mod adapters;
+mod block_disks;
 mod cards;
 mod communication;
 mod disks;

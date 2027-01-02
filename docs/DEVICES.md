@@ -70,7 +70,29 @@ The arguments `lazywrite`, `nolazywrite`, `fulltrackio`, `nofulltrackio` and the
 
 A large disk can have more than one file. The last character before the first dot in the file name is then `1` for the first file, `2` for the second file, and so on. After `9`, the names continue with `A`. Give only the name of the first file.
 
+## Disks with blocks: 0671, 3310, 3370, 9313, 9332, 9335 and 9336
+
+These disks have blocks of 512 bytes, and not tracks. The first argument is the file with the disk image. An image that is not compressed contains only the blocks. On Linux, it can also be a real disk, such as `/dev/sdb`.
+
+| Argument | Function |
+| --- | --- |
+| The first number after the file, such as `1000` | The number of blocks in the file before the disk. |
+| The second number after the file, such as `20000` or `*` | The number of blocks of the disk. With `*`, the disk uses the rest of the file. |
+| `readonly`, `fakewrite` and `sf=` | The same as for the disks with tracks. |
+| `cu=` | No effect. |
+
+An image that is not compressed can have the two numbers, but no shadow files. A compressed image can have shadow files, but not the numbers. The number of blocks selects the model of the disk.
+
+This is an example:
+
+```text
+0300 9336 dasd/work.fba
+0301 3370 dasd/vmres.cfba sf=shadow/vmres_1.sha
+```
+
 ### Compressed images and shadow files
+
+This section applies to the disks with tracks and to the disks with blocks.
 
 A compressed image contains only the used part of each track, and no data for an empty track. The compression method is `zlib`, `bzip2` or none. An image with 64-bit positions can be larger than 4 GB. A different thread compresses and writes the tracks. Thus the program does not wait for this. The file is complete when the disk is detached or the emulator stops.
 
@@ -418,6 +440,7 @@ The module `disk` of `hh-devices` has these parts:
 - `track` finds the records in a track.
 - `Disk` keeps the tracks that the program used last, and controls if the program can write.
 - `create` makes a new disk image.
+- `block` contains the disks with blocks. A group of blocks has the form of a track. Thus these disks use the same functions.
 - `compressed` contains the format of compressed images. `layer` reads and writes one file, `space` finds free space in the file, and `method` has the compression methods. `queue` keeps the changed tracks until a thread compresses and writes them.
 
 The module `tape` of `hh-devices` has these parts:
@@ -446,7 +469,7 @@ The module `communication` of `hh-devices` has these parts:
 
 The module `compression` contains the compression methods for disks and tapes.
 
-The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units.
+The module `disk` of `hh-controllers` does the channel commands. Each group of commands has its own file, such as `read` or `write`. `properties` contains the differences between the control units. `block_disk` contains the control unit of the disks with blocks.
 
 The module `tape` of `hh-controllers` has the same structure. `model` contains the differences between the drives, `operation` and `subsystem` each contain a group of commands, and `sense` makes the sense data. `drive` contains the tape, the display and the automatic loader.
 
@@ -506,6 +529,12 @@ The same programs were used with compressed images. Hyperion's tools `cckdcdsk` 
 - A new version of a track does not replace the old one immediately. Hyperion moves tracks to make a file smaller while the system operates. HyperHyperion does not move tracks. It puts new data in the smallest sufficient free space. A file can thus be larger than with Hyperion.
 - Two programs cannot use the same file at the same time if one of them can write to it.
 - A damaged image is an error. Hyperion can replace a damaged track with an empty one.
+
+Random channel programs were also compared for the disks with blocks: approximately 100,000 programs with all image formats. The disk images, the status, the sense data and the data in storage were identical, other than for these conditions:
+
+- After `READ IPL`, a `READ` command without `LOCATE` reads nothing. In Hyperion, it continues with the blocks of an earlier channel program.
+- The last block of an extent can have the highest number, hexadecimal `FFFFFFFF`. Hyperion rejects this.
+- Hyperion accepts a disk image with tracks as a disk with blocks. HyperHyperion does not.
 
 ### Tapes
 

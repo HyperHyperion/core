@@ -195,6 +195,7 @@ pub(super) struct SecondHeader {
     pub(super) options: u8,
     /// The number of entries in the first table.
     pub(super) tables: u32,
+    /// The number of cylinders. For a disk with blocks, it is the number of blocks.
     pub(super) cylinders: u32,
     /// The number of bytes in the file, without the list of free spaces.
     pub(super) size: u64,
