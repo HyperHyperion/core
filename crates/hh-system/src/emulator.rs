@@ -8,9 +8,10 @@
 use std::error::Error;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, Weak};
 use std::time::{Duration, Instant};
-use std::{fmt, fs};
+use std::{fmt, fs, thread};
 
 use hh_controllers::{Logo, TerminalServer};
 use hh_machine::{LoadError, LoadOptions, Machine, MachineError};
@@ -18,6 +19,7 @@ use hh_processor::signals::{Order, Response};
 use hh_processor::system::System;
 use hh_processor::{Exit, Observer};
 
+use crate::automatic::AutomaticOperator;
 use crate::config::{Action, DeviceConfig, MachineConfig, Step};
 use crate::devices::{DeviceDefaults, Devices};
 use crate::engine::Engine;
@@ -94,7 +96,8 @@ pub(crate) struct Shared {
     pub(crate) guest: Arc<System>,
     pub(crate) devices: Devices,
     pub(crate) symbols: Arc<Symbols>,
-    listener: Arc<dyn Listener>,
+    /// All events go to this listener.
+    pub(crate) operator: Arc<AutomaticOperator>,
     /// The current properties. The steps are only used at the start.
     config: Mutex<MachineConfig>,
     /// The guest can do operator commands.
@@ -123,6 +126,9 @@ impl Emulator {
         symbols: Arc<Symbols>,
         listener: Arc<dyn Listener>,
     ) -> Result<Self, StartError> {
+        let (operator, commands) = AutomaticOperator::new(listener);
+        let operator = Arc::new(operator);
+        let listener: Arc<dyn Listener> = operator.clone();
         let watcher = Watcher { system: Weak::new(), listener: Arc::clone(&listener) };
         let watcher = Arc::new(Mutex::new(watcher));
         let mut machine = Machine::new(watcher.clone())?;
@@ -137,7 +143,7 @@ impl Emulator {
         let guest = Arc::clone(machine.shared_system());
         let values = Arc::clone(&symbols);
         let terminals = TerminalServer::new(defaults.page, move |name| values.get(name));
-        let devices = Devices::new(Arc::clone(&guest), Arc::clone(&listener), terminals, defaults);
+        let devices = Devices::new(Arc::clone(&guest), listener, terminals, defaults);
         let engine = Engine::start(machine).map_err(StartError::Host)?;
         let mut properties = config.clone();
         properties.steps.clear();
@@ -146,7 +152,7 @@ impl Emulator {
             guest,
             devices,
             symbols,
-            listener,
+            operator,
             config: Mutex::new(properties),
             permits_guest_commands: AtomicBool::new(false),
             target: Mutex::new(0),
@@ -154,6 +160,7 @@ impl Emulator {
             end: Once::new(),
         });
         watcher.lock().unwrap_or_else(PoisonError::into_inner).system = Arc::downgrade(&shared);
+        serve_operator(Arc::downgrade(&shared), commands).map_err(StartError::Host)?;
         let emulator = Self { shared };
         if config.console.logo.is_some() {
             emulator.use_logo(config);
@@ -193,7 +200,7 @@ impl Emulator {
     ///
     /// - `event`: the event.
     pub(crate) fn tell(&self, event: Event) {
-        self.shared.listener.event(event);
+        self.shared.operator.event(event);
     }
 
     /// Returns the symbols.
@@ -444,6 +451,27 @@ impl Emulator {
     pub fn enter(&self, line: &str) -> Result<(), DeviceError> {
         self.shared.devices.enter(line)
     }
+}
+
+/// Starts the thread that does the commands of the automatic operator. It ends when the system
+/// does not exist anymore.
+///
+/// - `system`: the system.
+/// - `commands`: the queue of the commands.
+fn serve_operator(system: Weak<Shared>, commands: Receiver<String>) -> io::Result<()> {
+    thread::Builder::new().name("operator".to_owned()).spawn(move || {
+        for command in commands {
+            let Some(shared) = system.upgrade() else { return };
+            let emulator = Emulator { shared };
+            // The rules do not apply to the responses, which could cause an endless loop.
+            let tell = |event| emulator.shared.operator.listener().event(event);
+            match emulator.command(&command) {
+                Ok(lines) => lines.into_iter().map(Event::Message).for_each(tell),
+                Err(error) => tell(Event::Error(error.to_string())),
+            }
+        }
+    })?;
+    Ok(())
 }
 
 /// Receives the events of the CPUs.

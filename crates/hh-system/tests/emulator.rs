@@ -334,3 +334,17 @@ fn the_end_writes_all_data() {
     assert_eq!(bench.log.0.lock().unwrap().last(), Some(&Event::Ended));
     assert_eq!(bench.fail("psw"), "the system ended");
 }
+
+#[test]
+fn the_automatic_operator_answers_messages() {
+    let bench = bench("automatic");
+    bench.run("hao tgt ^HE(L+)O$");
+    bench.run("hao cmd message  two  spaces $1");
+    bench.run("hao tgt HHC00809I");
+    assert_eq!(bench.run("hao cmd psw"), "this is rule 01");
+    assert!(bench.run("hao list").ends_with("01 HHC00809I -> psw"));
+    bench.run("ipl 00c");
+    bench.log.wait_for("two  spaces LL");
+    bench.log.wait_for("PSW 000A0000 00000AAA");
+    assert_eq!(bench.fail("hao del 9"), "rule 9 does not exist");
+}

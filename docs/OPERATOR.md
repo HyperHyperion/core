@@ -70,15 +70,43 @@ Hyperion has some statements that have no effect in HyperHyperion, such as `panr
 | `message text`, `msg` or `msgnoh` | Shows a text to the operator. |
 | `defsym [name [value]]` | Defines a symbol, or shows all symbols. |
 | `delsym name` | Removes a symbol. |
+| `hao TGT expression \| CMD command \| LIST \| DEL number \| CLEAR` | Changes the rules of the automatic operator. |
 | `script file` | Does the commands in a file. |
 | `pause seconds` | Waits before the next command of a script. |
 | `diag8cmd [ENABLE \| DISABLE]` | Lets programs do operator commands with the instruction DIAGNOSE. |
 | `version` | Shows the version of the program. |
 | `uptime` | Shows the time since the start of the system. |
 
-A line that starts with `#` or `*` is a comment. If a command in a script is not successful, the script continues with the next line.
+A line that starts with `#` or `*` is a comment. If a command in a script is not successful, the script continues with the next line. The script shows the comments that start with `*`.
 
 **Warning:** after `diag8cmd enable`, a program in the machine can do all commands. Thus it can read and change files of the host through devices. Use this only with programs that you trust.
+
+## The automatic operator
+
+The automatic operator does a command when it finds a message. For example, this rule answers the first question of MVS:
+
+```
+hao tgt IEA101A
+hao cmd /r 0,clpa
+```
+
+`hao tgt` gives the target, which is a regular expression. `hao cmd` gives the command for the last target. `hao list` shows the rules and their numbers.
+
+The command can contain parts of the message:
+
+| Text | Value |
+| --- | --- |
+| `$1` to `$99` | The group of the target with this number |
+| ``$` `` | The part of the message before the target |
+| `$'` | The part of the message after the target |
+| `$$` | One dollar sign |
+
+The rules apply to all messages of the system and of its consoles, but not to the responses to commands. Two message numbers of Hyperion are also possible in a target:
+
+| Number | Event |
+| --- | --- |
+| `HHC00010A` | A console waits for a line. |
+| `HHC00809I` | A CPU is in a wait state that no interruption can end. |
 
 ## For developers
 

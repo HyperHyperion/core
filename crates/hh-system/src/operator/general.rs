@@ -61,10 +61,16 @@ pub(super) const COMMANDS: &[CommandEntry] = &[
         names: &["message", "msg", "msgnoh"],
         usage: "text",
         summary: "Shows a text to the operator.",
-        function: Function::Direct(|context, arguments| {
-            context.emulator.tell(Event::Message(arguments.join(" ")));
+        function: Function::Text(|context, text| {
+            context.emulator.tell(Event::Message(text.to_owned()));
             Ok(Vec::new())
         }),
+    },
+    CommandEntry {
+        names: &["hao"],
+        usage: "TGT expression | CMD command | LIST | DEL number | CLEAR",
+        summary: "Changes the rules of the automatic operator.",
+        function: Function::Text(automatic),
     },
     CommandEntry {
         names: &["defsym"],
@@ -135,7 +141,32 @@ fn help(_: &Context, arguments: &[&str]) -> Reply {
     Ok(lines)
 }
 
-/// Does the commands in a file. The operator sees each response immediately. The script
+/// Changes or shows the rules of the automatic operator.
+///
+/// - `context`: the state of the command.
+/// - `text`: the function and its argument.
+fn automatic(context: &Context, text: &str) -> Reply {
+    let operator = &context.emulator.shared().operator;
+    let (function, argument) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    let argument = argument.trim_start();
+    let added = |index| Ok(vec![format!("this is rule {index:02}")]);
+    match (function.to_ascii_lowercase().as_str(), argument) {
+        ("tgt", target) => added(operator.add_target(target)?),
+        ("cmd", command) => added(operator.add_command(command)?),
+        ("list", "") => Ok(operator.list()),
+        ("clear", "") => {
+            operator.clear();
+            Ok(Vec::new())
+        }
+        ("del", number) => {
+            operator.remove(number.parse().map_err(|_| usage("hao"))?)?;
+            Ok(Vec::new())
+        }
+        _ => Err(usage("hao")),
+    }
+}
+
+/// Does the commands in a file. The operator sees each comment that starts with `*`. The operator sees each response immediately. The script
 /// continues after a command that was not successful.
 ///
 /// - `context`: the state of the command.
@@ -148,6 +179,9 @@ fn script(context: &Context, arguments: &[&str]) -> Reply {
     let text = fs::read_to_string(name).map_err(|error| format!("{name}: {error}"))?;
     let inner = Context { depth: context.depth + 1, ..context.clone() };
     for (number, line) in (1..).zip(text.lines()) {
+        if line.starts_with('*') {
+            context.emulator.tell(Event::Message(line.to_owned()));
+        }
         match inner.run(&context.emulator.symbols().resolve(line)) {
             Ok(lines) => {
                 lines.into_iter().for_each(|line| context.emulator.tell(Event::Message(line)));

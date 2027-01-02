@@ -7,6 +7,7 @@
 //!   interface uses it to control the machine.
 //! - A [`Listener`] receives the news for the operator.
 
+mod automatic;
 pub mod config;
 mod devices;
 mod emulator;
