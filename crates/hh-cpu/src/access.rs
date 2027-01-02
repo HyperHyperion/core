@@ -87,6 +87,14 @@ impl Span {
 }
 
 impl Span {
+    /// Returns the absolute address of an operand that is in one block.
+    ///
+    /// - `length`: the number of bytes in the operand.
+    #[inline(always)]
+    pub fn in_one_block(&self, length: u64) -> Option<u64> {
+        (length <= self.first_length).then_some(self.first)
+    }
+
     /// Returns true if two operands contain the same byte of main storage.
     ///
     /// - `length`: the number of bytes in this operand.
@@ -364,7 +372,7 @@ impl<A: Arch> Cpu<A> {
         // In the access-register mode, the PSW does not select the address space.
         let uses_access_register =
             self.psw.space == Psw::ACCESS_REGISTER_MODE && A::translates(&self.psw);
-        if !uses_access_register && self.is_same_for_block(at.address, absolute, access) {
+        if !uses_access_register && self.is_same_for_block(at.address, access) {
             self.accesses.insert(at.address, rules, keys, access, absolute);
         }
         Ok(absolute)
@@ -374,18 +382,15 @@ impl<A: Arch> Cpu<A> {
     /// block.
     ///
     /// - `address`: the logical address.
-    /// - `absolute`: the absolute address.
     /// - `access`: the type of access.
     #[inline(always)]
-    fn is_same_for_block(&self, address: u64, absolute: u64, access: Access) -> bool {
+    fn is_same_for_block(&self, address: u64, access: Access) -> bool {
         // These rules apply to only a part of the first two blocks.
-        let has_exception = address < 0x2000
-            && match access {
-                Access::Store => self.protection_control(Cr0::LOW_ADDRESS),
-                Access::Fetch => self.protection_control(Cr0::FETCH_OVERRIDE) && self.psw.key != 0,
-            };
-        // The host of a virtual machine must know about each access after the limit.
-        absolute < self.limit && !has_exception
+        address >= 0x2000
+            || match access {
+                Access::Store => !self.protection_control(Cr0::LOW_ADDRESS),
+                Access::Fetch => !self.protection_control(Cr0::FETCH_OVERRIDE) || self.psw.key == 0,
+            }
     }
 
     /// Does the function of [`Cpu::reach`] in a transaction, or if the control program wants
@@ -575,16 +580,30 @@ impl<A: Arch> Cpu<A> {
     /// - `length`: the number of bytes, 1 to the size of a block. Thus the operand is
     ///   in one or two blocks.
     /// - `access`: the type of access.
-    #[inline]
+    #[inline(always)]
     pub fn span(&mut self, at: Location, length: u64, access: Access) -> Result<Span, Trap> {
         debug_assert!((1..=Self::BLOCK_SIZE).contains(&length));
+        let first_length = self.block_remainder(at.address);
+        if length > first_length {
+            return self.span_of_two_blocks(at, length, access);
+        }
+        let first = self.reach(at, length, access)?;
+        Ok(Span { first, first_length, second: first })
+    }
+
+    /// Does the function of [`Cpu::span`] for an operand that is in two blocks.
+    ///
+    /// - `at`, `length`, `access`: see [`Cpu::span`].
+    #[inline(never)]
+    fn span_of_two_blocks(
+        &mut self,
+        at: Location,
+        length: u64,
+        access: Access,
+    ) -> Result<Span, Trap> {
         let first = self.reach(at, length, access)?;
         let first_length = self.block_remainder(at.address);
-        let second = if length > first_length {
-            self.reach(self.after(at, first_length), length - first_length, access)?
-        } else {
-            first
-        };
+        let second = self.reach(self.after(at, first_length), length - first_length, access)?;
         Ok(Span { first, first_length, second })
     }
 
@@ -861,7 +880,7 @@ impl<A: Arch> Cpu<A> {
     fn find_code_block(&mut self, address: u64) -> Result<u64, Trap> {
         self.require_alignment(address, 2)?;
         let absolute = self.translate(Space::INSTRUCTION.at(address), Access::Fetch)?;
-        if self.is_same_for_block(address, absolute, Access::Fetch) {
+        if self.is_same_for_block(address, Access::Fetch) {
             self.accesses.insert_code(address, self.psw.access_rules(), absolute);
         }
         Ok(absolute)

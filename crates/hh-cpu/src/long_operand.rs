@@ -16,6 +16,9 @@
 //! and updates the registers after each part. Thus the registers are correct if
 //! an exception occurs, or if the instruction stops before the end.
 
+use hh_storage::Difference;
+
+use crate::access::Access;
 use crate::arch::Arch;
 use crate::cpu::Cpu;
 use crate::format::Register;
@@ -127,43 +130,66 @@ impl LongOperand {
     }
 }
 
-/// A buffer for one part of an operand.
-type Buffer = [u8; PART as usize];
+/// The absolute addresses of the next parts of two operands.
+struct CommonPart {
+    /// The number of bytes.
+    length: u64,
+    /// The address of each operand. It is `None` for an operand that has no more bytes.
+    /// Padding characters follow it.
+    places: [Option<u64>; 2],
+}
 
-/// Returns the length of the next part of two operands. An operand with no more
-/// bytes does not make the part shorter, because padding bytes follow it.
+/// Finds the next part of two operands, and examines access to it.
 ///
 /// A part does not go across the end of a storage block. Thus the instruction completes
 /// the bytes before the end also if the CPU is not permitted to access the next block.
 ///
 /// - `cpu`: the CPU that executes the instruction.
-/// - `a`, `b`: the operands.
-#[inline(always)]
-fn common_part<A: Arch>(cpu: &Cpu<A>, a: &LongOperand, b: &LongOperand) -> u64 {
-    let part = |operand: &LongOperand| operand.part().min(cpu.block_remainder(operand.address));
-    match (part(a), part(b)) {
-        (0, part) | (part, 0) => part,
-        (a, b) => a.min(b),
+/// - `operands`: the operands.
+/// - `accesses`: the type of access to each operand.
+fn common_part<A: Arch>(
+    cpu: &mut Cpu<A>,
+    operands: [&LongOperand; 2],
+    accesses: [Access; 2],
+) -> Result<CommonPart, Trap> {
+    let [a, b] = operands.map(|operand| {
+        // An operand with no more bytes does not make the part shorter.
+        match operand.length.min(cpu.block_remainder(operand.address)) {
+            0 => PART,
+            length => length,
+        }
+    });
+    let length = a.min(b);
+    let mut places = [None; 2];
+    // Examine the source of a move first.
+    for index in [1, 0] {
+        if operands[index].length > 0 {
+            let span = cpu.span(operands[index].location(), length, accesses[index])?;
+            places[index] = span.in_one_block(length);
+        }
     }
+    Ok(CommonPart { length, places })
 }
 
-/// Reads the next part of an operand, or padding characters after its end.
+/// Compares bytes in storage with padding characters. Returns the offset of the first
+/// difference and the two bytes.
 ///
 /// - `cpu`: the CPU that executes the instruction.
-/// - `operand`: the operand.
+/// - `place`: the absolute address of the bytes.
+/// - `length`: the number of bytes, 1 to 256. It is a multiple of `SIZE`.
 /// - `pad`: the padding character.
-/// - `into`: the bytes of the part.
-fn fetch_or_pad<A: Arch, const SIZE: usize>(
-    cpu: &mut Cpu<A>,
-    operand: &LongOperand,
+fn compare_with_pad<A: Arch, const SIZE: usize>(
+    cpu: &Cpu<A>,
+    place: u64,
+    length: u64,
     pad: [u8; SIZE],
-    into: &mut [u8],
-) -> Result<(), Trap> {
-    if operand.length == 0 {
-        into.as_chunks_mut().0.fill(pad);
-        return Ok(());
-    }
-    cpu.fetch_bytes(operand.location(), into)
+) -> Result<Option<Difference>, Trap> {
+    let (mut bytes, mut padding) = ([0; PART as usize], [0; PART as usize]);
+    let bytes = &mut bytes[..length as usize];
+    cpu.storage().read(place, bytes)?;
+    padding.as_chunks_mut().0.fill(pad);
+    let offset = first_difference(bytes, &padding[..bytes.len()]);
+    Ok(offset.map(|offset| Difference { offset, bytes: [bytes[offset], padding[offset]] }))
 }
 
 /// Moves bytes, and then fills the remaining part of the target with the padding
@@ -179,21 +205,26 @@ pub fn move_long<A: Arch, const SIZE: usize>(
     source: &mut LongOperand,
     pad: [u8; SIZE],
 ) -> Result<bool, Trap> {
-    let mut buffer: Buffer = [0; PART as usize];
     let mut moved = 0;
     while target.length > 0 && moved < AMOUNT {
-        let part = common_part(cpu, target, source);
-        let bytes = &mut buffer[..part as usize];
-        let result = fetch_or_pad(cpu, source, pad, bytes)
-            .and_then(|()| cpu.store_bytes(target.location(), bytes));
-        if let Err(trap) = result {
-            if moved == 0 {
-                return Err(trap);
-            }
+        let part = match common_part(cpu, [target, source], [Access::Store, Access::Fetch]) {
+            Ok(part) => part,
+            Err(trap) if moved == 0 => return Err(trap),
             // The stores can change the source. Thus the instruction must not start from
             // the beginning again. The exception occurs when it continues.
-            break;
+            Err(_) => break,
+        };
+        let length = part.length as usize;
+        match part.places {
+            [Some(to), Some(from)] => cpu.storage().copy(to, from, length)?,
+            [Some(to), None] => {
+                let mut padding = [0; PART as usize];
+                padding.as_chunks_mut().0.fill(pad);
+                cpu.storage().write(to, &padding[..length])?;
+            }
+            [None, _] => unreachable!("the target has more bytes"),
         }
+        let part = part.length;
         target.advance(cpu, part);
         source.advance(cpu, part.min(source.length));
         moved += part;
@@ -219,26 +250,31 @@ pub fn compare_long<A: Arch, const SIZE: usize>(
     second: &mut LongOperand,
     pad: [u8; SIZE],
 ) -> Result<Option<u8>, Trap> {
-    let mut buffers: [Buffer; 2] = [[0; PART as usize]; 2];
     let mut compared = 0;
     loop {
-        let part = common_part(cpu, first, second);
-        if part == 0 {
+        if first.length == 0 && second.length == 0 {
             return Ok(Some(0));
         }
         if compared >= AMOUNT {
             return Ok(None);
         }
-        let [a, b] = buffers.each_mut().map(|buffer| &mut buffer[..part as usize]);
-        fetch_or_pad(cpu, first, pad, a)?;
-        fetch_or_pad(cpu, second, pad, b)?;
-        let difference = first_difference(a, b);
+        let CommonPart { length: part, places } =
+            common_part(cpu, [first, second], [Access::Fetch; 2])?;
+        let difference = match places {
+            [Some(a), Some(b)] => cpu.storage().compare(a, b, part as usize)?,
+            [Some(a), None] => compare_with_pad(cpu, a, part, pad)?,
+            [None, Some(b)] => compare_with_pad(cpu, b, part, pad)?.map(|mut difference| {
+                difference.bytes.reverse();
+                difference
+            }),
+            [None, None] => unreachable!("an operand has more bytes"),
+        };
         // The operands stop at the start of a character.
-        let equal = difference.map_or(part, |index| (index - index % SIZE) as u64);
+        let equal = difference.map_or(part, |found| (found.offset - found.offset % SIZE) as u64);
         first.advance(cpu, equal.min(first.length));
         second.advance(cpu, equal.min(second.length));
-        if let Some(index) = difference {
-            return Ok(Some(compare_logical(a[index], b[index])));
+        if let Some(Difference { bytes: [a, b], .. }) = difference {
+            return Ok(Some(compare_logical(a, b)));
         }
         compared += part;
     }

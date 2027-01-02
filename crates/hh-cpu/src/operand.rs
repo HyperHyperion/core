@@ -7,7 +7,7 @@
 //! example, `AGF` adds an `i32` operand to a `u64` register, and `ALGF` adds a
 //! `u32` operand.
 
-use hh_storage::{Addressing, MainStorage};
+use hh_storage::{Addressing, MainStorage, StorageInt};
 
 /// An integer in storage, in a register or in an instruction.
 pub trait Operand: Copy + 'static {
@@ -83,6 +83,11 @@ pub trait Word: Operand + Ord + Default + Extend<Self> {
     const BITS: u32;
     /// The sign bit.
     const SIGN: Self;
+    /// The integer type for the bits in storage.
+    type Integer: StorageInt + Default + Into<u64>;
+
+    /// Returns the bits as an integer for storage.
+    fn to_integer(self) -> Self::Integer;
 
     /// Returns the register after the instruction changes this part of it.
     ///
@@ -146,6 +151,12 @@ macro_rules! word {
         impl Word for $type {
             const BITS: u32 = <$type>::BITS;
             const SIGN: Self = 1 << (<$type>::BITS - 1);
+            type Integer = Self;
+
+            #[inline(always)]
+            fn to_integer(self) -> Self {
+                self
+            }
 
             #[inline(always)]
             fn into_register(self, $register: u64) -> u64 {
@@ -269,6 +280,12 @@ impl Operand for HighWord {
 impl Word for HighWord {
     const BITS: u32 = u32::BITS;
     const SIGN: Self = Self(u32::SIGN);
+    type Integer = u32;
+
+    #[inline(always)]
+    fn to_integer(self) -> u32 {
+        self.0
+    }
 
     #[inline(always)]
     fn into_register(self, register: u64) -> u64 {

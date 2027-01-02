@@ -446,6 +446,7 @@ A result is valid only while the same rules apply:
 | The CPU purges its lookaside buffer | Deletes all results. |
 | The prefix, or control register 0, 1, 7 or 13 changes | Deletes all results. |
 | A CPU changes a storage key, or sets a reference bit to zero | `StorageKeys::version` changes. This deletes all results in all CPUs. |
+| The host program changes the pages of a virtual machine | The host purges all CPUs. Thus this also deletes the results of the virtual machine. |
 
 Thus obey this rule: after a change of the prefix, or of a control register for address translation or protection, call `Cpu::forget_accesses`.
 
@@ -453,7 +454,6 @@ The CPU does not save these results:
 
 - An operand in the access-register mode, or in an address space that does not agree with the PSW.
 - An access to address 0 to 8191, if low-address protection or the fetch-protection override can apply to a part of the block.
-- An access of a virtual machine that the host must examine.
 
 The CPU does not compare the version of the storage keys when it fetches an instruction. It deletes the block with instructions after each interval of 1024 instructions or less. Thus a new storage key can have an effect on instructions after this delay.
 
@@ -535,11 +535,12 @@ The function `convert` examines 16 code units together. If each of them is a ful
 Instructions with storage operands use the vector instructions of the host where possible. Obey these rules when you write such an instruction:
 
 - Examine access with `Cpu::span`. Then read and write the full operand with `Cpu::read_span` and `Cpu::write_span`, or with `fetch_bytes` and `store_bytes`. Do not access one byte at a time.
+- To copy or compare an operand that is in one block, use `MainStorage::copy` and `MainStorage::compare`. They do not need a buffer.
 - Do the calculation on buffers in local variables, in a loop without branches. The compiler then makes vector instructions.
 - To find a byte, use the functions in `search.rs`. A loop that stops at the first match does not become vector instructions.
 - If the operands can overlap, make sure that the result is the same as for one byte at a time.
 
-`hh-storage` contains the vector copy. On x86-64 hosts it uses SSE2, AVX if the host has it, and `REP MOVSB` for long blocks. On other hosts it uses atomic integers of 64 bits. Other CPUs can change storage at the same time, so a plain vector access is not permitted in Rust. See `block.rs`.
+`hh-storage` contains the vector copy and the vector comparison. On x86-64 hosts they use SSE2, AVX and AVX2 if the host has them, and `REP MOVSB` for long blocks. On other hosts they use atomic integers of 64 bits. Other CPUs can change storage at the same time, so a plain vector access is not permitted in Rust. See `block.rs`.
 
 ## Instructions that access the same blocks many times
 
@@ -892,7 +893,7 @@ These functions are not available:
 These tests passed on a z/Architecture machine:
 
 - Linux started in QEMU with KVM, in Linux from a kernel file, with one and with two virtual CPUs. The programs in the virtual machine calculated a correct SHA-256 value, started other programs, and then stopped it.
-- Most small loops took 1.3 to 1.7 times as long as in the real machine with address translation.
+- Most small loops took the same time as in the real machine with address translation. Transactions took 4 to 6 times as long.
 
 ## Current limits
 
@@ -918,7 +919,8 @@ These are the times of one repetition on a host with an Intel Xeon processor of 
 | `CVB and CVD` | 49 | 71 |
 | `LD and ADB` | 26 | 68 |
 | `TR, 256 bytes` | 110 | 121 |
-| `MVC, 8 bytes` | 33 | 23 |
-| `STM and LM, 15 registers` | 50 | 27 |
-| `MVCL, 4095 bytes` | 474 | 134 |
-| `CLCL, 4095 bytes` | 639 | 129 |
+| `MVC, 8 bytes` | 21 | 23 |
+| `CLC, 256 bytes` | 28 | 31 |
+| `MVCL, 4095 bytes` | 76 | 134 |
+| `CLCL, 4095 bytes` | 134 | 129 |
+| `STM and LM, 15 registers` | 45 | 34 |

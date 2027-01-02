@@ -708,6 +708,12 @@ impl<A: Arch> Cpu<A> {
         instructions.find(instruction)(self, instruction)
     }
 
+    /// Prepares the CPU for the next call of [`Cpu::run_interval`].
+    pub(crate) fn start_interval(&mut self) {
+        self.attention = false;
+        self.accesses.purge_code();
+    }
+
     /// Runs instructions until the CPU must examine its state. It returns the number of
     /// instructions.
     ///
@@ -743,8 +749,7 @@ impl<A: Arch> Cpu<A> {
             self.publish_activity();
             // Examine the state at the start, after an instruction that changed it,
             // and after each interval.
-            self.attention = false;
-            self.accesses.purge_code();
+            self.start_interval();
             self.select_events();
             if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
                 return exit;

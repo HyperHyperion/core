@@ -61,7 +61,7 @@ const LOOPS: [Loop; 56] = [
     Loop { name: "XC, 256 bytes", code: "D7FF40006000" },
     Loop { name: "CLC, 256 bytes", code: "D5FF40006000" },
     Loop { name: "TR, 256 bytes", code: "DCFF40006000" },
-    Loop { name: "STM and LM, 15 registers", code: "90E04000 98E04000" },
+    Loop { name: "STM and LM, 15 registers", code: "90EC4000 98EC4000" },
     // LR 8,4; LA 9,4095; LR 10,6; LR 11,9; MVCL 8,10
     Loop { name: "MVCL, 4095 bytes", code: "1884 41900FFF 18A6 18B9 0E8A" },
     // The same operands for CLCL.

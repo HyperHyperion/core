@@ -35,7 +35,7 @@ use std::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 use portable_atomic::AtomicU128;
 
-use crate::block::{self, Block};
+use crate::block::{self, Block, Difference};
 use crate::private::PrivateAreas;
 use crate::{CpuGroup, ProgramLocks, StorageKeys};
 
@@ -343,6 +343,40 @@ impl MainStorage {
         Ok(())
     }
 
+    /// Loads consecutive integers. This is faster than one call for each of them, because it
+    /// examines the address one time.
+    ///
+    /// - `address`: the absolute address of the first byte.
+    /// - `into`: the integers to fill.
+    #[inline(always)]
+    pub fn load_all<T: StorageInt>(&self, address: u64, into: &mut [T]) -> Result<(), Addressing> {
+        let source = self.host(address, size_of_val(into))?;
+        for (index, value) in into.iter_mut().enumerate() {
+            // SAFETY: `host` checked the range. All accesses to storage are atomic.
+            *value = unsafe { T::load(source.add(index * T::SIZE)) };
+        }
+        Ok(())
+    }
+
+    /// Stores consecutive integers. See [`MainStorage::load_all`].
+    ///
+    /// - `address`: the absolute address of the first byte.
+    /// - `from`: the integers.
+    #[inline(always)]
+    pub fn store_all<T: StorageInt>(
+        &self,
+        address: u64,
+        from: impl ExactSizeIterator<Item = T>,
+    ) -> Result<(), Addressing> {
+        let count = from.len();
+        let target = self.host(address, count * T::SIZE)?;
+        for (index, value) in from.take(count).enumerate() {
+            // SAFETY: `host` checked the range. All accesses to storage are atomic.
+            unsafe { value.store(target.add(index * T::SIZE)) };
+        }
+        Ok(())
+    }
+
     /// Replaces an integer if it is equal to an expected value, as one
     /// interlocked operation. It returns the integer before the change.
     ///
@@ -406,6 +440,30 @@ impl MainStorage {
         // SAFETY: See `read`.
         unsafe { block::store(Block { source: from.as_ptr(), target, length: from.len() }) };
         Ok(())
+    }
+
+    /// Copies bytes in storage, with host vector instructions. If it returns an error, it copies
+    /// nothing. If the target starts in the source, the contents of the target have no meaning.
+    ///
+    /// - `target`, `source`: the absolute addresses of the first bytes.
+    /// - `length`: the number of bytes.
+    #[inline]
+    pub fn copy(&self, target: u64, source: u64, length: usize) -> Result<(), Addressing> {
+        let (target, source) = (self.host(target, length)?, self.host(source, length)?);
+        // SAFETY: See `read`.
+        unsafe { block::copy(Block { source, target, length }) };
+        Ok(())
+    }
+
+    /// Compares bytes in storage, with host vector instructions. Returns the first difference.
+    ///
+    /// - `a`, `b`: the absolute addresses of the first bytes.
+    /// - `length`: the number of bytes.
+    #[inline]
+    pub fn compare(&self, a: u64, b: u64, length: usize) -> Result<Option<Difference>, Addressing> {
+        let blocks = [self.host(a, length)?, self.host(b, length)?];
+        // SAFETY: See `read`.
+        Ok(unsafe { block::compare(blocks, length) })
     }
 
     /// Sets all bytes and all storage keys to zero.
