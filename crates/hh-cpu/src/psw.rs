@@ -172,6 +172,17 @@ impl Psw {
         self.state & bits == bits
     }
 
+    /// Returns the bits that select the address space and the access key of each operand that
+    /// does not use an access register. If two PSWs have the same bits, the same rules apply to
+    /// their operands.
+    #[inline(always)]
+    pub(crate) const fn access_rules(&self) -> u32 {
+        /// The other bits do not matter. They can change frequently.
+        const MASK: [u8; 4] = [Psw::DAT, 0xF0, Psw::EXTENDED_CONTROL, 0xC0];
+        let bits = u32::from_ne_bytes([self.system_mask, self.key, self.state, self.space]);
+        bits & u32::from_ne_bytes(MASK)
+    }
+
     /// Reads the two bytes that all PSW formats have in common.
     ///
     /// - `bytes`: the PSW in storage format.

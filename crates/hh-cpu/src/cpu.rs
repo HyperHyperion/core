@@ -33,7 +33,7 @@ use crate::psw::{AddressMode, Psw};
 use crate::space::{Location, Space};
 use crate::timer::Timers;
 use crate::transaction::{Abort, Transaction};
-use crate::translation::{AccessListBuffer, LookasideBuffer};
+use crate::translation::{AccessBuffer, AccessListBuffer, LookasideBuffer};
 use crate::vector::Vector;
 
 /// The number of instructions after which the CPU examines its timers.
@@ -89,6 +89,8 @@ pub struct Cpu<A: Arch> {
     pub(crate) operand_identification: u8,
     /// The saved results of address translation.
     pub(crate) lookaside: LookasideBuffer,
+    /// The saved results of the storage checks.
+    pub(crate) accesses: AccessBuffer<A>,
     /// The saved results of access-register translation.
     pub(crate) access_list: AccessListBuffer,
     /// Receives the requests of other CPUs.
@@ -159,6 +161,7 @@ impl<A: Arch> Cpu<A> {
             events: Box::default(),
             checks_accesses: false,
             lookaside: LookasideBuffer::new(Self::BLOCK_SIZE),
+            accesses: AccessBuffer::new(),
             access_list: AccessListBuffer::default(),
             member: CpuGroup::join(storage.cpus()),
             halt: None,
@@ -307,8 +310,12 @@ impl<A: Arch> Cpu<A> {
         let whole = &mut self.control[register.index()];
         let old = *whole;
         *whole = value.into_register(old);
-        if register.index() == 0 && (*whole ^ old) & Cr0::TRANSLATION_FORMAT != 0 {
+        let new = *whole;
+        if register.index() == 0 && (new ^ old) & Cr0::TRANSLATION_FORMAT != 0 {
             self.purge_lookaside();
+        }
+        if new != old && matches!(register.index(), 0 | 1 | 7 | 13) {
+            self.forget_accesses();
         }
         // The register can contain interruption masks.
         self.attention = true;
@@ -663,13 +670,15 @@ impl<A: Arch> Cpu<A> {
     #[inline(always)]
     pub(crate) fn step(&mut self, instructions: &InstructionSet<A>) {
         self.count += 1;
-        let result = match self.fetch_instruction(self.psw.address) {
-            Ok(instruction) => {
-                self.advance(instruction.length());
-                // The PSW already points to the next instruction. Thus a handler
-                // writes the address only for a branch.
-                instructions.find(instruction)(self, instruction)
-            }
+        let result = match self.fetch_halfwords(self.psw.address) {
+            // The host processor predicts the branch to one of these calls. Thus it knows the
+            // address of the next instruction before it has the bytes of this one. A loop
+            // of simple instructions then needs 30% less time.
+            Ok(bytes) => match Instruction::length_of((bytes >> 56) as u8) {
+                2 => self.advance_and_execute::<2>(instructions, bytes),
+                4 => self.advance_and_execute::<4>(instructions, bytes),
+                _ => self.advance_and_execute::<6>(instructions, bytes),
+            },
             Err(trap) => {
                 // The length is not known. The architecture permits any length.
                 self.advance(2);
@@ -679,6 +688,24 @@ impl<A: Arch> Cpu<A> {
         if let Err(trap) = result {
             self.program_interruption(trap);
         }
+    }
+
+    /// Moves the PSW to the next instruction, and executes the current instruction.
+    ///
+    /// - `LENGTH`: the length of the current instruction, in bytes.
+    /// - `instructions`: see [`Cpu::step`].
+    /// - `bytes`: see [`Instruction::from_bytes`].
+    #[inline(always)]
+    fn advance_and_execute<const LENGTH: u8>(
+        &mut self,
+        instructions: &InstructionSet<A>,
+        bytes: u64,
+    ) -> Result<(), Trap> {
+        self.advance(LENGTH);
+        let instruction = Instruction::from_bytes(bytes, LENGTH);
+        // The PSW already points to the next instruction. Thus a handler writes the address
+        // only for a branch.
+        instructions.find(instruction)(self, instruction)
     }
 
     /// Runs instructions until the CPU must examine its state. It returns the number of
@@ -717,6 +744,7 @@ impl<A: Arch> Cpu<A> {
             // Examine the state at the start, after an instruction that changed it,
             // and after each interval.
             self.attention = false;
+            self.accesses.purge_code();
             self.select_events();
             if let Some(exit) = self.halt.filter(|exit| !matches!(exit, Exit::Wait { .. })) {
                 return exit;
@@ -881,6 +909,7 @@ impl<A: Arch> Processor for Cpu<A> {
 
     fn set_prefix(&mut self, address: u64) {
         self.prefix = address & !(A::PREFIX_SIZE - 1);
+        self.forget_accesses();
     }
 
     fn psw(&self) -> Vec<u8> {

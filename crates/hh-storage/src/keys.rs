@@ -11,7 +11,7 @@
 //! block then has two keys in the array, and [`KeyBlock::FourK`] combines them.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 /// The number of address bits in a 2K block.
 const BLOCK_SHIFT: u32 = 11;
@@ -75,6 +75,8 @@ pub enum KeyBlock {
 /// makes the same check.
 pub struct StorageKeys {
     blocks: Box<[AtomicU8]>,
+    /// See [`StorageKeys::version`].
+    version: AtomicU32,
 }
 
 impl StorageKeys {
@@ -83,7 +85,20 @@ impl StorageKeys {
     /// - `storage_size`: the number of bytes of main storage.
     pub(crate) fn new(storage_size: u64) -> Self {
         let count = (storage_size >> BLOCK_SHIFT) as usize;
-        Self { blocks: (0..count).map(|_| AtomicU8::new(0)).collect() }
+        let blocks = (0..count).map(|_| AtomicU8::new(0)).collect();
+        Self { blocks, version: AtomicU32::new(0) }
+    }
+
+    /// Returns a number that changes when a program changes a key or sets a reference bit to
+    /// zero. A CPU that saves the result of a storage check compares it.
+    #[inline(always)]
+    pub fn version(&self) -> u32 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    /// Tells the CPUs that a key changed.
+    fn change_version(&self) {
+        self.version.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Returns the array elements that hold the key of a block.
@@ -124,6 +139,7 @@ impl StorageKeys {
         for element in self.elements(address, block) {
             element.store(key.0, Ordering::Release);
         }
+        self.change_version();
     }
 
     /// Records a fetch or a store in the reference and change bits of a block.
@@ -153,6 +169,7 @@ impl StorageKeys {
         for element in self.elements(address, block) {
             element.fetch_and(!bits, Ordering::AcqRel);
         }
+        self.change_version();
     }
 
     /// Sets all keys to zero.
@@ -160,6 +177,7 @@ impl StorageKeys {
         for element in &self.blocks {
             element.store(0, Ordering::Release);
         }
+        self.change_version();
     }
 }
 
