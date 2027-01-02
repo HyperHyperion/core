@@ -16,6 +16,7 @@ use std::{fmt, thread};
 
 use hh_machine::{LoadError, Machine, MachineError};
 
+use crate::automatic::RuleError;
 use crate::config::Format;
 use crate::emulator::{HasEnded, OrderError};
 use crate::{DeviceError, Emulator, Event, words};
@@ -43,7 +44,16 @@ macro_rules! command_errors {
     )*};
 }
 
-command_errors!(String, &str, DeviceError, HasEnded, LoadError, MachineError, OrderError);
+command_errors!(
+    String,
+    &str,
+    DeviceError,
+    HasEnded,
+    LoadError,
+    MachineError,
+    OrderError,
+    RuleError
+);
 
 /// The response to a command: some lines of text.
 pub type Reply = Result<Vec<String>, CommandError>;
@@ -53,6 +63,9 @@ pub type Reply = Result<Vec<String>, CommandError>;
 enum Function {
     /// The command does not need the full machine. It is possible while the CPUs run.
     Direct(fn(&Context, &[&str]) -> Reply),
+    /// The same, but the argument is the text after the name of the command, with all its
+    /// spaces and quotation marks.
+    Text(fn(&Context, &str) -> Reply),
     /// The command needs the full machine. The CPUs wait during the command.
     Machine(fn(&Context, &mut Machine, &[&str]) -> Reply),
 }
@@ -175,6 +188,7 @@ impl Context {
                 let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
                 function(self, &arguments)
             }
+            Some(Function::Text(function)) => function(self, line[name.len()..].trim()),
             Some(Function::Machine(function)) => {
                 let arguments = arguments.to_vec();
                 self.with_machine(move |context, machine| {
