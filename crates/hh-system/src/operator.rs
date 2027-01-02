@@ -20,7 +20,7 @@ use hh_service::SendError;
 use crate::automatic::RuleError;
 use crate::config::Format;
 use crate::emulator::{HasEnded, OrderError};
-use crate::{DeviceError, Emulator, Event, words};
+use crate::{CommandInfo, DeviceError, Emulator, Event, words};
 
 /// The reason why a command was not successful.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,6 +287,16 @@ impl Context {
             None => format!("{} has its usual value", name.to_ascii_uppercase()),
         }
     }
+}
+
+/// Returns a description of all commands.
+pub(crate) fn describe() -> Vec<CommandInfo> {
+    let describe = |&CommandEntry { names, usage, summary, .. }: &CommandEntry| CommandInfo {
+        names,
+        usage,
+        summary,
+    };
+    COMMANDS.into_iter().flatten().map(describe).collect()
 }
 
 /// Returns the command with a name.

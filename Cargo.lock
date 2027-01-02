@@ -557,8 +557,20 @@ dependencies = [
  "clap",
  "crossterm",
  "ctrlc",
+ "hh-control",
+ "hh-host",
  "hh-system",
  "jiff",
+]
+
+[[package]]
+name = "hh-control"
+version = "0.1.0"
+dependencies = [
+ "hh-host",
+ "hh-system",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

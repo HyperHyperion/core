@@ -2,7 +2,7 @@
 
 //! The output of the program.
 
-use std::io::{self, Write, stdout};
+use std::io::{self, IsTerminal, Write, stdin, stdout};
 
 use crossterm::cursor::MoveToColumn;
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
@@ -49,6 +49,11 @@ pub trait Screen {
     fn show_line(&mut self, _editor: &Editor) -> io::Result<()> {
         Ok(())
     }
+
+    /// Returns true if the operator cannot see the output anymore.
+    fn is_lost(&self) -> bool {
+        false
+    }
 }
 
 /// Lines of text without control of the terminal.
@@ -59,6 +64,15 @@ impl Screen for Plain {
         let mut output = stdout().lock();
         clean(text).try_for_each(|line| writeln!(output, "{line}"))?;
         output.flush()
+    }
+}
+
+/// No output. A different program shows the messages.
+pub struct Hidden;
+
+impl Screen for Hidden {
+    fn show(&mut self, _style: Style, _text: &str) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -76,6 +90,10 @@ impl Terminal {
 }
 
 impl Screen for Terminal {
+    fn is_lost(&self) -> bool {
+        !stdin().is_terminal()
+    }
+
     fn show(&mut self, style: Style, text: &str) -> io::Result<()> {
         let mut output = stdout().lock();
         queue!(output, MoveToColumn(0), Clear(ClearType::CurrentLine))?;

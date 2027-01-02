@@ -6,7 +6,7 @@ use hh_machine::{LoadOptions, Machine};
 use hh_processor::signals::Order;
 
 use super::{CommandEntry, CommandError, Context, Function, Reply, is_abbreviation, usage};
-use crate::{DeviceAddress, ProgramFiles, emulator::OrderError, settings};
+use crate::{CpuInfo, DeviceAddress, ProgramFiles, emulator::OrderError, settings};
 
 /// The number of registers that can contain the parameter of a program.
 const PARAMETER_REGISTERS: usize = 16;
@@ -279,12 +279,10 @@ fn select_cpu(context: &Context, arguments: &[&str]) -> Reply {
 ///
 /// - `machine`: the machine.
 fn show_cpus(machine: &Machine) -> Vec<String> {
-    let signals = &machine.system().signals;
-    let line = |cpu: &dyn hh_processor::Processor| {
-        let address = cpu.port().address();
-        let state = if signals.is_operating(address) == Some(true) { "started" } else { "stopped" };
-        let count = cpu.instruction_count();
-        format!("CPU {address:02X} {} {state}, {count} instructions", cpu.architecture())
+    let line = |cpu: CpuInfo| {
+        let CpuInfo { address, architecture, is_operating, instructions, .. } = cpu;
+        let state = if is_operating { "started" } else { "stopped" };
+        format!("CPU {address:02X} {architecture} {state}, {instructions} instructions")
     };
-    machine.cpus().iter().map(|cpu| line(&**cpu)).collect()
+    CpuInfo::all(machine).into_iter().map(line).collect()
 }

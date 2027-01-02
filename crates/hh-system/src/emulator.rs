@@ -24,8 +24,11 @@ use crate::automatic::AutomaticOperator;
 use crate::config::{Action, DeviceConfig, MachineConfig, Step};
 use crate::devices::{DeviceDefaults, Devices};
 use crate::engine::Engine;
-use crate::operator::{Context, Origin, Reply};
-use crate::{DeviceAddress, DeviceError, DeviceInfo, Event, Listener, Symbols, settings};
+use crate::operator::{self, Context, Origin, Reply};
+use crate::{
+    CommandInfo, CpuInfo, DeviceAddress, DeviceError, DeviceInfo, Event, Listener, Registers,
+    Symbols, settings,
+};
 
 /// The reason why the system cannot start.
 #[derive(Debug)]
@@ -291,6 +294,26 @@ impl Emulator {
         options: LoadOptions,
     ) -> Result<Result<(), LoadError>, HasEnded> {
         self.with_machine(move |machine| machine.load_images(&images, options))
+    }
+
+    /// Describes the CPUs. They wait for a short time.
+    pub fn cpus(&self) -> Result<Vec<CpuInfo>, HasEnded> {
+        self.with_machine(|machine| CpuInfo::all(machine))
+    }
+
+    /// Returns the registers of a CPU. The CPUs wait for a short time.
+    ///
+    /// - `cpu`: the address of the CPU.
+    pub fn registers(&self, cpu: u16) -> Result<Result<Registers, OrderError>, HasEnded> {
+        self.with_machine(move |machine| {
+            let processor = machine.cpus().get(usize::from(cpu));
+            processor.map(|cpu| Registers::of(&**cpu)).ok_or(OrderError::NoCpu(cpu))
+        })
+    }
+
+    /// Returns a description of all operator commands.
+    pub fn commands() -> Vec<CommandInfo> {
+        operator::describe()
     }
 
     /// Gives an order to a CPU. The CPU does it a short time after the function returns.

@@ -51,6 +51,7 @@ Type a command on the last line and press Enter. The messages are above this lin
 | `-r`, `--script FILE` | A file with commands that the program does after the start. Without this option, the program uses `hercules.rc` in the current directory, if it exists. |
 | `-s`, `--symbol NAME=VALUE` | Defines a [symbol](CONFIGURATION.md#symbols). You can use this option more than one time. |
 | `-p`, `--plain` | Reads and writes lines of text, without colors and without control of the terminal. |
+| `-c`, `--control ADDRESS` | Opens the [control interface](CONTROL.md), so that a different program can control the emulator. |
 | `-h`, `--help` | Shows all options. |
 | `-V`, `--version` | Shows the version. |
 
@@ -61,6 +62,8 @@ The environment variables `HERCULES_CNF` and `HERCULES_RC` can also give the nam
 If the input or the output is not a terminal, the program reads and writes lines of text. At the end of the input, the machine continues to run.
 
 To end the program, send it a signal such as `SIGTERM`. The devices then write their last data to the files. The program does not stop the operating system in the machine before this.
+
+If the program has a window and its terminal goes away, the program ends in the same way.
 
 ## Configuration files
 
