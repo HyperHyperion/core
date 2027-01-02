@@ -181,6 +181,49 @@ fn an_operator_loads_a_program_and_reads_its_console() {
     assert!(bench.run("gpr").starts_with("GR00=C1C2C300 GR01=00000000"), "{}", bench.run("gpr"));
 }
 
+/// A program that reads one command from the service processor. It enters a wait state with the
+/// address X'AAA', and the command is in the block at the address X'2000'.
+fn console_program() -> Vec<u8> {
+    let mut bytes = vec![0; 0x2008];
+    let mut put =
+        |place: usize, data: &[u8]| bytes[place..place + data.len()].copy_from_slice(data);
+    put(0, &[0, 8, 0, 0, 0x80, 0, 2, 0]);
+    // The external new PSW
+    put(0x58, &[0, 8, 0, 0, 0x80, 0, 2, 0x20]);
+    // 200: LM 1,2,280; SERVC 1,2; LCTL 0,0,290; LPSW 298
+    put(0x200, &[0x98, 0x12, 2, 0x80, 0xB2, 0x20, 0, 0x12]);
+    put(0x208, &[0xB7, 0, 2, 0x90, 0x82, 0, 2, 0x98]);
+    // 220: LM 1,2,288; SERVC 1,2; LPSW 2A0
+    put(0x220, &[0x98, 0x12, 2, 0x88, 0xB2, 0x20, 0, 0x12, 0x82, 0, 2, 0xA0]);
+    put(0x280, &[0, 0x78, 0, 5, 0, 0, 0x10, 0, 0, 0x77, 0, 5, 0, 0, 0x20, 0]);
+    put(0x290, &[0, 0, 2, 0, 0, 0, 0, 0, 1, 0x0A, 0, 0, 0x80, 0, 0, 0]);
+    put(0x2A0, &[0, 0x0A, 0, 0, 0x80, 0, 0x0A, 0xAA]);
+    // The program accepts usual commands. Both functions complete without an interruption.
+    put(0x1000, &[0, 0x40, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0x80, 0, 0, 0]);
+    put(0x2000, &[2, 0, 0x80]);
+    bytes
+}
+
+#[test]
+fn the_service_processor_has_a_console() {
+    let config = b"ARCHLVL ESA/390\nMAINSIZE 1\n0009 1052-C .\n";
+    let bench = Bench::new("service", &[("a.cnf", config), ("core", &console_program())], 0);
+    assert_eq!(bench.fail("!x"), "the operating system does not accept urgent commands");
+    let file = bench.directory.join("core");
+    let file = file.to_str().unwrap();
+    assert!(bench.run(&format!("ipl {file} clear")).ends_with("core"));
+    bench.log.wait_for("the operating system uses the console of the service processor");
+    assert_eq!(bench.fail("ssd 5"), "the operating system does not accept a request to shut down");
+    // The prefix of a device has priority.
+    bench.run(".first");
+    bench.run("detach 009");
+    bench.run(". HELLO");
+    bench.log.wait_for("PSW 000A0000 80000AAA");
+    assert!(bench.run("r 2000.80").contains("HELLO"), "{}", bench.run("r 2000.80"));
+    assert!(bench.fail(&format!("ipl {file} parm x")).ends_with("is not a Linux kernel"));
+    assert!(bench.fail("ipl 009 initrd x").starts_with("use the command like this"));
+}
+
 #[test]
 fn the_commands_have_responses() {
     let bench = bench("commands");

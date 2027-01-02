@@ -210,7 +210,7 @@ impl Session {
     fn show_event(&mut self, event: &Event) -> io::Result<()> {
         let style = match event {
             Event::Error(_) | Event::Halted { .. } => Style::Error,
-            Event::Printed { .. } => Style::Console,
+            Event::Printed { .. } | Event::System(_) => Style::Console,
             _ => Style::Message,
         };
         let mut text = event.to_string();

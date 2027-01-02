@@ -239,6 +239,8 @@ impl Cr0 {
     pub const CLOCK_COMPARATOR: u64 = 0x0800;
     /// The mask for the CPU-timer interruption.
     pub const CPU_TIMER: u64 = 0x0400;
+    /// Permits interruptions from the service processor.
+    pub const SERVICE_SIGNAL: u64 = 0x0200;
     /// The mask for the interval-timer interruption.
     pub const INTERVAL_TIMER: u64 = 0x0080;
     /// The mask for the interruption of the interrupt key.

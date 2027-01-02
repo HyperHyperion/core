@@ -7,9 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use hh_channel::{ChannelStatus, Command, ControlUnit, DeviceLine, Sense, Transfer, UnitStatus};
-use hh_machine::{Architecture, LoadError, LoadOptions, Machine};
+use hh_machine::{Architecture, Image, LoadError, LoadOptions, Machine};
 use hh_processor::signals::{Order, Response};
 use hh_processor::{Event, Exit, IgnoreEvents, Observer};
+use hh_storage::KeyBlock;
 
 /// A device with records. Each read command gives the next record. Without a record, the
 /// device needs the operator.
@@ -208,4 +209,26 @@ fn a_machine_serves_the_operator_until_an_interrupt() {
         let psw = 0x000A_0000_0000_0EEE_u64.to_be_bytes().to_vec();
         assert_eq!(halts.lock().unwrap().0, [(0, wait, psw)]);
     }
+}
+
+#[test]
+fn the_service_processor_loads_a_program_without_a_device() {
+    let halts = Arc::new(Mutex::new(Halts::default()));
+    let mut machine = machine(Architecture::ZArch, 2, halts, &[]);
+    let options = LoadOptions { cpu: 1, clear: true, registers: None };
+    let images = [(0, first_record(0x0008_0000_8000_0200)), (0x200, PROGRAM.to_vec())]
+        .map(|(address, bytes)| Image { address, bytes });
+    machine.load_images(&images, options).unwrap();
+    // The program starts in ESA/390.
+    assert_eq!(machine.architecture(), Architecture::Esa390);
+    assert_eq!(machine.storage().keys().get(0x200, KeyBlock::FourK).bits(), 6);
+    machine.run(Duration::from_secs(10));
+    assert_eq!(machine.cpus()[1].general_register(1), 0xABC);
+
+    let end = machine.storage().size();
+    let image = Image { address: end - 8, bytes: PROGRAM.to_vec() };
+    assert_eq!(machine.load_images(&[image], options), Err(LoadError::Storage(end + 7)));
+    assert!(matches!(machine.load_images(&[], options), Err(LoadError::Psw(_))));
+    let options = LoadOptions { cpu: 2, ..options };
+    assert_eq!(machine.load_images(&images, options), Err(LoadError::NoCpu(2)));
 }

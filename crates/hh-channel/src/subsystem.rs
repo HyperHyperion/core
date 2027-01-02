@@ -397,6 +397,31 @@ impl ChannelSubsystem {
         paths
     }
 
+    /// Returns the channel paths that exist, those that exist and are not available, and those
+    /// that are available. Each part has one bit for each path. Path 0 is the first bit of the
+    /// first byte.
+    pub fn path_states(&self) -> [[u8; 32]; 3] {
+        let [mut installed, mut standby, mut online] = [[0; 32]; 3];
+        for subchannel in self.subchannels() {
+            let (control, _) = subchannel.store();
+            let available = control.installed_paths & control.available_paths;
+            for (index, path) in (0..).zip(control.path_identifiers) {
+                let bit = 0x80 >> index;
+                let (byte, mask) = (usize::from(path / 8), 0x80 >> (path % 8));
+                if control.installed_paths & bit != 0 {
+                    installed[byte] |= mask;
+                }
+                if available & bit != 0 {
+                    online[byte] |= mask;
+                }
+            }
+        }
+        for (byte, standby) in standby.iter_mut().enumerate() {
+            *standby = installed[byte] & !online[byte];
+        }
+        [installed, standby, online]
+    }
+
     /// Ends all functions, and sets all subchannels and the channel sets to their initial
     /// state.
     pub fn reset(&self) {

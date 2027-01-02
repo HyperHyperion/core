@@ -16,6 +16,7 @@ hh-controllers = { path = "../hh-controllers" }
 hh-host = { path = "../hh-host" }
 hh-machine = { path = "../hh-machine" }
 hh-processor = { path = "../hh-processor" }
+hh-service = { path = "../hh-service" }
 hh-storage = { path = "../hh-storage" }
 hh-text = { path = "../hh-text" }
 jiff = { version = "1.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }

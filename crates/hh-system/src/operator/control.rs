@@ -5,8 +5,8 @@
 use hh_machine::{LoadOptions, Machine};
 use hh_processor::signals::Order;
 
-use super::{CommandEntry, Context, Function, Reply, is_abbreviation, usage};
-use crate::{DeviceAddress, emulator::OrderError, settings};
+use super::{CommandEntry, CommandError, Context, Function, Reply, is_abbreviation, usage};
+use crate::{DeviceAddress, ProgramFiles, emulator::OrderError, settings};
 
 /// The number of registers that can contain the parameter of a program.
 const PARAMETER_REGISTERS: usize = 16;
@@ -15,16 +15,16 @@ const PARAMETER_REGISTERS: usize = 16;
 pub(super) const COMMANDS: &[CommandEntry] = &[
     CommandEntry {
         names: &["ipl"],
-        usage: "device [CLEAR] [LOADPARM text] [PARM text]",
-        summary: "Loads a program from a device and starts it.",
+        usage: "device | file [CLEAR] [LOADPARM text] [INITRD file] [PARM text]",
+        summary: "Loads a program from a device or a file and starts it.",
         function: Function::Machine(|context, machine, arguments| {
             load(context, machine, arguments, false)
         }),
     },
     CommandEntry {
         names: &["iplc"],
-        usage: "device [LOADPARM text] [PARM text]",
-        summary: "Clears the machine, loads a program from a device and starts it.",
+        usage: "device | file [LOADPARM text] [INITRD file] [PARM text]",
+        summary: "Clears the machine, loads a program from a device or a file and starts it.",
         function: Function::Machine(|context, machine, arguments| {
             load(context, machine, arguments, true)
         }),
@@ -116,6 +116,20 @@ pub(super) const COMMANDS: &[CommandEntry] = &[
         }),
     },
     CommandEntry {
+        names: &["ssd"],
+        usage: "[seconds]",
+        summary: "Requests that the operating system shuts down.",
+        function: Function::Direct(|context, arguments| {
+            let seconds = match arguments {
+                [] => 0,
+                [seconds] => seconds.parse().map_err(|_| usage("ssd"))?,
+                _ => return Err(usage("ssd")),
+            };
+            context.emulator.request_shutdown(seconds)?;
+            Ok(vec!["the operating system received the request to shut down".to_owned()])
+        }),
+    },
+    CommandEntry {
         names: &["cpu"],
         usage: "[address [command]]",
         summary: "Selects the CPU for the next commands, or for one command.",
@@ -143,7 +157,7 @@ pub(super) const COMMANDS: &[CommandEntry] = &[
     },
 ];
 
-/// Loads a program from a device and starts it.
+/// Loads a program from a device or a file and starts it.
 ///
 /// - `context`: the state of the command.
 /// - `machine`: the machine.
@@ -151,37 +165,67 @@ pub(super) const COMMANDS: &[CommandEntry] = &[
 /// - `clear`: clear the machine before the load.
 fn load(context: &Context, machine: &mut Machine, arguments: &[&str], clear: bool) -> Reply {
     let name = if clear { "iplc" } else { "ipl" };
-    let Some((device, mut rest)) = arguments.split_first() else { return Err(usage(name)) };
-    let address: DeviceAddress = device.parse()?;
+    let Some((source, mut rest)) = arguments.split_first() else { return Err(usage(name)) };
     let mut options = LoadOptions { cpu: context.cpu, clear, registers: None };
+    let (mut ram_disk, mut parameter) = (None, None);
     while let Some((word, next)) = rest.split_first() {
         rest = next;
         if is_abbreviation(word, "clear", 2) {
             options.clear = true;
         } else if is_abbreviation(word, "parm", 4) && !rest.is_empty() {
-            let page = settings::code_page(&context.emulator.properties())?;
-            let mut text = rest.join(" ").to_ascii_uppercase().into_bytes();
-            page.encode(&mut text);
-            text.resize(PARAMETER_REGISTERS * 4, 0);
-            let (words, _) = text.as_chunks::<4>();
-            let mut registers = [0; PARAMETER_REGISTERS];
-            for (register, word) in registers.iter_mut().zip(words) {
-                *register = u32::from_be_bytes(*word);
-            }
-            options.registers = Some(registers);
+            parameter = Some(rest.join(" "));
             break;
-        } else if is_abbreviation(word, "loadparm", 4)
-            && let Some((parameter, next)) = rest.split_first()
-        {
-            let result = context.emulator.change_property(machine, "loadparm", &[parameter]);
-            result.unwrap_or(Ok(()))?;
+        } else if let Some((value, next)) = rest.split_first() {
             rest = next;
+            if is_abbreviation(word, "loadparm", 4) {
+                let result = context.emulator.change_property(machine, "loadparm", &[value]);
+                result.unwrap_or(Ok(()))?;
+            } else if is_abbreviation(word, "initrd", 4) {
+                ram_disk = Some(value.into());
+            } else {
+                return Err(usage(name));
+            }
         } else {
             return Err(usage(name));
         }
     }
-    machine.load(address.set, address.number, options)?;
-    Ok(vec![format!("CPU {:02X} starts the program from device {address}", context.cpu)])
+    let source = match source.parse::<DeviceAddress>() {
+        Ok(_) if ram_disk.is_some() => return Err(usage(name)),
+        Ok(address) => {
+            if let Some(text) = parameter {
+                options.registers = Some(parameter_registers(context, &text)?);
+            }
+            machine.load(address.set, address.number, options)?;
+            format!("device {address}")
+        }
+        Err(_) => {
+            let program = source.into();
+            let files = ProgramFiles { program, ram_disk, command_line: parameter };
+            machine.load_images(&files.read()?, options)?;
+            format!("the file {source}")
+        }
+    };
+    Ok(vec![format!("CPU {:02X} starts the program from {source}", context.cpu)])
+}
+
+/// Puts the parameter of a program into the general registers.
+///
+/// - `context`: the state of the command.
+/// - `text`: the parameter.
+fn parameter_registers(
+    context: &Context,
+    text: &str,
+) -> Result<[u32; PARAMETER_REGISTERS], CommandError> {
+    let page = settings::code_page(&context.emulator.properties())?;
+    let mut text = text.to_ascii_uppercase().into_bytes();
+    page.encode(&mut text);
+    text.resize(PARAMETER_REGISTERS * 4, 0);
+    let (words, _) = text.as_chunks::<4>();
+    let mut registers = [0; PARAMETER_REGISTERS];
+    for (register, word) in registers.iter_mut().zip(words) {
+        *register = u32::from_be_bytes(*word);
+    }
+    Ok(registers)
 }
 
 /// Resets the machine.

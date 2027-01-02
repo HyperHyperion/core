@@ -11,6 +11,8 @@
 //! The load resets the machine, reads 24 bytes from a device to the address zero, and lets the
 //! channel continue with the two commands in these bytes. Then the CPU starts with the PSW in
 //! the first 8 bytes.
+//!
+//! The service processor can also load a program from files of the host.
 
 use std::error::Error;
 use std::fmt;
@@ -21,6 +23,7 @@ use hh_channel::{
     ChannelStatus, Outcome, PathControl, PathFlags, Request, RequestFlags, StatusFlags, StatusWord,
     Subchannel, UnitStatus,
 };
+use hh_storage::KeyBlock;
 
 use crate::architecture::Architecture;
 use crate::machine::{Machine, MachineError};
@@ -65,6 +68,8 @@ pub enum LoadError {
     },
     /// The program started with a PSW that is not valid.
     Psw([u8; 8]),
+    /// Main storage does not contain this address.
+    Storage(u64),
     /// The machine could not do the reset.
     Reset(MachineError),
 }
@@ -83,6 +88,7 @@ impl fmt::Display for LoadError {
                 u32::from_be_bytes(*sense)
             ),
             Self::Psw(psw) => write!(f, "the PSW {:016X} is not valid", u64::from_be_bytes(*psw)),
+            Self::Storage(address) => write!(f, "main storage has no address {address:X}"),
             Self::Reset(error) => error.fmt(f),
         }
     }
@@ -96,7 +102,71 @@ impl From<MachineError> for LoadError {
     }
 }
 
+/// A part of a program for the service processor to load.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Image {
+    /// The absolute address of the first byte.
+    pub address: u64,
+    /// The contents.
+    pub bytes: Vec<u8>,
+}
+
 impl Machine {
+    /// Examines the CPU of an initial program load, and resets the machine.
+    ///
+    /// - `options`: see [`LoadOptions`].
+    fn begin_load(&mut self, options: LoadOptions) -> Result<(), LoadError> {
+        if usize::from(options.cpu) >= self.cpus().len() {
+            return Err(LoadError::NoCpu(options.cpu));
+        }
+        if options.clear { self.reset_clear() } else { self.reset() }?;
+        self.cpus_mut()[usize::from(options.cpu)].initial_reset();
+        Ok(())
+    }
+
+    /// Starts the CPU with the PSW at the address zero.
+    ///
+    /// - `options`: see [`LoadOptions`].
+    /// - `psw`: the PSW, for an error message.
+    fn finish_load(&mut self, options: LoadOptions, psw: [u8; 8]) -> Result<(), LoadError> {
+        let processor = &mut self.cpus_mut()[usize::from(options.cpu)];
+        for (register, value) in options.registers.into_iter().flatten().enumerate() {
+            processor.set_general_register(register, value.into());
+        }
+        if processor.load_initial_psw() { Ok(()) } else { Err(LoadError::Psw(psw)) }
+    }
+
+    /// Writes a part of a program to main storage.
+    ///
+    /// - `image`: the part.
+    pub fn store_image(&mut self, image: &Image) -> Result<(), LoadError> {
+        const KEY_BLOCK: u64 = 0x1000;
+        let Image { address, bytes } = image;
+        let end = address.saturating_add(bytes.len() as u64);
+        if end > self.storage().size() {
+            return Err(LoadError::Storage(end - 1));
+        }
+        // The range is in main storage.
+        let _ = self.storage().write(*address, bytes);
+        for block in (address & !(KEY_BLOCK - 1)..end).step_by(KEY_BLOCK as usize) {
+            self.storage().keys().record_access(block, KeyBlock::FourK, true);
+        }
+        Ok(())
+    }
+
+    /// Does an initial program load from the service processor, and starts one CPU. The program
+    /// does not come from a device. See [`Machine::load`].
+    ///
+    /// - `images`: the parts of the program. One of them contains the PSW at the address zero.
+    /// - `options`: see [`LoadOptions`].
+    pub fn load_images(&mut self, images: &[Image], options: LoadOptions) -> Result<(), LoadError> {
+        self.begin_load(options)?;
+        images.iter().try_for_each(|image| self.store_image(image))?;
+        let mut psw = [0; 8];
+        let _ = self.storage().read(0, &mut psw);
+        self.finish_load(options, psw)
+    }
+
     /// Does an initial program load and starts one CPU. A z/Architecture machine changes to
     /// ESA/390. If the function returns an error after the reset, all CPUs are stopped.
     ///
@@ -104,18 +174,13 @@ impl Machine {
     /// - `device`: the device number.
     /// - `options`: see [`LoadOptions`].
     pub fn load(&mut self, set: u8, device: u16, options: LoadOptions) -> Result<(), LoadError> {
-        let cpu = usize::from(options.cpu);
-        if cpu >= self.cpus().len() {
-            return Err(LoadError::NoCpu(options.cpu));
-        }
-        if options.clear { self.reset_clear() } else { self.reset() }?;
+        self.begin_load(options)?;
         let subchannel =
             self.system().channels.find_device(set, device).ok_or(LoadError::NoDevice(device))?;
-        self.cpus_mut()[cpu].initial_reset();
 
         // The architecture permits storage of any size that contains the prefix area.
         let _ = self.storage().store(0, FIRST_COMMAND);
-        self.run_initial_program(cpu, device, &subchannel)?;
+        self.run_initial_program(options.cpu.into(), device, &subchannel)?;
         let mut psw = [0; 8];
         let _ = self.storage().read(0, &mut psw);
 
@@ -128,11 +193,7 @@ impl Machine {
             let _ = self.storage().store(2, device);
         }
 
-        let processor = &mut self.cpus_mut()[cpu];
-        for (register, value) in options.registers.into_iter().flatten().enumerate() {
-            processor.set_general_register(register, value.into());
-        }
-        if processor.load_initial_psw() { Ok(()) } else { Err(LoadError::Psw(psw)) }
+        self.finish_load(options, psw)
     }
 
     /// Runs the channel program of the load, and waits until it ends.

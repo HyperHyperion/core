@@ -14,10 +14,11 @@ use std::time::{Duration, Instant};
 use std::{fmt, fs, thread};
 
 use hh_controllers::{Logo, TerminalServer};
-use hh_machine::{LoadError, LoadOptions, Machine, MachineError};
+use hh_machine::{Image, LoadError, LoadOptions, Machine, MachineError};
 use hh_processor::signals::{Order, Response};
 use hh_processor::system::System;
 use hh_processor::{Exit, Observer};
+use hh_service::{SendError, SystemIdentity};
 
 use crate::automatic::AutomaticOperator;
 use crate::config::{Action, DeviceConfig, MachineConfig, Step};
@@ -141,6 +142,8 @@ impl Emulator {
         };
 
         let guest = Arc::clone(machine.shared_system());
+        let window = Window { symbols: Arc::clone(&symbols), listener: Arc::clone(&listener) };
+        guest.service.set_operator(Arc::new(window));
         let values = Arc::clone(&symbols);
         let terminals = TerminalServer::new(defaults.page, move |name| values.get(name));
         let devices = Devices::new(Arc::clone(&guest), listener, terminals, defaults);
@@ -277,6 +280,19 @@ impl Emulator {
         self.with_machine(move |machine| machine.load(device.set, device.number, options))
     }
 
+    /// Loads a program from files of the host, and starts it. See
+    /// [`ProgramFiles::read`](crate::ProgramFiles::read).
+    ///
+    /// - `images`: the parts of the program.
+    /// - `options`: see [`LoadOptions`].
+    pub fn load_images(
+        &self,
+        images: Vec<Image>,
+        options: LoadOptions,
+    ) -> Result<Result<(), LoadError>, HasEnded> {
+        self.with_machine(move |machine| machine.load_images(&images, options))
+    }
+
     /// Gives an order to a CPU. The CPU does it a short time after the function returns.
     ///
     /// - `cpu`: the address of the CPU.
@@ -300,6 +316,22 @@ impl Emulator {
     /// Presses the interrupt key.
     pub fn press_interrupt_key(&self) {
         self.shared.guest.press_interrupt_key();
+    }
+
+    /// Gives a command to the operating system, through the service processor.
+    ///
+    /// - `text`: the command.
+    /// - `is_urgent`: the system must do this command before all others.
+    pub fn send_command(&self, text: &str, is_urgent: bool) -> Result<(), SendError> {
+        self.shared.guest.service.send_command(text, is_urgent)
+    }
+
+    /// Requests that the operating system shuts down. The system accepts this only if it told
+    /// the service processor that it can do it.
+    ///
+    /// - `seconds`: the time that the system has for this.
+    pub fn request_shutdown(&self, seconds: u16) -> Result<(), SendError> {
+        self.shared.guest.service.request_shutdown(seconds)
     }
 
     /// Changes a property of the machine.
@@ -472,6 +504,39 @@ fn serve_operator(system: Weak<Shared>, commands: Receiver<String>) -> io::Resul
         }
     })?;
     Ok(())
+}
+
+/// Receives the news of the operating system from the service processor.
+struct Window {
+    symbols: Arc<Symbols>,
+    listener: Arc<dyn Listener>,
+}
+
+impl hh_service::Operator for Window {
+    fn message(&self, text: &str) {
+        self.listener.event(Event::System(text.to_owned()));
+    }
+
+    fn identified(&self, system: &SystemIdentity) {
+        let SystemIdentity { kind, name, group, level } = system;
+        let level = format!("{level:X}");
+        for (symbol, value) in
+            [("SYSTYPE", kind), ("SYSNAME", name), ("SYSPLEX", group), ("SYSLEVEL", &level)]
+        {
+            self.symbols.define(symbol, value);
+        }
+        let text = format!(
+            "the operating system is {kind}, level {level}, with the name {name:?} in the group \
+             {group:?}"
+        );
+        self.listener.event(Event::Message(text));
+    }
+
+    fn changed(&self, is_active: bool) {
+        let state = if is_active { "uses" } else { "does not use" };
+        let text = format!("the operating system {state} the console of the service processor");
+        self.listener.event(Event::Message(text));
+    }
 }
 
 /// Receives the events of the CPUs.

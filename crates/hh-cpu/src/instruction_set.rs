@@ -144,6 +144,13 @@ impl<A: Arch> InstructionSet<A> {
         Some((entry.mnemonic, entry.feature))
     }
 
+    /// Returns true if a feature that is on contains an instruction.
+    ///
+    /// - `opcode`: the operation code.
+    pub fn contains(&self, opcode: Opcode) -> bool {
+        self.entries.contains_key(&opcode)
+    }
+
     /// Returns each operation code with its mnemonic and the name of its feature.
     pub fn instructions(&self) -> impl Iterator<Item = (Opcode, &'static str, &'static str)> {
         self.entries.iter().map(|(&code, entry)| (code, entry.mnemonic, entry.feature))

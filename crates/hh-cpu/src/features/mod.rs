@@ -52,6 +52,7 @@ pub mod parsing_enhancement;
 pub mod perform_locked_operation;
 pub mod program_status;
 pub mod relative_immediate;
+pub mod service_call;
 pub mod signal_processor;
 pub mod storage_key;
 pub mod string_instruction;
@@ -129,6 +130,7 @@ pub use parsing_enhancement::ParsingEnhancement;
 pub use perform_locked_operation::PerformLockedOperation;
 pub use program_status::{BreakingEventAddress, ProgramParameter};
 pub use relative_immediate::RelativeImmediate;
+pub use service_call::ServiceCall;
 pub use signal_processor::{SenseRunningStatus, SignalProcessor, Z_ARCHITECTURE_MODE};
 pub use storage_key::{
     ConditionalStorageKey, InsertReferenceBitsMultiple, ResetReferenceBitsMultiple, StorageKey2K,
@@ -213,6 +215,7 @@ fn modern<A: StackFormat + PageEntry + AssistState>(wide: bool) -> Vec<DefaultFe
         (&SignalProcessor, true),
         (&SubchannelControl, true),
         (&CancelSubchannel, true),
+        (&ServiceCall, true),
         (&StoreSystemInformation, true),
         (&AddressSpaceControl, true),
         (&AddressSpaceControlFast, true),

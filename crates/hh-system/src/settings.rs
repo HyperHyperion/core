@@ -58,6 +58,9 @@ pub(crate) fn configure(
     if before.cpus != after.cpus {
         machine.set_cpu_count(cpus.into()).map_err(text)?;
     }
+    let service = &machine.system().service;
+    service.set_page(code_page(new)?);
+    service.set_load_parameter(after.load_parameter.as_deref().unwrap_or_default());
     machine.set_identity(identity(after, machine.architecture()));
     if old.clock != new.clock {
         machine.clock().set_difference(clock_difference(&new.clock)?);
